@@ -214,7 +214,7 @@ static class UiChrome
         return btn;
     }
 
-    public static HintBlock Hint(string summary, string detail) => new(summary, detail);
+    public static HintDot Hint(string summary, string detail) => new(summary, detail);
 
     public static void StyleMenu(ContextMenuStrip menu)
     {
@@ -1580,7 +1580,17 @@ sealed class FieldRowPanel : Panel
     public Label Caption { get; }
     public Control Field { get; }
     public int FieldWidth { get; }
+    /// <summary>标签行右侧紧跟的小控件（说明图标）：和 macOS 一样贴在标签后面，不单独占一行。</summary>
+    public Control? CaptionTrail { get; private set; }
     public bool HasCaption => Caption is not null && !string.IsNullOrEmpty(Caption.Text);
+
+    public void SetCaptionTrail(Control trail)
+    {
+        CaptionTrail = trail;
+        trail.Margin = Padding.Empty;
+        Controls.Add(trail);
+        PerformLayout();
+    }
 
     public int ScaledFieldWidth(int dpi) =>
         FieldWidth > 0 ? UiLayout.ScalePx(FieldWidth, dpi) : Math.Max(8, Width);
@@ -1657,6 +1667,13 @@ sealed class FieldRowPanel : Panel
             Caption.SetBounds(0, 0, Math.Max(fieldW, Width), capH);
         else
             Caption.SetBounds(0, 0, 0, 0);
+        if (CaptionTrail is { } trail && HasCaption)
+        {
+            var capTextW = TextRenderer.MeasureText(Caption.Text, Caption.Font,
+                new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width;
+            var tx = Math.Min(Math.Max(0, Width - trail.Width), capTextW + UiLayout.ScalePx(8, dpi));
+            trail.SetBounds(tx, Math.Max(0, (capH - trail.Height) / 2), trail.Width, trail.Height);
+        }
         var fieldH = Math.Max(8, Height - capH - gap);
         Field.SetBounds(0, capH + gap, fieldW, fieldH);
         base.OnLayout(levent);
@@ -3715,57 +3732,196 @@ sealed class FlatMonthView : Control
     }
 }
 
-/// 说明块：默认只显示一个小「ⓘ」图标，点一下才展开文字，避免设置页堆满描述。
-sealed class HintBlock : TableLayoutPanel
+/// <summary>
+/// 设置项说明图标：只在它解释的那一行标签旁边画一个小「ⓘ」，点一下在图标下方弹出说明。
+/// macOS 端 InfoHint 就是这么贴着的——不再单独占一行飘在页面里，也不改变页面高度。
+/// </summary>
+sealed class HintDot : Control
 {
-    readonly Label _detail;
-    readonly LinkLabel _toggle;
     readonly ToolTip _tip = new();
-    bool _open;
+    readonly string _detail;
+    bool _hover;
+    HintPopup? _popup;
+    DateTime _closedAt = DateTime.MinValue;
 
-    public HintBlock(string summary, string detail)
+    public HintDot(string summary, string detail)
     {
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        ColumnCount = 1;
-        Dock = DockStyle.Top;
-        Margin = new Padding(0, 0, 0, 4);
-        _detail = new Label
+        _detail = detail;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+            | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        TabStop = false;
+        Cursor = Cursors.Hand;
+        Margin = Padding.Empty;
+        AccessibleName = "说明";
+        AccessibleDescription = summary;
+        _tip.InitialDelay = 400;
+        _tip.SetToolTip(this, summary);
+        SyncBox();
+    }
+
+    int Dpi => DeviceDpi > 0 ? DeviceDpi : 96;
+    int S(int px) => UiLayout.ScalePx(px, Dpi);
+
+    void SyncBox()
+    {
+        var box = S(18);
+        if (Width != box || Height != box) Size = new Size(box, box);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        SyncBox();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        SyncBox();
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        _hover = true;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _hover = false;
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left) return;
+        if (_popup is { IsDisposed: false })
+        {
+            _popup.Close();
+            return;
+        }
+        // 弹窗因窗口失活刚关掉时，这一次点击只当「关闭」，别立刻又弹出来。
+        if ((DateTime.UtcNow - _closedAt).TotalMilliseconds < 250) return;
+        OpenPopup();
+    }
+
+    void OpenPopup()
+    {
+        var form = FindForm();
+        if (form is null || !form.Visible) return;
+        var popup = new HintPopup(_detail);
+        _popup = popup;
+        popup.FormClosed += (_, _) =>
+        {
+            _closedAt = DateTime.UtcNow;
+            if (ReferenceEquals(_popup, popup)) _popup = null;
+        };
+        popup.ShowAt(form, PointToScreen(new Point(Width / 2, Height)));
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var box = Math.Min(Width, Height);
+        var ring = Math.Max(9, (int)Math.Round(box * 0.80));
+        var color = _hover || _popup is { IsDisposed: false }
+            ? UiChrome.ColorOf(UiChrome.Tone.Text)
+            : UiChrome.ColorOf(UiChrome.Tone.Secondary);
+        var cx = Width / 2f;
+        var cy = Height / 2f;
+        var circle = new RectangleF(cx - ring / 2f, cy - ring / 2f, ring, ring);
+        using (var pen = new Pen(color, Math.Max(1f, ring / 12f)))
+            g.DrawEllipse(pen, circle);
+        // 「i」：上面一个点，下面一竖。
+        var dot = Math.Max(1.6f, ring * 0.13f);
+        var stemW = Math.Max(1.4f, ring * 0.11f);
+        var stemH = ring * 0.32f;
+        using var brush = new SolidBrush(color);
+        g.FillEllipse(brush, cx - dot / 2f, circle.Top + ring * 0.24f, dot, dot);
+        g.FillRectangle(brush, cx - stemW / 2f, circle.Top + ring * 0.46f, stemW, stemH);
+    }
+}
+
+/// <summary>说明弹窗：无边框、贴着图标下方出现，点别处（失活）或按 Esc 就关。</summary>
+sealed class HintPopup : Form
+{
+    const int DesignWidth = 300;
+    readonly Label _text;
+
+    public HintPopup(string detail)
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false;
+        MinimizeBox = false;
+        MaximizeBox = false;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.ResizeRedraw, true);
+        BackColor = UiChrome.ColorOf(UiChrome.Tone.Window);
+        Font = UiChrome.UiFont(9f);
+        _text = new Label
         {
             Text = detail,
             AutoSize = true,
-            ForeColor = Color.DimGray,
-            Visible = false,
-            Margin = new Padding(0, 0, 0, 2),
-        };
-        _toggle = new LinkLabel
-        {
-            Text = "ⓘ",
-            AutoSize = true,
+            ForeColor = UiChrome.ColorOf(UiChrome.Tone.Text),
             Margin = Padding.Empty,
-            LinkBehavior = LinkBehavior.HoverUnderline,
+            BackColor = Color.Transparent,
         };
-        _tip.SetToolTip(_toggle, summary);
-        _toggle.LinkClicked += (_, _) =>
-        {
-            _open = !_open;
-            _detail.Visible = _open;
-        };
-        var line = new FlowLayoutPanel
-        {
-            AutoSize = true,
-            WrapContents = false,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty,
-        };
-        line.Controls.Add(_toggle);
-        Controls.Add(line);
-        Controls.Add(_detail);
+        Controls.Add(_text);
     }
 
-    public void SetInnerWidth(int width)
+    int Dpi => DeviceDpi > 0 ? DeviceDpi : 96;
+    int S(int px) => UiLayout.ScalePx(px, Dpi);
+
+    protected override void OnLoad(EventArgs e)
     {
-        _detail.MaximumSize = new Size(Math.Max(160, width), 0);
+        base.OnLoad(e);
+        var pad = S(12);
+        _text.MaximumSize = new Size(S(DesignWidth) - pad * 2, 0);
+        var size = _text.GetPreferredSize(new Size(S(DesignWidth) - pad * 2, 0));
+        _text.SetBounds(pad, pad, size.Width, size.Height);
+        ClientSize = new Size(size.Width + pad * 2, size.Height + pad * 2);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        UiChrome.DrawRoundBorder(e.Graphics, UiChrome.ColorOf(UiChrome.Tone.Hairline),
+            UiChrome.ColorOf(UiChrome.Tone.Window), Width, Height, S(8));
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        Close();
+    }
+
+    protected override bool ProcessDialogKey(Keys keyData)
+    {
+        if (keyData == Keys.Escape)
+        {
+            Close();
+            return true;
+        }
+        return base.ProcessDialogKey(keyData);
+    }
+
+    public void ShowAt(Form owner, Point anchor)
+    {
+        Show(owner);
+        var work = Screen.FromPoint(anchor).WorkingArea;
+        var x = anchor.X - Width / 2;
+        var y = anchor.Y + S(6);
+        x = Math.Max(work.Left + 4, Math.Min(x, work.Right - Width - 4));
+        y = Math.Max(work.Top + 4, Math.Min(y, work.Bottom - Height - 4));
+        Location = new Point(x, y);
     }
 }
 

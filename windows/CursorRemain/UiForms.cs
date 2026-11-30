@@ -24,7 +24,7 @@ sealed class SettingsForm : Form
     readonly TextBox _actualCny = new() { Width = 220 };
     readonly ComboBox _channel = new FlatCombo { Width = 220 };
     readonly TextBox _cnyRate = new() { Width = 80 };
-    readonly HintBlock _spendHint = UiChrome.Hint(
+    readonly HintDot _spendInfo = UiChrome.Hint(
         "月费填 0 则按套餐预填。",
         "月费填 0 则按套餐预填：Plus $8 / Premium $30 / Super $100 / Ultra $200，旧套餐 Pro $20 / Pro+ $60。年付请填折合月费。实际成本在「账户」里按账号填写。");
     readonly TextBox _thresholds = new() { Width = 180 };
@@ -36,7 +36,7 @@ sealed class SettingsForm : Form
     readonly CheckBox _autoUpdate = new FlatCheck { Text = "自动检查并安装更新", Margin = Padding.Empty };
     readonly Label _updateVersion = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 4, 0, 4) };
     readonly Label _updateStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 0, 0, 4) };
-    readonly HintBlock _updateHint = UiChrome.Hint(
+    readonly HintDot _updateInfo = UiChrome.Hint(
         "对照 GitHub 正式版（v*）自动更新。",
         "对照 GitHub 正式版（v*）。打包版会下载替换后重启；本机有 .NET 8 Desktop Runtime 时下不含运行时的轻量包。开发运行则打开下载页。");
     readonly Button _checkUpdate = ActionButton("检查更新");
@@ -47,7 +47,7 @@ sealed class SettingsForm : Form
     readonly TextBox _cloudDataPassphraseConfirm = new() { Width = 220, UseSystemPasswordChar = true };
     readonly Label _cloudAccount = new() { AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
     readonly Label _syncStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 4, 0, 4) };
-    readonly HintBlock _syncHint = UiChrome.Hint(
+    readonly HintDot _syncInfo = UiChrome.Hint(
         "默认同步方式是服务器保存明细。",
         "「服务器保存明细」把账号、设置和用量存在同步服务器上，登录密码重置后数据仍在；Token 和账号密码对服务器可见。「本机加密信封」沿用原来的端到端加密，需要至少 16 位数据加密口令，服务器只存密文。两台设备要用同一种方式。");
     readonly FlowLayoutPanel _cloudAuth = new() { AutoSize = true, WrapContents = true, FlowDirection = FlowDirection.LeftToRight };
@@ -140,9 +140,9 @@ sealed class SettingsForm : Form
         AutoSizeMode = AutoSizeMode.GrowAndShrink,
     };
     readonly Label _status = new() { AutoSize = true, Visible = false, Margin = new Padding(0, 4, 0, 4) };
-    readonly HintBlock _hint = UiChrome.Hint(
+    readonly HintDot _tokenInfo = UiChrome.Hint(
         "每行一个 Token。",
-        "每行一个 Token。");
+        "每行一个 Token；已在 Cursor 登录时点「从 Cursor 导入」即可。");
     readonly Button _cloudMore = ActionButton("更多");
     AppConfig _cfg;
     readonly Action<AppConfig, bool> _onSaved;
@@ -186,7 +186,7 @@ sealed class SettingsForm : Form
             UpdateSyncModeVisibility();
             _ = ApplyStorageAsync(mode, previous);
         };
-        _syncStorageRow = FieldRow("同步方式", _syncStorage, FormTone.FieldWidthCombo);
+        _syncStorageRow = FieldRow("同步方式", _syncStorage, FormTone.FieldWidthCombo, _syncInfo);
         _cloudEmailRow = FieldRow("邮箱", _cloudEmail);
         _cloudPasswordRow = FieldRow("登录密码", _cloudPassword);
         _cloudDataPassphraseRow = FieldRow("数据加密口令", _cloudDataPassphrase);
@@ -223,11 +223,10 @@ sealed class SettingsForm : Form
         var addStack = MakeStack(
             FollowRow(_loginNew),
             _loginNote,
-            _tokenCaption,
+            FollowRow(ImportRow(_tokenCaption, _tokenInfo)),
             _tokenFrame,
             FollowRow(ImportRow(add, cur)),
-            FollowRow(_status),
-            _hint);
+            FollowRow(_status));
         addStack.Dock = DockStyle.Fill;
         _addPanel.Controls.Add(addStack);
         _addToggle.Click += (_, _) => ShowAddAccount();
@@ -254,9 +253,8 @@ sealed class SettingsForm : Form
         _tabs.AddPage(SettingsLayout.NotifyTab, MakeTab(
             UiChrome.Heading("刷新与通知", first: true),
             FieldRow("刷新间隔（分钟）", _interval, FormTone.FieldWidthShort),
-            FieldRow("月费（美元）", _planUsd, FormTone.FieldWidthShort),
+            FieldRow("月费（美元）", _planUsd, FormTone.FieldWidthShort, _spendInfo),
             FieldRow("美元兑人民币", _cnyRate, FormTone.FieldWidthShort),
-            _spendHint,
             FieldRow("告警阈值", _thresholds, FormTone.FieldWidthMedium),
             FollowRow(_notify),
             FollowRow(_exhaust)));
@@ -267,9 +265,8 @@ sealed class SettingsForm : Form
             FollowRow(_auto),
             FollowRow(_autoUpdate),
             FollowRow(_updateVersion),
-            FollowRow(Flow(_checkUpdate)),
-            FollowRow(_updateStatus),
-            _updateHint));
+            FollowRow(ImportRow(_checkUpdate, _updateInfo)),
+            FollowRow(_updateStatus)));
         _tabs.AddPage(SettingsLayout.SyncTab, MakeTab(
             UiChrome.Heading("云同步", first: true),
             _syncStorageRow,
@@ -280,8 +277,7 @@ sealed class SettingsForm : Form
             _cloudDataPassphraseConfirmRow,
             _cloudAuthRow,
             _cloudActionsRow,
-            FollowRow(_syncStatus),
-            _syncHint));
+            FollowRow(_syncStatus)));
         var cancel = ActionButton("取消");
         var apply = ActionButton("应用");
         var save = ActionButton("保存", UiButtonKind.Primary);
@@ -586,9 +582,10 @@ sealed class SettingsForm : Form
         StretchRows(_addPanel, inner);
         FitFieldRows(_addPanel, dpi);
         _status.MaximumSize = new Size(inner, 0);
-        _hint.SetInnerWidth(inner);
         _addPanel.PerformLayout();
-        var bodyH = Math.Max(UiLayout.ScalePx(200, dpi), MapBottom(_hint, _addPanel) + pad);
+        // 说明图标已经贴到「粘贴已有 Token」标签旁，不再多出一行；高度按整个堆栈算。
+        var stack = _addPanel.Controls.Count > 0 ? _addPanel.Controls[0] : _status;
+        var bodyH = Math.Max(UiLayout.ScalePx(200, dpi), MapBottom(stack, _addPanel) + pad);
         _addDialog.ClientSize = new Size(inner + pad * 2, bodyH + pad);
     }
 
@@ -678,7 +675,7 @@ sealed class SettingsForm : Form
                 child.Width = width;
                 continue;
             }
-            if (child is Panel or FlowLayoutPanel or TableLayoutPanel or HintBlock)
+            if (child is Panel or FlowLayoutPanel or TableLayoutPanel)
                 child.Width = width;
             StretchRows(child, Math.Max(80, width - child.Padding.Horizontal));
         }
@@ -701,9 +698,6 @@ sealed class SettingsForm : Form
         foreach (var label in new[] { _pageStatus, _syncStatus, _endAt })
             label.MaximumSize = new Size(inner, 0);
         _status.MaximumSize = new Size(addInner, 0);
-        foreach (var hint in new[] { _syncHint, _spendHint, _updateHint })
-            hint.SetInnerWidth(inner);
-        _hint.SetInnerWidth(addInner);
     }
 
     void RenameActive()
@@ -859,20 +853,27 @@ sealed class SettingsForm : Form
         return row;
     }
 
-    static Panel FieldRow(string label, Control field, int width = FormTone.FieldMaxWidth)
+    static Panel FieldRow(string label, Control field, int width = FormTone.FieldMaxWidth, Control? trail = null)
     {
         field.Margin = Padding.Empty;
         field.MinimumSize = new Size(0, FormTone.FieldHeight);
         field.MaximumSize = Size.Empty;
+        FieldRowPanel row;
         if ((field is TextBox box && !box.Multiline) || field is ComboBox or FlatDatePicker or NumericUpDown)
         {
             var framed = UiChrome.Frame(field);
             framed.Dock = DockStyle.None;
             framed.Margin = Padding.Empty;
-            return new FieldRowPanel(label, framed, width);
+            row = new FieldRowPanel(label, framed, width);
         }
-        field.Dock = DockStyle.None;
-        return new FieldRowPanel(label, field, width);
+        else
+        {
+            field.Dock = DockStyle.None;
+            row = new FieldRowPanel(label, field, width);
+        }
+        // 说明图标贴在标签后面，和 macOS 端一样，不单独占一行。
+        if (trail is not null) row.SetCaptionTrail(trail);
+        return row;
     }
 
     static TableLayoutPanel PathRow(TextBox path, Button browse)
