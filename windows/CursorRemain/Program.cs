@@ -523,7 +523,13 @@ sealed partial class TrayContext : ApplicationContext
                 _settings = new SettingsForm(_config, (cfg, reconcile) => ApplyConfig(cfg, true, reconcile), async prefer =>
                 {
                     return await SessionImporter.ImportAndValidate(_client, SessionImporter.DefaultPreferBrowsers(), SessionImporter.OnlyBrowsers(prefer), _config.ExistingTokenVariants());
-                }, startImport, CheckUpdateAsync, RequestRefresh);
+                }, startImport, CheckUpdateAsync, RequestRefresh, (title, body) =>
+                {
+                    OnUi(() =>
+                    {
+                        try { _icon.ShowBalloonTip(4000, title, body, ToolTipIcon.Info); } catch { }
+                    });
+                });
                 _settings.FormClosed += (_, _) => _settings = null;
                 _settings.Show();
                 if (focusToken) _settings.FocusToken();

@@ -10,7 +10,10 @@ public static class FormTone
     public const int FieldInset = 3;
     public const int ButtonMinHeight = 28;
     public const int ButtonMinWidth = 72;
-    public const int LabelColumn = 160;
+    /// <summary>设置行左侧标签列宽度（与 macOS 设置页一致）。</summary>
+    public const int LabelColumn = 132;
+    /// <summary>设置行统一行高。</summary>
+    public const int RowHeight = 34;
     public const int FieldWidthFill = 0;
     public const int FieldWidthShort = 96;
     public const int FieldWidthDuration = 112;

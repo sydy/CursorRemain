@@ -1595,12 +1595,13 @@ sealed class FieldRowPanel : Panel
     public int ScaledFieldWidth(int dpi) =>
         FieldWidth > 0 ? UiLayout.ScalePx(FieldWidth, dpi) : Math.Max(8, Width);
 
-    public FieldRowPanel(string label, Control field, int fieldWidth = FormTone.FieldMaxWidth)
+    public FieldRowPanel(string label, Control field, int fieldWidth = FormTone.FieldMaxWidth, bool side = false)
     {
+        Side = side;
         AutoSize = false;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Dock = DockStyle.None;
-        Margin = new Padding(0, 4, 0, 6);
+        Margin = side ? new Padding(0, 0, 0, 0) : new Padding(0, 4, 0, 6);
         Tag = UiChrome.FieldRowTag;
         FieldWidth = fieldWidth;
         Caption = new Label
@@ -1618,14 +1619,17 @@ sealed class FieldRowPanel : Panel
         field.Margin = Padding.Empty;
         Controls.Add(field);
         Controls.Add(Caption);
-        Height = FormTone.FieldHeight + (label.Length > 0 ? 24 : 8);
+        Height = side ? UiLayout.ScalePx(FormTone.RowHeight, 96) : FormTone.FieldHeight + (label.Length > 0 ? 24 : 8);
         MinimumSize = new Size(0, Height);
     }
+
+    /// <summary>标签在左固定列、控件贴齐右边线（macOS 设置页的行结构）。</summary>
+    public bool Side { get; }
 
     public void Fit(int dpi)
     {
         var h = MeasureHeight(dpi, Width);
-        MinimumSize = new Size(0, h);
+        MinimumSize = new Size(MinimumSize.Width, h);
         Height = h;
         PerformLayout();
     }
@@ -1633,9 +1637,30 @@ sealed class FieldRowPanel : Panel
     int MeasureHeight(int dpi, int width)
     {
         var fieldH = Math.Max(UiChrome.FieldPx(dpi), Field?.GetPreferredSize(new Size(Math.Max(80, width), 0)).Height ?? 0);
+        if (Side)
+            return Math.Max(UiLayout.ScalePx(FormTone.RowHeight, dpi), fieldH + UiLayout.ScalePx(8, dpi));
         if (!HasCaption) return fieldH;
         return CaptionHeight(dpi) + UiLayout.ScalePx(4, dpi) + fieldH;
     }
+
+    /// <summary>按钮组 / 勾选框这类按“子控件实际宽度之和”算，避免按首选宽度留出多余空隙。</summary>
+    static int FlowContentWidth(FlowLayoutPanel flow)
+    {
+        var w = 0;
+        Control? last = null;
+        foreach (Control child in flow.Controls)
+        {
+            if (!child.Visible) continue;
+            w += child.Width + child.Margin.Left + child.Margin.Right;
+            last = child;
+        }
+        if (last is not null) w -= last.Margin.Right;
+        return w;
+    }
+
+    /// <summary>侧栏模式的标签列宽，超出 42% 宽度时退让。</summary>
+    public int SideLabelWidth(int dpi) =>
+        Math.Min(UiLayout.ScalePx(FormTone.LabelColumn, dpi), Math.Max(UiLayout.ScalePx(64, dpi), (int)(Width * 0.42f)));
 
     int CaptionHeight(int dpi) => UiLayout.ScalePx(18, dpi);
 
@@ -1653,8 +1678,14 @@ sealed class FieldRowPanel : Panel
         var want = MeasureHeight(dpi, Width);
         if (Math.Abs(Height - want) > 1)
         {
-            MinimumSize = new Size(0, want);
+            MinimumSize = new Size(MinimumSize.Width, want);
             Height = want;
+        }
+        if (Side)
+        {
+            LayoutSide(dpi);
+            base.OnLayout(levent);
+            return;
         }
         var capH = HasCaption ? CaptionHeight(dpi) : 0;
         var gap = HasCaption ? UiLayout.ScalePx(4, dpi) : 0;
@@ -1677,6 +1708,114 @@ sealed class FieldRowPanel : Panel
         var fieldH = Math.Max(8, Height - capH - gap);
         Field.SetBounds(0, capH + gap, fieldW, fieldH);
         base.OnLayout(levent);
+    }
+
+    /// <summary>标签占左侧固定列，控件贴齐右边线并垂直居中。</summary>
+    void LayoutSide(int dpi)
+    {
+        var labelW = HasCaption ? SideLabelWidth(dpi) : 0;
+        var gap = HasCaption ? UiLayout.ScalePx(10, dpi) : 0;
+        if (HasCaption)
+            Caption.SetBounds(0, 0, labelW, Height);
+        else
+            Caption.SetBounds(0, 0, 0, 0);
+
+        if (CaptionTrail is { } trail && HasCaption)
+        {
+            var capTextW = TextRenderer.MeasureText(Caption.Text, Caption.Font,
+                new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width;
+            var tx = Math.Min(Math.Max(0, labelW - trail.Width), capTextW + UiLayout.ScalePx(6, dpi));
+            trail.SetBounds(tx, Math.Max(0, (Height - trail.Height) / 2), trail.Width, trail.Height);
+        }
+
+        var avail = Math.Max(UiLayout.ScalePx(48, dpi), Width - labelW - gap);
+        Field.Dock = DockStyle.None;
+        Field.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        // 上一轮布局留下的封顶宽度会把 AutoSize 控件“棘轮”式压窄，先清掉再量。
+        Field.MaximumSize = Size.Empty;
+        // 勾选框、状态文字、按钮组这类“小控件”按内容宽度贴右，不再撑满整段。
+        var compact = Field is CheckBox || Field is RadioButton || Field is Label || Field is FlowLayoutPanel;
+        if (Field is Label text)
+        {
+            text.AutoSize = false;
+            text.TextAlign = ContentAlignment.MiddleRight;
+        }
+        var pref = Field.GetPreferredSize(new Size(avail, 0));
+        int fieldW;
+        if (HasCaption && !compact)
+        {
+            var maxW = FieldWidth > 0 ? ScaledFieldWidth(dpi) : avail;
+            fieldW = Math.Min(avail, maxW);
+        }
+        else
+        {
+            // 按钮组 / 勾选框这类按“子控件实际宽度之和”算，避免按首选宽度留出多余空隙。
+            var natural = Field is FlowLayoutPanel flow ? Math.Max(FlowContentWidth(flow), pref.Width) : pref.Width;
+            fieldW = Math.Min(avail, Math.Max(natural + UiLayout.ScalePx(2, dpi), UiLayout.ScalePx(18, dpi)));
+        }
+        Field.MaximumSize = new Size(Math.Max(8, fieldW), 0);
+        var fieldH = compact ? pref.Height : Math.Max(UiChrome.FieldPx(dpi), pref.Height);
+        fieldH = Math.Min(fieldH, Math.Max(8, Height - UiLayout.ScalePx(4, dpi)));
+        Field.SetBounds(Math.Max(0, Width - fieldW), Math.Max(0, (Height - fieldH) / 2), fieldW, fieldH);
+    }
+}
+
+/// <summary>设置行之间的细分隔线。</summary>
+sealed class HairlineRow : Control
+{
+    public HairlineRow()
+    {
+        Height = 2;
+        Margin = new Padding(0, 0, 0, 0);
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        using var pen = new Pen(UiChrome.ColorOf(UiChrome.Tone.Hairline));
+        var y = Math.Max(0, Height / 2);
+        e.Graphics.DrawLine(pen, 0, y, Width, y);
+    }
+}
+
+/// <summary>菜单栏/托盘图标的实时预览：和托盘同一套绘制，按 22px 显示。</summary>
+sealed class TrayIconPreview : Control
+{
+    double? _remaining;
+    bool _error;
+    string _mode = "ring";
+
+    public TrayIconPreview()
+    {
+        Size = new Size(26, 26);
+        MinimumSize = new Size(26, 26);
+        MaximumSize = new Size(26, 26);
+        Margin = new Padding(10, 0, 0, 0);
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+    }
+
+    public void Show(double? remaining, bool error, string mode)
+    {
+        if (_remaining == remaining && _error == error && _mode == mode) return;
+        _remaining = remaining;
+        _error = error;
+        _mode = string.IsNullOrEmpty(mode) ? "ring" : mode;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (Width <= 0 || Height <= 0) return;
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var clear = new SolidBrush(BackColor))
+            g.FillRectangle(clear, ClientRectangle);
+        var box = Math.Max(10, Math.Min(Width, Height));
+        var rect = new Rectangle(0, Math.Max(0, (Height - box) / 2), box, box);
+        using var icon = IconRenderer.Make(_remaining, _error, _mode, box);
+        using var bmp = icon.ToBitmap();
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(bmp, rect);
     }
 }
 

@@ -28,12 +28,19 @@ sealed class SettingsForm : Form
         "月费填 0 则按套餐预填。",
         "月费填 0 则按套餐预填：Plus $8 / Premium $30 / Super $100 / Ultra $200，旧套餐 Pro $20 / Pro+ $60。年付请填折合月费。实际成本在「账户」里按账号填写。");
     readonly TextBox _thresholds = new() { Width = 180 };
-    readonly CheckBox _notify = new FlatCheck { Text = "启用用量通知", Margin = Padding.Empty };
-    readonly CheckBox _exhaust = new FlatCheck { Text = "启用耗尽风险通知", Margin = Padding.Empty };
+    readonly CheckBox _notify = new FlatCheck { Text = "", Margin = Padding.Empty };
+    readonly CheckBox _exhaust = new FlatCheck { Text = "", Margin = Padding.Empty };
     readonly ComboBox _mode = new FlatCombo { Width = 200 };
     readonly AppearanceSegment _appearance = new();
-    readonly CheckBox _auto = new FlatCheck { Text = "开机自启", Margin = Padding.Empty };
-    readonly CheckBox _autoUpdate = new FlatCheck { Text = "自动检查并安装更新", Margin = Padding.Empty };
+    readonly CheckBox _auto = new FlatCheck { Text = "", Margin = Padding.Empty };
+    readonly CheckBox _autoUpdate = new FlatCheck { Text = "", Margin = Padding.Empty };
+    readonly Label _autostartNote = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(8, 0, 0, 0), Text = "下次登录生效" };
+    readonly TrayIconPreview _trayPreview = new();
+    readonly Button _notifyTest = ActionButton("发送测试通知");
+    readonly Label _notifyTestStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 0, 8, 0) };
+    readonly HintDot _intervalInfo = UiChrome.Hint("最短 5 分钟。", "后台多久拉一次额度，最短 5 分钟。");
+    readonly HintDot _thresholdInfo = UiChrome.Hint("逗号分隔，例如 50,20,5。", "剩余额度跌破每一档时提醒一次，逗号分隔，例如 50,20,5。");
+    readonly HintDot _exhaustInfo = UiChrome.Hint("按本月消耗速度估算。", "按本月消耗速度估算，可能在周期结束前用完时提醒。");
     readonly Label _updateVersion = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 4, 0, 4) };
     readonly Label _updateStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 0, 0, 4) };
     readonly HintDot _updateInfo = UiChrome.Hint(
@@ -50,11 +57,12 @@ sealed class SettingsForm : Form
     readonly HintDot _syncInfo = UiChrome.Hint(
         "默认同步方式是服务器保存明细。",
         "「服务器保存明细」把账号、设置和用量存在同步服务器上，登录密码重置后数据仍在；Token 和账号密码对服务器可见。「本机加密信封」沿用原来的端到端加密，需要至少 16 位数据加密口令，服务器只存密文。两台设备要用同一种方式。");
-    readonly FlowLayoutPanel _cloudAuth = new() { AutoSize = true, WrapContents = true, FlowDirection = FlowDirection.LeftToRight };
-    readonly FlowLayoutPanel _cloudActions = new() { AutoSize = true, WrapContents = true, FlowDirection = FlowDirection.LeftToRight };
+    readonly FlowLayoutPanel _cloudAuth = new() { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight };
+    readonly FlowLayoutPanel _cloudActions = new() { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight };
     readonly Panel _cloudAuthRow;
     readonly Panel _cloudActionsRow;
     readonly Panel _syncStorageRow;
+    readonly Panel _cloudAccountRow;
     readonly Panel _cloudEmailRow;
     readonly Panel _cloudPasswordRow;
     readonly Panel _cloudDataPassphraseRow;
@@ -150,13 +158,15 @@ sealed class SettingsForm : Form
     readonly Func<bool, Task<string>> _checkUpdateAction;
     readonly Action _requestRefresh;
 
+    readonly Action<string, string> _testNotify;
+
     bool _importing;
     bool _loading;
     bool _fitting;
 
-    public SettingsForm(AppConfig cfg, Action<AppConfig, bool> onSaved, Func<string?, Task<ImportResult>> import, bool startImport, Func<bool, Task<string>> checkUpdate, Action requestRefresh)
+    public SettingsForm(AppConfig cfg, Action<AppConfig, bool> onSaved, Func<string?, Task<ImportResult>> import, bool startImport, Func<bool, Task<string>> checkUpdate, Action requestRefresh, Action<string, string> testNotify)
     {
-        _cfg = cfg; _onSaved = onSaved; _import = import; _checkUpdateAction = checkUpdate; _requestRefresh = requestRefresh;
+        _cfg = cfg; _onSaved = onSaved; _import = import; _checkUpdateAction = checkUpdate; _requestRefresh = requestRefresh; _testNotify = testNotify;
         SuspendLayout();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
@@ -171,6 +181,8 @@ sealed class SettingsForm : Form
         var cur = ActionButton("从 Cursor 导入");
         var add = ActionButton("添加");
         _kind.Items.AddRange(["长期账号", "临时账号"]);
+        _mode.SelectedValueChanged += (_, _) => RefreshTrayPreview();
+        _notifyTest.Click += (_, _) => SendTestNotification();
         _endAtRow = FollowRow(_endAt);
         _startRow = FieldRow("开始时间", _startAt, FormTone.FieldWidthCombo);
         _durationRow = FieldRow("有效时间", DurationFields());
@@ -193,8 +205,9 @@ sealed class SettingsForm : Form
         _cloudDataPassphraseConfirmRow = FieldRow("确认加密口令", _cloudDataPassphraseConfirm);
         _cloudAuth.Controls.AddRange([_cloudLogin, _cloudRegister, _cloudVerify, _cloudResendVerify, _cloudForgot, _cloudGenerateKey]);
         _cloudActions.Controls.AddRange([_syncNow, _cloudMore]);
-        _cloudAuthRow = FollowRow(_cloudAuth);
-        _cloudActionsRow = FollowRow(_cloudActions);
+        _cloudAuthRow = FieldRow("", _cloudAuth);
+        _cloudActionsRow = FieldRow("", _cloudActions);
+        _cloudAccountRow = FieldRow("账号", _cloudAccount);
         var cloudMenu = new ContextMenuStrip();
         UiChrome.StyleMenu(cloudMenu);
         cloudMenu.Items.Add("退出登录", null, (_, _) => _cloudLogout.PerformClick());
@@ -252,31 +265,47 @@ sealed class SettingsForm : Form
             _doubaoCard));
         _tabs.AddPage(SettingsLayout.NotifyTab, MakeTab(
             UiChrome.Heading("刷新与通知", first: true),
-            FieldRow("刷新间隔（分钟）", _interval, FormTone.FieldWidthShort),
+            SectionCaption("刷新"),
+            FieldRow("刷新间隔（分钟）", _interval, FormTone.FieldWidthShort, _intervalInfo),
+            SectionCaption("成本估算"),
             FieldRow("月费（美元）", _planUsd, FormTone.FieldWidthShort, _spendInfo),
+            DividerRow(),
             FieldRow("美元兑人民币", _cnyRate, FormTone.FieldWidthShort),
-            FieldRow("告警阈值", _thresholds, FormTone.FieldWidthMedium),
-            FollowRow(_notify),
-            FollowRow(_exhaust)));
+            SectionCaption("提醒"),
+            FieldRow("告警阈值", _thresholds, FormTone.FieldWidthMedium, _thresholdInfo),
+            DividerRow(),
+            FieldRow("启用用量通知", _notify),
+            DividerRow(),
+            FieldRow("启用耗尽风险通知", _exhaust, FormTone.FieldMaxWidth, _exhaustInfo),
+            DividerRow(),
+            FieldRow("测试通知", ImportRow(_notifyTestStatus, _notifyTest))));
         _tabs.AddPage(SettingsLayout.TrayTab, MakeTab(
-            UiChrome.Heading("常规", first: true),
+            UiChrome.Heading("托盘与启动", first: true),
+            SectionCaption("外观"),
             FieldRow("颜色", _appearance, AppearanceSegment.DesignWidth),
-            FieldRow("托盘图标", _mode, FormTone.FieldWidthCombo),
-            FollowRow(_auto),
-            FollowRow(_autoUpdate),
-            FollowRow(_updateVersion),
-            FollowRow(ImportRow(_checkUpdate, _updateInfo)),
-            FollowRow(_updateStatus)));
+            SectionCaption("菜单栏图标"),
+            FieldRow("图标样式", ImportRow(_mode, _trayPreview), FormTone.FieldWidthCombo + 40),
+            SectionCaption("启动与更新"),
+            FieldRow("开机自启", ImportRow(_autostartNote, _auto)),
+            DividerRow(),
+            FieldRow("自动检查并安装更新", _autoUpdate),
+            DividerRow(),
+            FieldRow("更新", ImportRow(_updateStatus, _checkUpdate), FormTone.FieldMaxWidth, _updateInfo),
+            DividerRow(),
+            FieldRow("版本", _updateVersion)));
         _tabs.AddPage(SettingsLayout.SyncTab, MakeTab(
             UiChrome.Heading("云同步", first: true),
+            SectionCaption("同步"),
             _syncStorageRow,
-            FollowRow(_cloudAccount),
+            SectionCaption("云账号"),
+            _cloudAccountRow,
             _cloudEmailRow,
             _cloudPasswordRow,
             _cloudDataPassphraseRow,
             _cloudDataPassphraseConfirmRow,
             _cloudAuthRow,
             _cloudActionsRow,
+            SectionCaption("状态"),
             FollowRow(_syncStatus)));
         var cancel = ActionButton("取消");
         var apply = ActionButton("应用");
@@ -853,7 +882,7 @@ sealed class SettingsForm : Form
         return row;
     }
 
-    static Panel FieldRow(string label, Control field, int width = FormTone.FieldMaxWidth, Control? trail = null)
+    static Panel FieldRow(string label, Control field, int width = FormTone.FieldMaxWidth, Control? trail = null, bool side = true)
     {
         field.Margin = Padding.Empty;
         field.MinimumSize = new Size(0, FormTone.FieldHeight);
@@ -864,17 +893,30 @@ sealed class SettingsForm : Form
             var framed = UiChrome.Frame(field);
             framed.Dock = DockStyle.None;
             framed.Margin = Padding.Empty;
-            row = new FieldRowPanel(label, framed, width);
+            row = new FieldRowPanel(label, framed, width, side);
         }
         else
         {
             field.Dock = DockStyle.None;
-            row = new FieldRowPanel(label, field, width);
+            row = new FieldRowPanel(label, field, width, side);
         }
         // 说明图标贴在标签后面，和 macOS 端一样，不单独占一行。
         if (trail is not null) row.SetCaptionTrail(trail);
         return row;
     }
+
+    /// <summary>分组小标题（和 macOS 设置页的「刷新 / 成本估算 / 提醒」一致）。</summary>
+    static Label SectionCaption(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        ForeColor = Color.DimGray,
+        Font = UiChrome.UiFont(8.5f, FontStyle.Bold),
+        Margin = new Padding(0, 10, 0, 4),
+    };
+
+    /// <summary>设置行之间的细分隔线。</summary>
+    static Control DividerRow() => new HairlineRow();
 
     static TableLayoutPanel PathRow(TextBox path, Button browse)
     {
@@ -1269,7 +1311,8 @@ sealed class SettingsForm : Form
             _appearance.Value = cfg.ColorMode;
             _auto.Checked = cfg.AutostartEnabled;
             _autoUpdate.Checked = cfg.AutoUpdateEnabled;
-            _updateVersion.Text = "当前版本  " + AppUpdate.DisplayVersion();
+            _updateVersion.Text = AppUpdate.DisplayVersion();
+            RefreshTrayPreview();
             if (string.IsNullOrWhiteSpace(_updateStatus.Text))
                 _updateStatus.Text = string.IsNullOrWhiteSpace(cfg.UpdateLastError)
                     ? (string.IsNullOrWhiteSpace(cfg.UpdateLastCheckAt) ? "" : "上次检查 " + AccountSync.FormatLocal(cfg.UpdateLastCheckAt))
@@ -1310,6 +1353,33 @@ sealed class SettingsForm : Form
             UpdateAccountButtons();
         }
         finally { _loading = false; }
+    }
+
+    /// <summary>菜单栏图标预览：和托盘同一套绘制，用展示账号最近一次的额度。</summary>
+    void RefreshTrayPreview()
+    {
+        var acc = _cfg.DisplayAccount;
+        var error = acc is not null && !string.IsNullOrEmpty(acc.LastError);
+        var mode = _mode.SelectedIndex switch { 1 => "number", 2 => "dot", _ => "ring" };
+        _trayPreview.Show(acc?.LastRemaining, error, mode);
+    }
+
+    void SendTestNotification()
+    {
+        var acc = _cfg.DisplayAccount;
+        var body = acc?.LastRemaining is { } r
+            ? $"当前剩余额度 {r:0}%，这是一条测试通知。"
+            : "这是一条测试通知。";
+        _testNotify("额度提醒（测试）", body);
+        _notifyTestStatus.Text = "已发送，没收到请检查系统通知权限";
+        var timer = new System.Windows.Forms.Timer { Interval = 6000 };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            timer.Dispose();
+            if (!IsDisposed) _notifyTestStatus.Text = "";
+        };
+        timer.Start();
     }
 
     void UpdateSyncModeVisibility()
