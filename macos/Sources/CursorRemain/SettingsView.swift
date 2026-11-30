@@ -593,83 +593,172 @@ struct SettingsRootView: View {
     }
 
     var syncPage: some View {
-        settingsPage(spacing: 12) {
+        settingsPage(spacing: 16) {
             Text("云同步").font(.title3.bold())
-            HStack(spacing: 6) {
-                Picker("同步方式", selection: storageBinding) {
-                    Text("服务器保存明细").tag("server")
-                    Text("本机加密信封").tag("envelope")
+
+            SettingsSection("同步") {
+                SettingsRow("同步方式", hint: storageHint(for: store.config.syncStorage)) {
+                    Picker("", selection: storageBinding) {
+                        Text("服务器保存明细").tag("server")
+                        Text("本机加密信封").tag("envelope")
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .pickerStyle(.menu)
-                InfoHint(text: storageHint(for: store.config.syncStorage))
             }
-            if store.config.cloudLoggedIn {
-                Text("已登录  \(store.config.cloudEmail)")
-                HStack {
-                    Button("立即同步") { syncNow() }
-                    Button("退出登录") { logoutCloud() }
-                    Button("修改密码") { showChangePassword.toggle() }
-                    if store.config.syncStorage == "envelope" {
-                        Button("更改数据加密口令") { showChangeDataPassphrase.toggle() }
-                    }
-                    Button("注销账号") { showDeleteConfirm.toggle() }
-                    Button("导出…") { exportFile() }
-                    Button("导入…") { importFile() }
+
+            SettingsSection("云账号") {
+                if store.config.cloudLoggedIn {
+                    syncLoggedInRows
+                } else {
+                    syncLoginRows
                 }
-                if showChangePassword {
-                    SecureField("当前密码", text: $oldCloudPassword)
-                    SecureField("新密码（至少 8 位）", text: $newCloudPassword)
-                    SecureField("确认新密码", text: $confirmCloudPassword)
-                    Button("确认修改") { changePassword() }
-                }
-                if showChangeDataPassphrase {
-                    SecureField("新数据加密口令（至少 16 位）", text: $newDataPassphrase)
-                    SecureField("确认新口令", text: $confirmDataPassphrase)
-                    Button("重封云端数据") { changeDataPassphrase() }
-                }
-                if showDeleteConfirm {
-                    Text("将删除云端账号和加密数据，本机账号不受影响。忘记密码也不能恢复云端数据。")
-                        .font(.caption)
+            }
+
+            SettingsSection("状态") {
+                SettingsRow("") {
+                    Text(syncStatus.isEmpty ? "—" : syncStatus)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                    SecureField("输入登录密码确认", text: $deletePassword)
-                    Button("确认注销") { deleteCloudAccount() }
+                        .multilineTextAlignment(.trailing)
                 }
-            } else {
-                TextField("邮箱", text: $cloudEmail)
-                SecureField("登录密码（至少 8 位）", text: $cloudPassword)
+            }
+        }
+    }
+
+    @ViewBuilder var syncLoggedInRows: some View {
+        SettingsRow("账号") {
+            Text("已登录  \(store.config.cloudEmail)")
+                .font(.system(size: 12, weight: .semibold))
+        }
+        SettingsRowDivider()
+        SettingsRow("") {
+            FlowRow(spacing: 8) {
+                Button("立即同步") { syncNow() }
+                Button("退出登录") { logoutCloud() }
+                Button("修改密码") { showChangePassword.toggle() }
                 if store.config.syncStorage == "envelope" {
-                    SecureField("数据加密口令（至少 16 位随机短语）", text: $cloudDataPassphrase)
-                    SecureField("确认数据加密口令", text: $cloudDataPassphraseConfirm)
+                    Button("更改数据加密口令") { showChangeDataPassphrase.toggle() }
                 }
-                HStack {
-                    Button("登录") { authCloud(register: false) }
-                    Button("注册") { authCloud(register: true) }
-                    if store.config.syncStorage == "envelope" {
-                        Button("生成随机加密口令") { generateDataPassphrase() }
-                    }
-                    Button("忘记密码") { requestPasswordReset() }
-                    Button("导出…") { exportFile() }
-                    Button("导入…") { importFile() }
+                Button("注销账号") { showDeleteConfirm.toggle() }
+                Button("导出…") { exportFile() }
+                Button("导入…") { importFile() }
+            }
+        }
+        if showChangePassword {
+            SettingsRowDivider()
+            SettingsRow("当前密码") {
+                fieldWidth(SecureField("", text: $oldCloudPassword), max: 200)
+            }
+            SettingsRowDivider()
+            SettingsRow("新密码", hint: "至少 8 位。") {
+                fieldWidth(SecureField("", text: $newCloudPassword), max: 200)
+            }
+            SettingsRowDivider()
+            SettingsRow("确认新密码") {
+                fieldWidth(SecureField("", text: $confirmCloudPassword), max: 200)
+            }
+            SettingsRowDivider()
+            SettingsRow("") {
+                Button("确认修改") { changePassword() }
+            }
+        }
+        if showChangeDataPassphrase {
+            SettingsRowDivider()
+            SettingsRow("新数据加密口令", hint: "至少 16 位随机短语。") {
+                fieldWidth(SecureField("", text: $newDataPassphrase), max: 200)
+            }
+            SettingsRowDivider()
+            SettingsRow("确认新口令") {
+                fieldWidth(SecureField("", text: $confirmDataPassphrase), max: 200)
+            }
+            SettingsRowDivider()
+            SettingsRow("") {
+                Button("重封云端数据") { changeDataPassphrase() }
+            }
+        }
+        if showDeleteConfirm {
+            SettingsRowDivider()
+            SettingsRow(
+                "注销",
+                hint: "将删除云端账号和加密数据，本机账号不受影响。忘记密码也不能恢复云端数据。"
+            ) {
+                fieldWidth(SecureField("登录密码", text: $deletePassword), max: 200)
+            }
+            SettingsRowDivider()
+            SettingsRow("") {
+                Button("确认注销") { deleteCloudAccount() }
+            }
+        }
+    }
+
+    @ViewBuilder var syncLoginRows: some View {
+        SettingsRow("邮箱") {
+            fieldWidth(TextField("", text: $cloudEmail), max: 200)
+        }
+        SettingsRowDivider()
+        SettingsRow("登录密码", hint: "至少 8 位。") {
+            fieldWidth(SecureField("", text: $cloudPassword), max: 200)
+        }
+        if store.config.syncStorage == "envelope" {
+            SettingsRowDivider()
+            SettingsRow("数据加密口令", hint: "至少 16 位随机短语，两台设备要用同一个。") {
+                fieldWidth(SecureField("", text: $cloudDataPassphrase), max: 200)
+            }
+            SettingsRowDivider()
+            SettingsRow("确认加密口令") {
+                fieldWidth(SecureField("", text: $cloudDataPassphraseConfirm), max: 200)
+            }
+        }
+        SettingsRowDivider()
+        SettingsRow("") {
+            FlowRow(spacing: 8) {
+                Button("登录") { authCloud(register: false) }
+                Button("注册") { authCloud(register: true) }
+                if store.config.syncStorage == "envelope" {
+                    Button("生成随机加密口令") { generateDataPassphrase() }
                 }
-                if !generatedDataPassphrase.isEmpty {
-                    Text("请复制并保存到密码管理器；其他设备需要此口令：\n\(generatedDataPassphrase)")
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                }
-                if showVerification {
-                    TextField("邮件中的 6 位验证码", text: $verificationCode)
+                Button("忘记密码") { requestPasswordReset() }
+                Button("导出…") { exportFile() }
+                Button("导入…") { importFile() }
+            }
+        }
+        if !generatedDataPassphrase.isEmpty {
+            SettingsRowDivider()
+            SettingsRow("口令") {
+                Text(generatedDataPassphrase)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .multilineTextAlignment(.trailing)
+            }
+        }
+        if showVerification {
+            SettingsRowDivider()
+            SettingsRow("验证码", hint: "邮件中的 6 位验证码。") {
+                fieldWidth(TextField("", text: $verificationCode), max: 120)
+            }
+            SettingsRowDivider()
+            SettingsRow("") {
+                FlowRow(spacing: 8) {
                     Button("验证邮箱并登录") { verifyCloudEmail() }
                     Button("重发验证邮件") { resendVerificationEmail() }
                 }
-                if showPasswordReset {
-                    TextField("邮件中的 6 位重置码", text: $resetCode)
-                    SecureField("新登录密码", text: $resetNewPassword)
-                    Button("重置登录密码") { confirmPasswordReset() }
-                }
             }
-            Text(syncStatus.isEmpty ? " " : syncStatus)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        }
+        if showPasswordReset {
+            SettingsRowDivider()
+            SettingsRow("重置码", hint: "邮件中的 6 位重置码。") {
+                fieldWidth(TextField("", text: $resetCode), max: 120)
+            }
+            SettingsRowDivider()
+            SettingsRow("新登录密码") {
+                fieldWidth(SecureField("", text: $resetNewPassword), max: 200)
+            }
+            SettingsRowDivider()
+            SettingsRow("") {
+                Button("重置登录密码") { confirmPasswordReset() }
+            }
         }
     }
 
@@ -1675,15 +1764,17 @@ private struct SettingsRow<Content: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            HStack(spacing: 3) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.primary)
-                if let hint {
-                    InfoHint(text: hint)
+            if !title.isEmpty {
+                HStack(spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.primary)
+                    if let hint {
+                        InfoHint(text: hint)
+                    }
                 }
+                .frame(width: SettingsMetrics.labelColumn, alignment: .leading)
             }
-            .frame(width: SettingsMetrics.labelColumn, alignment: .leading)
 
             HStack(spacing: 8) {
                 if let note, !note.isEmpty {
@@ -1728,6 +1819,46 @@ private struct SettingsRowDivider: View {
         Rectangle()
             .fill(Color.primary.opacity(0.07))
             .frame(height: 1)
+    }
+}
+
+/// 一行放不下就折行的按钮组（设置行右侧的操作按钮）。
+private struct FlowRow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineH: CGFloat = 0
+        for sub in subviews {
+            let size = sub.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxW {
+                x = 0
+                y += lineH + spacing
+                lineH = 0
+            }
+            x += size.width + spacing
+            lineH = max(lineH, size.height)
+        }
+        return CGSize(width: min(maxW, max(x - spacing, 0)), height: y + lineH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineH: CGFloat = 0
+        for sub in subviews {
+            let size = sub.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > bounds.width {
+                x = 0
+                y += lineH + spacing
+                lineH = 0
+            }
+            sub.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            lineH = max(lineH, size.height)
+        }
     }
 }
 
