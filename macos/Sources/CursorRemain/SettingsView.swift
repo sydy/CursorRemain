@@ -44,6 +44,7 @@ struct SettingsRootView: View {
     @State private var doubaoLoginRunning = false
     @FocusState private var tokenFocused: Bool
     @State private var fittedBody: CGFloat = 0
+    @State private var testNotifyNote = ""
     var startImport: Bool = false
     var focusToken: Bool = false
 
@@ -440,62 +441,153 @@ struct SettingsRootView: View {
     }
 
     var notifyPage: some View {
-        settingsPage(spacing: 14) {
+        settingsPage(spacing: 16) {
             Text("刷新与通知").font(.title3.bold())
-            fieldCaption("刷新间隔（分钟）")
-            fieldWidth(TextField("10", text: $intervalText).textFieldStyle(.plain), max: 96)
-            HStack(spacing: 4) {
-                fieldCaption("月费（美元）")
-                InfoHint(text: "填 0 时按套餐预填：Plus $8 / Premium $30 / Super $100 / Ultra $200，旧 Pro $20 / Pro+ $60；年付填折合月费。实际成本在「账户」按账号填写。")
+
+            SettingsSection("刷新") {
+                SettingsRow("刷新间隔（分钟）", hint: "后台多久拉一次额度，最短 5 分钟。") {
+                    fieldWidth(TextField("10", text: $intervalText).textFieldStyle(.plain), max: 96)
+                }
             }
-            fieldWidth(TextField("20", text: $planUsdText).textFieldStyle(.plain), max: 96)
-            fieldCaption("美元兑人民币")
-            fieldWidth(TextField("7.5", text: $cnyRateText).textFieldStyle(.plain), max: 96)
-            HStack(spacing: 4) {
-                fieldCaption("告警阈值")
-                InfoHint(text: "剩余额度跌破每一档时提醒一次，逗号分隔，例如 50,20,5。")
+
+            SettingsSection("成本估算") {
+                SettingsRow(
+                    "月费（美元）",
+                    hint: "填 0 时按套餐预填：Plus $8 / Premium $30 / Super $100 / Ultra $200，旧 Pro $20 / Pro+ $60；年付填折合月费。实际成本在「账户」按账号填写。"
+                ) {
+                    fieldWidth(TextField("20", text: $planUsdText).textFieldStyle(.plain), max: 96)
+                }
+                SettingsRowDivider()
+                SettingsRow("美元兑人民币") {
+                    fieldWidth(TextField("7.5", text: $cnyRateText).textFieldStyle(.plain), max: 96)
+                }
             }
-            fieldWidth(TextField("50,20,5", text: $thresholdText).textFieldStyle(.plain), max: 160)
-            Toggle("启用用量通知", isOn: notifyBinding)
-            HStack(spacing: 4) {
-                Toggle("启用耗尽风险通知", isOn: exhaustBinding)
-                    .fixedSize()
-                InfoHint(text: "按本月消耗速度估算，可能在周期结束前用完时提醒。")
+
+            SettingsSection("提醒") {
+                SettingsRow("告警阈值", hint: "剩余额度跌破每一档时提醒一次，逗号分隔，例如 50,20,5。") {
+                    fieldWidth(TextField("50,20,5", text: $thresholdText).textFieldStyle(.plain), max: 160)
+                }
+                SettingsRowDivider()
+                SettingsRow("启用用量通知") {
+                    Toggle("", isOn: notifyBinding)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                SettingsRowDivider()
+                SettingsRow(
+                    "启用耗尽风险通知",
+                    hint: "按本月消耗速度估算，可能在周期结束前用完时提醒。"
+                ) {
+                    Toggle("", isOn: exhaustBinding)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                SettingsRowDivider()
+                SettingsRow("测试通知", note: testNotifyNote) {
+                    Button("发送测试通知") { sendTestNotification() }
+                        .controlSize(.small)
+                }
             }
         }
     }
 
     var menuPage: some View {
-        settingsPage(spacing: 14) {
+        settingsPage(spacing: 16) {
             Text("菜单栏与启动").font(.title3.bold())
-            fieldCaption("颜色")
-            AppearanceSegment(selection: colorBinding)
-            fieldCaption("菜单栏图标")
-            settingsMenuPicker(
-                selection: modeBinding,
-                current: modeLabel,
-                options: [
-                    ("ring", "圆环百分比"),
-                    ("number", "纯数字"),
-                    ("dot", "仅色点"),
-                ]
-            )
-            Toggle("开机自启（下次登录生效）", isOn: autostartBinding)
-            Toggle("自动检查并安装更新", isOn: autoUpdateBinding)
-            Text("当前版本  \(AppUpdate.displayVersion())")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 6) {
-                Button("检查更新") {
-                    Task { await store.checkForUpdate(manual: true) }
+
+            SettingsSection("外观") {
+                SettingsRow("颜色") {
+                    AppearanceSegment(selection: colorBinding)
                 }
-                .disabled(store.updateBusy)
-                InfoHint(text: "对照 GitHub 正式版（v*）。打包版下载替换后重启；开发运行则打开下载页。")
             }
-            if !store.updateStatus.isEmpty {
-                Text(store.updateStatus)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+
+            SettingsSection("菜单栏图标") {
+                SettingsRow(
+                    "图标样式",
+                    hint: "菜单栏上直接显示当前账号的剩余额度：圆环 + 百分比、纯数字，或只用颜色区分。右侧为实际大小预览。"
+                ) {
+                    HStack(spacing: 10) {
+                        settingsMenuPicker(
+                            selection: modeBinding,
+                            current: modeLabel,
+                            options: [
+                                ("ring", "圆环百分比"),
+                                ("number", "纯数字"),
+                                ("dot", "仅色点"),
+                            ]
+                        )
+                        menubarIconPreview
+                    }
+                }
+            }
+
+            SettingsSection("启动与更新") {
+                SettingsRow("开机自启", note: "下次登录生效") {
+                    Toggle("", isOn: autostartBinding)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                SettingsRowDivider()
+                SettingsRow("自动检查并安装更新") {
+                    Toggle("", isOn: autoUpdateBinding)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                SettingsRowDivider()
+                SettingsRow(
+                    "更新",
+                    hint: "对照 GitHub 正式版（v*）。打包版下载替换后重启；开发运行则打开下载页。",
+                    note: store.updateStatus
+                ) {
+                    Button("检查更新") {
+                        Task { await store.checkForUpdate(manual: true) }
+                    }
+                    .controlSize(.small)
+                    .disabled(store.updateBusy)
+                }
+                SettingsRowDivider()
+                SettingsRow("版本") {
+                    Text(AppUpdate.displayVersion())
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// 菜单栏图标的实际大小预览：用与托盘同一套绘制，模板图跟随系统着色。
+    var menubarIconPreview: some View {
+        let failed = !(store.errorMessage ?? "").isEmpty
+        let image = MenubarIcon.image(
+            remaining: store.usage?.remainingPercent,
+            error: failed,
+            mode: store.config.trayDisplayMode,
+            pointSize: 18
+        )
+        return Image(nsImage: image)
+            .renderingMode(.template)
+            .interpolation(.high)
+            .foregroundStyle(.primary)
+            .frame(width: 22, height: 22)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+            )
+            .accessibilityLabel("菜单栏图标预览")
+    }
+
+    func sendTestNotification() {
+        let text: String
+        if let percent = store.usage?.remainingPercent {
+            text = String(format: "当前剩余额度 %.0f%%，这是一条测试通知。", percent)
+        } else {
+            text = "这是一条测试通知。"
+        }
+        store.notify("额度提醒（测试）", text)
+        testNotifyNote = "已发送，没收到请检查系统通知权限"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            if testNotifyNote.hasPrefix("已发送") {
+                testNotifyNote = ""
             }
         }
     }
@@ -1566,6 +1658,79 @@ private struct InfoHint: View {
     }
 }
 
+/// 设置行：左标签固定列 + 右侧控件贴齐右边线，行高统一，上下配细线分隔。
+/// 对齐 macOS 系统设置的排布，避免控件挤在左上角、右侧大片空白。
+private struct SettingsRow<Content: View>: View {
+    let title: String
+    var hint: String?
+    var note: String?
+    var content: Content
+
+    init(_ title: String, hint: String? = nil, note: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.hint = hint
+        self.note = note
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            HStack(spacing: 3) {
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+                if let hint {
+                    InfoHint(text: hint)
+                }
+            }
+            .frame(width: SettingsMetrics.labelColumn, alignment: .leading)
+
+            HStack(spacing: 8) {
+                if let note, !note.isEmpty {
+                    Text(note)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                        .lineLimit(2)
+                        .help(note)
+                }
+                content
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(minHeight: SettingsMetrics.rowHeight)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+}
+
+private struct SettingsSection<Content: View>: View {
+    let title: String
+    var content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            VStack(spacing: 0) { content }
+        }
+    }
+}
+
+private struct SettingsRowDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.07))
+            .frame(height: 1)
+    }
+}
+
 private struct SettingsTabBar: View {
     @Binding var selection: String
 
@@ -1846,6 +2011,10 @@ private enum SettingsMetrics {
     static let footerReserve: CGFloat = 44
     static let tabBarReserve: CGFloat = 40
     static let minHeight: CGFloat = 420
+    /// 设置行左侧标签列宽度
+    static let labelColumn: CGFloat = 132
+    /// 设置行统一行高
+    static let rowHeight: CGFloat = 34
 }
 
 private struct SettingsBodyHeightKey: PreferenceKey {
