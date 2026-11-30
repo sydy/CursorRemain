@@ -23,7 +23,7 @@ public class TraySourceTests
     {
         var cfg = Seed(NewDir());
         Assert.Equal("", cfg.TrayAccountId);
-        Assert.Equal("user_A", cfg.TrayAccount?.Id);
+        Assert.Equal("user_A", cfg.DisplayAccount?.Id);
     }
 
     [Fact]
@@ -31,10 +31,10 @@ public class TraySourceTests
     {
         var cfg = Seed(NewDir());
         Assert.True(cfg.SetTrayAccount("user_B"));
-        Assert.Equal("user_B", cfg.TrayAccount?.Id);
-        // 切当前账号不该把托盘展示源带走。
+        Assert.Equal("user_B", cfg.DisplayAccount?.Id);
+        // 切当前账号不该把展示账号带走。
         cfg.SetActiveAccount("user_A");
-        Assert.Equal("user_B", cfg.TrayAccount?.Id);
+        Assert.Equal("user_B", cfg.DisplayAccount?.Id);
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public class TraySourceTests
             ConfigStore.Save(cfg, dir);
             var reloaded = ConfigStore.Load(dir);
             Assert.Equal("user_B", reloaded.TrayAccountId);
-            Assert.Equal("user_B", reloaded.TrayAccount?.Id);
+            Assert.Equal("user_B", reloaded.DisplayAccount?.Id);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
@@ -60,7 +60,7 @@ public class TraySourceTests
         cfg.SetTrayAccount("user_B");
         Assert.True(cfg.SetTrayAccount(""));
         Assert.Equal("", cfg.TrayAccountId);
-        Assert.Equal(cfg.ActiveAccountId, cfg.TrayAccount?.Id);
+        Assert.Equal(cfg.ActiveAccountId, cfg.DisplayAccount?.Id);
         Assert.False(cfg.SetTrayAccount(""));
     }
 

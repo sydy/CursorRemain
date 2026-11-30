@@ -962,17 +962,19 @@ sealed class SettingsForm : Form
         return _cfg.ActiveAccount ?? _cfg.ActiveDoubaoAccount;
     }
 
-    /// <summary>点了行里的「设为托盘」：手动指定托盘圆环展示哪个账号；再点一次回到「跟随当前账号」。</summary>
+    /// <summary>点了行里的「设为托盘」：手动指定展示账号（托盘圆环 + 悬浮窗主卡）；再点一次回到「跟随当前账号」。</summary>
     void MarkTraySource(Account acc)
     {
         if (acc.IsDoubao) return;
         var next = _cfg.TrayAccountId.Length > 0 && acc.Id == _cfg.TrayAccountId ? "" : acc.Id;
         if (!_cfg.SetTrayAccount(next)) return;
         _pageStatus.Text = next.Length == 0
-            ? "托盘图标已恢复跟随当前账号"
-            : $"托盘图标改为展示「{acc.DisplayLabel}」的额度";
+            ? "已恢复跟随当前账号（托盘图标与悬浮窗）"
+            : $"托盘图标与悬浮窗改为展示「{acc.DisplayLabel}」";
         FillAccountRows();
         NotifySaved();
+        // 立刻重新拉一遍，新展示账号的额度与套餐信息不用等下一轮定时刷新。
+        _requestRefresh();
     }
 
     void SelectAccountRow(Account acc)

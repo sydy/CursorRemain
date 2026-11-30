@@ -104,8 +104,8 @@ public sealed class AppConfig
     /// <summary>Which Doubao account the flyout shows. Local only; never part of cloud sync.</summary>
     public string ActiveDoubaoAccountId { get; set; } = "";
     /// <summary>
-    /// 托盘圆环展示哪个账号的额度。本地设置、不参与云同步；空 = 跟随当前账号。
-    /// 单独存一个 id，是为了让「展开编辑/切换账号」不再顺手把托盘展示源换掉。
+    /// 展示账号（托盘圆环 + 悬浮窗主卡 + 提示文字）的手动指定 id。本地设置、不参与云同步；
+    /// 空 = 跟随当前账号。和 <see cref="ActiveAccountId"/> 分开存，切当前账号不会把展示源带走。
     /// </summary>
     public string TrayAccountId { get; set; } = "";
     public Dictionary<string, string> SettingsFieldUpdatedAt { get; set; } = new(StringComparer.Ordinal);
@@ -164,11 +164,15 @@ public sealed class AppConfig
     public Account? ActiveDoubaoAccount =>
         DoubaoAccounts.FirstOrDefault(a => a.Id == ActiveDoubaoAccountId) ?? DoubaoAccounts.FirstOrDefault();
 
-    /// <summary>托盘圆环/提示显示哪个账号：手动指定的那个，没指定就跟随当前账号。</summary>
-    public Account? TrayAccount =>
+    /// <summary>
+    /// 展示账号：托盘圆环、悬浮窗主卡、提示文字都用它的额度。手动指定
+    /// （<see cref="TrayAccountId"/>）优先，没指定就跟随当前账号。
+    /// 单独存一个 id，是为了让「展开编辑/切换当前账号」不再顺手把展示源换掉。
+    /// </summary>
+    public Account? DisplayAccount =>
         CursorAccounts.FirstOrDefault(a => a.Id == TrayAccountId) ?? ActiveAccount;
 
-    /// <summary>手动指定托盘展示的账号；传空表示恢复「跟随当前账号」。返回是否真的改了。</summary>
+    /// <summary>手动指定展示账号；传空表示恢复「跟随当前账号」。返回是否真的改了。</summary>
     public bool SetTrayAccount(string id)
     {
         var target = string.IsNullOrWhiteSpace(id)

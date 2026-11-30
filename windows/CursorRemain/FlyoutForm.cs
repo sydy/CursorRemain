@@ -129,7 +129,7 @@ sealed class FlyoutForm : Form
         _usage = usage;
         _error = error;
         _updated = updated;
-        _accountLabel = cfg.ActiveAccount?.DisplayLabel;
+        _accountLabel = cfg.DisplayAccount?.DisplayLabel;
         if (history is not null) _history = history;
         _dailyAvg = dailyAvg;
         var doubao = cfg.ActiveDoubaoAccount;

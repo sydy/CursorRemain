@@ -73,8 +73,10 @@ sealed partial class TrayContext
         var doubaoTargets = allTargets.Where(a => a.Provider == AccountProvider.Doubao)
             .Where(a => forced || DoubaoFetchAllowed(_doubaoNextFetch, a.Id))
             .ToList();
-        var activeTarget = cursorTargets.FirstOrDefault(a => a.Id == activeId);
-        var others = cursorTargets.Where(a => a.Id != activeId).ToList();
+        // 先把展示账号拉一遍，圆环/悬浮窗的数字不必等其它账号排队。
+        var activeTarget = cursorTargets.FirstOrDefault(a => a.Id == (_config.DisplayAccount?.Id ?? activeId))
+            ?? cursorTargets.FirstOrDefault(a => a.Id == activeId);
+        var others = cursorTargets.Where(a => a.Id != activeTarget?.Id).ToList();
 
         var outcomes = new List<RefreshOutcome>();
         if (activeTarget is { Id: { Length: > 0 } })
@@ -232,7 +234,9 @@ sealed partial class TrayContext
     void ApplyActiveOutcome(RefreshOutcome o, long generation)
     {
         if (o.Provider == AccountProvider.Doubao) return;
-        if (!RefreshGeneration.ShouldApply(o.Id, _config.ActiveAccountId, generation, Volatile.Read(ref _refreshGeneration)))
+        // 展示账号（不一定是当前账号）的结果才允许刷新圆环/悬浮窗，否则托盘和弹窗会各说各话。
+        var displayId = _config.DisplayAccount?.Id ?? _config.ActiveAccountId;
+        if (!RefreshGeneration.ShouldApply(o.Id, displayId, generation, Volatile.Read(ref _refreshGeneration)))
             return;
         if (o.Snap is { } snap) { _usage = snap; _error = null; _updated = o.Stamp; }
         else if (o.Error is not null) { _usage = null; _error = o.Error; _updated = o.Stamp; }

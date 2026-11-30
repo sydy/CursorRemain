@@ -270,7 +270,7 @@ sealed partial class TrayContext : ApplicationContext
         {
             foreach (var acc in _config.CursorAccounts)
             {
-                var live = acc.Id == _config.ActiveAccountId ? _usage?.RemainingPercent : null;
+                var live = acc.Id == _config.DisplayAccount?.Id ? _usage?.RemainingPercent : null;
                 var title = StatusText.FormatAccountMenuTitle(acc.DisplayLabel, live ?? acc.LastRemaining);
                 var item = new ToolStripMenuItem(title) { Checked = acc.Id == _config.ActiveAccountId, Tag = acc.Id };
                 item.Click += (_, _) =>
@@ -288,7 +288,9 @@ sealed partial class TrayContext : ApplicationContext
     void SwitchAccount(string accountId)
     {
         if (!_config.SetActiveAccount(accountId)) return;
-        var acc = _config.ActiveAccount;
+        // 展示账号跟着走时（没手动指定托盘账号），换当前账号就等于换展示账号，
+        // 立刻用它的缓存额度铺一遍，别让圆环停在旧账号的数字上。
+        var acc = _config.DisplayAccount;
         _usage = acc?.LastRemaining is { } r ? new UsageSnapshot { RemainingPercent = r, MembershipType = acc.MembershipType } : null;
         _error = null;
         _updated = acc?.UsageUpdatedAt;
@@ -313,16 +315,10 @@ sealed partial class TrayContext : ApplicationContext
 
     void UpdateUiCore()
     {
-        // 托盘展示源可以是手动指定的账号（默认跟随当前账号）。指定了别的账号时用它缓存的额度，
-        // 这样点开编辑区、切换当前账号都不会把圆环上的数字换掉。
-        var tray = _config.TrayAccount;
-        var live = tray is null || tray.Id == _config.ActiveAccountId;
-        var liveError = _error is not null && !_error.StartsWith("未配置") ? _error : null;
-        var trayError = live ? liveError
-            : tray is { LastRemaining: null } && !string.IsNullOrWhiteSpace(tray.LastError) ? tray.LastError
-            : null;
-        var remaining = live ? (liveError is null ? _usage?.RemainingPercent : (double?)null) : tray?.LastRemaining;
-        var error = trayError is not null;
+        // 圆环、悬浮窗主卡、提示文字统一用「展示账号」的那一份实时快照（_usage 由 TrayRefresh
+        // 按展示账号回填），这样托盘和弹窗不会各显示一个账号的数字。
+        var error = _error is not null && !_error.StartsWith("未配置");
+        var remaining = error ? (double?)null : _usage?.RemainingPercent;
         var mode = _config.TrayDisplayMode;
         var bucket = remaining is null ? (int?)null : (int)Math.Round(remaining.Value);
         var size = IconRenderer.PixelSize();
@@ -334,8 +330,8 @@ sealed partial class TrayContext : ApplicationContext
             _icon.Icon = IconRenderer.Make(remaining, error, mode, size);
             old?.Dispose();
         }
-        var label = (tray ?? _config.ActiveAccount)?.DisplayLabel ?? "";
-        var tip = error ? trayError!
+        var label = _config.DisplayAccount?.DisplayLabel ?? "";
+        var tip = error ? (_error ?? "异常")
             : remaining is { } r ? (string.IsNullOrEmpty(label) ? $"{r:0}%" : $"{label} · {r:0}%")
             : AppPaths.DisplayName;
         if (tip.Length > 63) tip = tip[..63];
@@ -344,7 +340,7 @@ sealed partial class TrayContext : ApplicationContext
         if (!_menu.Visible) RefreshAccountMenu();
         if (_flyout is { Visible: true, IsDisposed: false })
         {
-            var hist = UsageHistory.LoadRecent(7, _config.ActiveAccount?.Id, maxPoints: 500);
+            var hist = UsageHistory.LoadRecent(7, _config.DisplayAccount?.Id, maxPoints: 500);
             _flyout.Render(_usage, _error, _updated, _config, hist, UsageHistory.DailyAvgBurn(hist),
                 CurrentDoubaoUsage, CurrentDoubaoError, CurrentDoubaoUpdated);
         }
@@ -369,7 +365,7 @@ sealed partial class TrayContext : ApplicationContext
                     {
                         try
                         {
-                            var text = StatusText.FormatSummary(_usage, _error, _updated, _config.ActiveAccount?.DisplayLabel);
+                            var text = StatusText.FormatSummary(_usage, _error, _updated, _config.DisplayAccount?.DisplayLabel);
                             Clipboard.SetText(text);
                         }
                         catch { }
@@ -377,7 +373,7 @@ sealed partial class TrayContext : ApplicationContext
                     OpenReport,
                     OpenCompare,
                     ReloginDoubao);
-                var hist = UsageHistory.LoadRecent(7, _config.ActiveAccount?.Id, maxPoints: 500);
+                var hist = UsageHistory.LoadRecent(7, _config.DisplayAccount?.Id, maxPoints: 500);
                 _flyout.Render(_usage, _error, _updated, _config, hist, UsageHistory.DailyAvgBurn(hist),
                     CurrentDoubaoUsage, CurrentDoubaoError, CurrentDoubaoUpdated);
                 _flyout.PopupNear(anchor ?? Cursor.Position);
@@ -481,20 +477,22 @@ sealed partial class TrayContext : ApplicationContext
                 }
                 _report = new ReportForm(_client, () =>
                 {
+                    // 报表跟着悬浮窗主卡走（就是展示账号），否则卡片上是 A 的数字、报表拉的是 B 的账单。
                     var usage = _usage;
-                    var membership = usage?.MembershipType ?? _config.ActiveAccount?.MembershipType;
+                    var owner = _config.DisplayAccount;
+                    var membership = usage?.MembershipType ?? owner?.MembershipType;
                     return new ReportForm.ReportState(
-                        _config.ActiveAccount?.Token ?? _config.SessionToken,
-                        _config.ActiveAccountId,
+                        owner?.Token ?? _config.SessionToken,
+                        owner?.Id ?? "",
                         usage,
                         usage?.IsTeamAccount == true,
                         _config.SpendSettings(usage?.MembershipType),
-                        _config.ActiveAccount?.ReportStartDate ?? "",
-                        _config.ActiveAccount?.ReportEndDate ?? "",
-                        ReportAllocationWindow.FromAccount(_config.ActiveAccount, usage),
-                        _config.ActiveAccount?.DisplayLabel ?? "",
+                        owner?.ReportStartDate ?? "",
+                        owner?.ReportEndDate ?? "",
+                        ReportAllocationWindow.FromAccount(owner, usage),
+                        owner?.DisplayLabel ?? "",
                         usage?.IsXSubscription == true || UsageParser.IsXMembership(membership),
-                        _config.ActiveAccount?.LastRemaining);
+                        owner?.LastRemaining);
                 }, (id, start, end) =>
                 {
                     var authoritativeIds = _config.Accounts.Select(a => a.Id).ToList();
