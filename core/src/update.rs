@@ -196,22 +196,35 @@ pub fn short_sha(sha: Option<&str>) -> String {
     }
 }
 
-pub fn choose_release(official: Option<&AppRelease>, rolling: Option<&AppRelease>, current_version: Option<&str>) -> Option<AppRelease> {
-    let Some(official) = official else {
-        return rolling.cloned();
-    };
-    let Some(rolling) = rolling else {
-        return Some(official.clone());
-    };
-    let current = normalize_product_version(current_version);
-    let mut official_ver = normalize_product_version(Some(&official.version));
-    if official_ver.is_empty() {
-        official_ver = product_version_from_release(Some(&official.tag), Some(&official.body));
+/// Picks the newest of the two channels, never the next one above the local build: a single
+/// check must jump straight to the newest release instead of climbing version by version.
+pub fn choose_release(official: Option<&AppRelease>, rolling: Option<&AppRelease>, _current_version: Option<&str>) -> Option<AppRelease> {
+    match (official, rolling) {
+        (None, None) => None,
+        (Some(official), None) => Some(official.clone()),
+        (None, Some(rolling)) => Some(rolling.clone()),
+        (Some(official), Some(rolling)) => Some(newest_release(official, rolling).clone()),
     }
-    if !current.is_empty() && !official_ver.is_empty() && compare_product_versions(Some(&official_ver), Some(&current)) > 0 {
-        return Some(official.clone());
+}
+
+/// Highest version wins. A tie, or a channel without a readable version, keeps the rolling build,
+/// which is the tag rewritten on every release and therefore the freshest one.
+fn newest_release<'a>(official: &'a AppRelease, rolling: &'a AppRelease) -> &'a AppRelease {
+    let official_ver = release_version(official);
+    let rolling_ver = release_version(rolling);
+    match (try_parse_product_version(Some(&official_ver)), try_parse_product_version(Some(&rolling_ver))) {
+        (Some(a), Some(b)) if a > b => official,
+        _ => rolling,
     }
-    Some(rolling.clone())
+}
+
+fn release_version(release: &AppRelease) -> String {
+    let normalized = normalize_product_version(Some(&release.version));
+    if normalized.is_empty() {
+        product_version_from_release(Some(&release.tag), Some(&release.body))
+    } else {
+        normalized
+    }
 }
 
 /// `product_version` is the shell's assembly version. An empty sha returns that version alone.

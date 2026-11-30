@@ -718,7 +718,7 @@ fn update_release_cases() {
         });
         let rolling = cursor_core::update::AppRelease {
             tag: row["rolling_tag"].as_str().unwrap_or("latest").to_string(),
-            version: String::new(),
+            version: row["rolling_version"].as_str().unwrap_or("").to_string(),
             body: String::new(),
             commit_sha: String::new(),
             page_url: String::new(),

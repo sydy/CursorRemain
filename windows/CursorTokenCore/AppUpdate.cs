@@ -261,17 +261,29 @@ public static class AppUpdate
         return shortSha.Length > 0 ? shortSha : LatestTag;
     }
 
+    /// <summary>
+    /// Picks the newest of the two channels, never the next one above the local build: a single
+    /// check must jump straight to the newest release instead of climbing version by version.
+    /// </summary>
     public static AppRelease? ChooseRelease(AppRelease? official, AppRelease? rolling, string? currentVersion = null)
     {
         if (official is null) return rolling;
         if (rolling is null) return official;
-        var current = NormalizeProductVersion(currentVersion ?? ProductVersion);
-        var officialVer = NormalizeProductVersion(official.Version);
-        if (officialVer.Length == 0)
-            officialVer = ProductVersionFromRelease(official.Tag, official.Body);
-        if (current.Length > 0 && officialVer.Length > 0 && CompareProductVersions(officialVer, current) > 0)
+        var officialVer = ReleaseVersion(official);
+        var rollingVer = ReleaseVersion(rolling);
+        if (officialVer.Length > 0 && rollingVer.Length > 0 && CompareProductVersions(officialVer, rollingVer) > 0)
             return official;
         return rolling;
+    }
+
+    /// <summary>
+    /// A tie, or a channel without a readable version, keeps the rolling build, which is the tag
+    /// rewritten on every release and therefore the freshest one.
+    /// </summary>
+    private static string ReleaseVersion(AppRelease release)
+    {
+        var normalized = NormalizeProductVersion(release.Version);
+        return normalized.Length > 0 ? normalized : ProductVersionFromRelease(release.Tag, release.Body);
     }
 
     public static string CurrentCommitSha()

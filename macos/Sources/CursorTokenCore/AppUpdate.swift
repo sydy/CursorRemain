@@ -232,18 +232,30 @@ public enum AppUpdate {
         return short.isEmpty ? latestTag : short
     }
 
+    /// Picks the newest of the two channels, never the next one above the local build: a single
+    /// check must jump straight to the newest release instead of climbing version by version.
     public static func chooseRelease(official: AppRelease?, rolling: AppRelease?, currentVersion: String? = nil) -> AppRelease? {
-        if official == nil { return rolling }
-        if rolling == nil { return official }
-        let current = normalizeProductVersion(currentVersion ?? productVersion)
-        var officialVer = normalizeProductVersion(official?.version)
-        if officialVer.isEmpty {
-            officialVer = productVersionFromRelease(official?.tag, body: official?.body)
-        }
-        if !current.isEmpty, !officialVer.isEmpty, compareProductVersions(officialVer, current) > 0 {
+        guard let official else { return rolling }
+        guard let rolling else { return official }
+        return newestRelease(official: official, rolling: rolling)
+    }
+
+    /// Highest version wins. A tie, or a channel without a readable version, keeps the rolling build,
+    /// which is the tag rewritten on every release and therefore the freshest one.
+    static func newestRelease(official: AppRelease, rolling: AppRelease) -> AppRelease {
+        let officialVer = releaseVersion(official)
+        let rollingVer = releaseVersion(rolling)
+        if !officialVer.isEmpty, !rollingVer.isEmpty, compareProductVersions(officialVer, rollingVer) > 0 {
             return official
         }
         return rolling
+    }
+
+    static func releaseVersion(_ release: AppRelease) -> String {
+        let normalized = normalizeProductVersion(release.version)
+        return normalized.isEmpty
+            ? productVersionFromRelease(release.tag, body: release.body)
+            : normalized
     }
 
     public static var currentCommitSha: String {

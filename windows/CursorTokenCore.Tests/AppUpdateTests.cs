@@ -136,7 +136,12 @@ public class AppUpdateTests
                     Assets = sample.Assets,
                 };
             }
-            var rolling = new AppRelease { Tag = row.GetProperty("rolling_tag").GetString() ?? "latest", Assets = sample.Assets };
+            var rolling = new AppRelease
+            {
+                Tag = row.GetProperty("rolling_tag").GetString() ?? "latest",
+                Version = row.GetProperty("rolling_version").GetString() ?? "",
+                Assets = sample.Assets,
+            };
             var chosen = AppUpdate.ChooseRelease(official, rolling, row.GetProperty("current_version").GetString());
             Assert.Equal(row.GetProperty("choice").GetString(), chosen?.Tag == official?.Tag && official is not null ? "official" : "rolling");
         }

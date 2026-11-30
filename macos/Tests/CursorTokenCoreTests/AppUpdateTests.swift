@@ -97,7 +97,11 @@ final class AppUpdateTests: XCTestCase {
                 version: row["official_version"] as? String ?? "",
                 assets: sample.assets
             )
-            let rolling = AppRelease(tag: row["rolling_tag"] as? String ?? "latest", assets: sample.assets)
+            let rolling = AppRelease(
+                tag: row["rolling_tag"] as? String ?? "latest",
+                version: row["rolling_version"] as? String ?? "",
+                assets: sample.assets
+            )
             let chosen = AppUpdate.chooseRelease(
                 official: official,
                 rolling: rolling,
