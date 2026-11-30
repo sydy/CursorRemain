@@ -22,6 +22,7 @@ readonly record struct AccountRowModel(
     bool Active,
     bool Selected,
     bool Expanded,
+    bool Tray,
     string StatusText,
     RowTone StatusTone);
 
@@ -53,7 +54,7 @@ readonly struct AccountColumns
     {
         var left = UiLayout.ScalePx(14, dpi);
         var padRight = UiLayout.ScalePx(14, dpi);
-        var opsW = UiLayout.ScalePx(52, dpi);
+        var opsW = UiLayout.ScalePx(104, dpi);
         var statusW = UiLayout.ScalePx(80, dpi);
         var quotaW = UiLayout.ScalePx(136, dpi);
         var quotaX = Math.Max(left + UiLayout.ScalePx(92, dpi), width - padRight - opsW - statusW - quotaW);
@@ -128,6 +129,8 @@ sealed class AccountsCard : Panel
 
     public event Action<Account>? RowSelected;
     public event Action<Account>? RowToggleClicked;
+    /// <summary>点了「设为托盘 / 托盘展示」，改托盘圆环的展示源。</summary>
+    public event Action<Account>? RowTrayClicked;
 
     readonly List<AccountRowModel> _models = [];
     Control? _editor;
@@ -302,10 +305,32 @@ sealed class AccountsCard : Panel
         var index = IndexAt(e.Location);
         if (index < 0) return;
         var model = _models[index];
-        var cols = AccountColumns.Compute(ClientSize.Width, Dpi);
-        if (e.X >= cols.OpsX) RowToggleClicked?.Invoke(model.Account);
-        else RowSelected?.Invoke(model.Account);
+        var width = ClientSize.Width;
+        var cols = AccountColumns.Compute(width, Dpi);
+        if (e.X >= cols.OpsX)
+        {
+            // 操作列里两个链接：靠右的「编辑/收起」，靠左的「设为托盘/托盘展示」。
+            if (e.X >= EditLeft(width, model.Expanded))
+                RowToggleClicked?.Invoke(model.Account);
+            else if (e.X >= TrayLeft(width, model.Tray))
+                RowTrayClicked?.Invoke(model.Account);
+            else
+                RowSelected?.Invoke(model.Account);
+            return;
+        }
+        RowSelected?.Invoke(model.Account);
     }
+
+    /// <summary>操作列右侧「编辑/收起」链接的左边界。</summary>
+    int EditLeft(int width, bool expanded)
+        => width - AccountColumns.Compute(width, Dpi).PadRight - TextWidth(expanded ? "收起" : "编辑");
+
+    /// <summary>操作列左侧「设为托盘/托盘展示」链接的左边界。</summary>
+    int TrayLeft(int width, bool tray)
+        => EditLeft(width, false) - S(16) - TextWidth(tray ? "托盘展示" : "设为托盘");
+
+    int TextWidth(string text)
+        => TextRenderer.MeasureText(text, AccountFonts.Meta, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width;
 
     static string InitialOf(string label)
         => string.IsNullOrWhiteSpace(label) ? "?" : System.Globalization.StringInfo.GetNextTextElement(label.Trim());
@@ -408,6 +433,23 @@ sealed class AccountsCard : Panel
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
 
+        // 托盘源标记：一眼看出托盘圆环上的数字来自哪个账号。
+        if (model.Tray && !model.Account.IsDoubao)
+        {
+            var trayText = "托盘";
+            var trayW = TextRenderer.MeasureText(trayText, AccountFonts.Pill, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width + S(10);
+            var trayX = (pillW > 0 ? nameX + nameW + S(8) + pillW : nameX + nameW) + S(6);
+            var trayRect = new Rectangle(trayX, top + S(6), trayW, S(15));
+            if (trayX + trayW < cols.QuotaX - S(6))
+            {
+                using var path = UiChrome.RoundRect(trayRect, S(4));
+                using var face = new SolidBrush(AccountPaint.Mix(bg, accent, 0.28));
+                g.FillPath(face, path);
+                TextRenderer.DrawText(g, trayText, AccountFonts.Pill, trayRect, accent,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+        }
+
         var meta = string.Join("  ·  ", new[] { model.Plan, model.Stamp }.Where(x => !string.IsNullOrEmpty(x)));
         if (meta.Length > 0)
             TextRenderer.DrawText(g, meta, AccountFonts.Meta,
@@ -445,11 +487,23 @@ sealed class AccountsCard : Panel
             AccountPaint.Of(model.StatusTone),
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
-        // Row action
+        // Row action: 右侧「编辑/收起」，左侧「设为托盘/托盘展示」
+        var editRight = Width - cols.PadRight;
         TextRenderer.DrawText(g, model.Expanded ? "收起" : "编辑", AccountFonts.Meta,
-            new Rectangle(cols.OpsX, mid - S(9), Width - cols.OpsX - cols.PadRight, S(18)),
+            new Rectangle(cols.OpsX, mid - S(9), editRight - cols.OpsX, S(18)),
             selected || model.Expanded ? accent : secondary,
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        if (!model.Account.IsDoubao)
+        {
+            var trayText = model.Tray ? "托盘展示" : "设为托盘";
+            var trayW = TextWidth(trayText);
+            var trayRight = EditLeft(Width, false) - S(16);
+            var trayRect = new Rectangle(trayRight - trayW, mid - S(9) + S(1), trayW + S(2), S(18));
+            if (trayRect.Left > cols.OpsX + S(2))
+                TextRenderer.DrawText(g, trayText, AccountFonts.Meta, trayRect,
+                    model.Tray ? accent : secondary,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
 
         g.SmoothingMode = SmoothingMode.None;
         using (var line = new SolidBrush(UiChrome.ColorOf(pal.Hairline)))

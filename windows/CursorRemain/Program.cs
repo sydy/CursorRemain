@@ -313,8 +313,16 @@ sealed partial class TrayContext : ApplicationContext
 
     void UpdateUiCore()
     {
-        var remaining = _error is not null && !_error.StartsWith("未配置") ? (double?)null : _usage?.RemainingPercent;
-        var error = _error is not null && !_error.StartsWith("未配置");
+        // 托盘展示源可以是手动指定的账号（默认跟随当前账号）。指定了别的账号时用它缓存的额度，
+        // 这样点开编辑区、切换当前账号都不会把圆环上的数字换掉。
+        var tray = _config.TrayAccount;
+        var live = tray is null || tray.Id == _config.ActiveAccountId;
+        var liveError = _error is not null && !_error.StartsWith("未配置") ? _error : null;
+        var trayError = live ? liveError
+            : tray is { LastRemaining: null } && !string.IsNullOrWhiteSpace(tray.LastError) ? tray.LastError
+            : null;
+        var remaining = live ? (liveError is null ? _usage?.RemainingPercent : (double?)null) : tray?.LastRemaining;
+        var error = trayError is not null;
         var mode = _config.TrayDisplayMode;
         var bucket = remaining is null ? (int?)null : (int)Math.Round(remaining.Value);
         var size = IconRenderer.PixelSize();
@@ -326,8 +334,8 @@ sealed partial class TrayContext : ApplicationContext
             _icon.Icon = IconRenderer.Make(remaining, error, mode, size);
             old?.Dispose();
         }
-        var label = _config.ActiveAccount?.DisplayLabel ?? "";
-        var tip = error ? (_error ?? "异常")
+        var label = (tray ?? _config.ActiveAccount)?.DisplayLabel ?? "";
+        var tip = error ? trayError!
             : remaining is { } r ? (string.IsNullOrEmpty(label) ? $"{r:0}%" : $"{label} · {r:0}%")
             : AppPaths.DisplayName;
         if (tip.Length > 63) tip = tip[..63];
@@ -665,6 +673,9 @@ sealed partial class TrayContext : ApplicationContext
                     _icon.ShowBalloonTip(5000, "自动更新", status, ToolTipIcon.Info);
                 else if (manual && status.StartsWith("检查更新失败", StringComparison.Ordinal))
                     _icon.ShowBalloonTip(5000, "检查更新", status, ToolTipIcon.Warning);
+                else if (manual && status.Contains("已是最新", StringComparison.Ordinal))
+                    // 从托盘菜单点「检查更新…」时设置窗通常没开，没有这句就完全没有反馈。
+                    _icon.ShowBalloonTip(4000, "检查更新", "已是最新版本", ToolTipIcon.Info);
             });
             return status;
         }

@@ -243,6 +243,7 @@ sealed class SettingsForm : Form
         _accountHeader = new AccountHeaderRow(_accountHeading, _accountMeta, _accountCheck, _addToggle);
         _accountCard.RowSelected += SelectAccountRow;
         _accountCard.RowToggleClicked += ToggleAccountRow;
+        _accountCard.RowTrayClicked += MarkTraySource;
         _doubaoCard = new DoubaoCard(UiChrome.Heading("豆包账号"), _doubaoState, _doubaoHint,
             Flow(_doubaoAdd, _doubaoPaste, _doubaoRelogin, _doubaoDelete));
         _tabs.AddPage(SettingsLayout.AccountTab, MakeTab(
@@ -961,6 +962,19 @@ sealed class SettingsForm : Form
         return _cfg.ActiveAccount ?? _cfg.ActiveDoubaoAccount;
     }
 
+    /// <summary>点了行里的「设为托盘」：手动指定托盘圆环展示哪个账号；再点一次回到「跟随当前账号」。</summary>
+    void MarkTraySource(Account acc)
+    {
+        if (acc.IsDoubao) return;
+        var next = _cfg.TrayAccountId.Length > 0 && acc.Id == _cfg.TrayAccountId ? "" : acc.Id;
+        if (!_cfg.SetTrayAccount(next)) return;
+        _pageStatus.Text = next.Length == 0
+            ? "托盘图标已恢复跟随当前账号"
+            : $"托盘图标改为展示「{acc.DisplayLabel}」的额度";
+        FillAccountRows();
+        NotifySaved();
+    }
+
     void SelectAccountRow(Account acc)
     {
         if (acc.Id == _selectedId && _expanded) return;
@@ -1177,8 +1191,9 @@ sealed class SettingsForm : Form
         var plan = a.IsDoubao ? "" : StatusText.FormatAccountPlan(a);
         if (plan == "—") plan = "";
         var stamp = StatusText.FormatAccountCheckTime(a);
+        var tray = !a.IsDoubao && _cfg.TrayAccountId.Length > 0 && a.Id == _cfg.TrayAccountId;
         return new AccountRowModel(a, plan, stamp, kind, percent, active,
-            a.Id == selected?.Id, a.Id == selected?.Id && _expanded, status, tone);
+            a.Id == selected?.Id, a.Id == selected?.Id && _expanded, tray, status, tone);
     }
 
     string _rowSignature = "";
@@ -1202,7 +1217,7 @@ sealed class SettingsForm : Form
                 .ToList();
             // 同样的行状态反复刷新（保存回调会再来一遍）时别再重建一遍控件。
             var signature = string.Join("|", rows.Select(r =>
-                $"{r.Account.Id}:{r.Percent}:{r.Selected}:{r.Expanded}:{r.StatusText}")) + "#" + (_expanded ? 1 : 0);
+                $"{r.Account.Id}:{r.Percent}:{r.Selected}:{r.Expanded}:{r.Tray}:{r.StatusText}")) + "#" + (_expanded ? 1 : 0);
             if (signature != _rowSignature || _accountCard.RowCount == 0)
             {
                 _rowSignature = signature;

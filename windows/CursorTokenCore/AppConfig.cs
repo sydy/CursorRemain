@@ -103,6 +103,11 @@ public sealed class AppConfig
     public string ActiveAccountUpdatedAt { get; set; } = "";
     /// <summary>Which Doubao account the flyout shows. Local only; never part of cloud sync.</summary>
     public string ActiveDoubaoAccountId { get; set; } = "";
+    /// <summary>
+    /// 托盘圆环展示哪个账号的额度。本地设置、不参与云同步；空 = 跟随当前账号。
+    /// 单独存一个 id，是为了让「展开编辑/切换账号」不再顺手把托盘展示源换掉。
+    /// </summary>
+    public string TrayAccountId { get; set; } = "";
     public Dictionary<string, string> SettingsFieldUpdatedAt { get; set; } = new(StringComparer.Ordinal);
     public int RefreshIntervalMinutes { get; set; } = 10;
     public int LowQuotaThreshold { get; set; } = 20;
@@ -158,6 +163,21 @@ public sealed class AppConfig
     public List<Account> DoubaoAccounts => Accounts.Where(a => a.IsDoubao).ToList();
     public Account? ActiveDoubaoAccount =>
         DoubaoAccounts.FirstOrDefault(a => a.Id == ActiveDoubaoAccountId) ?? DoubaoAccounts.FirstOrDefault();
+
+    /// <summary>托盘圆环/提示显示哪个账号：手动指定的那个，没指定就跟随当前账号。</summary>
+    public Account? TrayAccount =>
+        CursorAccounts.FirstOrDefault(a => a.Id == TrayAccountId) ?? ActiveAccount;
+
+    /// <summary>手动指定托盘展示的账号；传空表示恢复「跟随当前账号」。返回是否真的改了。</summary>
+    public bool SetTrayAccount(string id)
+    {
+        var target = string.IsNullOrWhiteSpace(id)
+            ? ""
+            : CursorAccounts.FirstOrDefault(a => a.Id == id)?.Id ?? "";
+        if (TrayAccountId == target) return false;
+        TrayAccountId = target;
+        return true;
+    }
     public bool HasAnyAccount => Accounts.Count > 0;
 
     public CnySpendSettings SpendSettings(string? membership = null) =>
@@ -780,6 +800,7 @@ public static class ConfigStore
             }
         }
         if (raw.TryGetProperty("active_account_id", out var aid)) cfg.ActiveAccountId = aid.GetString() ?? "";
+        if (raw.TryGetProperty("tray_account_id", out var taid)) cfg.TrayAccountId = (taid.GetString() ?? "").Trim();
         if (raw.TryGetProperty("active_doubao_account_id", out var daid)) cfg.ActiveDoubaoAccountId = (daid.GetString() ?? "").Trim();
         cfg.ActiveAccountUpdatedAt = Str(raw, "active_account_updated_at").Trim();
         cfg.SettingsFieldUpdatedAt = ParseFieldUpdatedAt(raw);
@@ -1107,6 +1128,7 @@ public static class ConfigStore
         }).ToList(),
         active_account_id = cfg.ActiveAccountId,
         active_account_updated_at = cfg.ActiveAccountUpdatedAt,
+        tray_account_id = cfg.TrayAccountId,
         active_doubao_account_id = cfg.ActiveDoubaoAccountId,
         settings_field_updated_at = cfg.SettingsFieldUpdatedAt,
         refresh_interval_minutes = cfg.RefreshIntervalMinutes,
