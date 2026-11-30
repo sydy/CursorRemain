@@ -557,7 +557,8 @@ sealed class AccountEditorPanel : Panel
         if (key == _lastKey) return;
         _lastKey = key;
         _doubao = doubao;
-        _caption = doubao ? "豆包账号" : "编辑";
+        // 账号名在上面的行里已经有了，编辑区标题不再重复一遍。
+        _caption = doubao ? "豆包账号" : "编辑中";
         _name = account?.DisplayLabel ?? "";
         _link1Text = doubao ? "重新登录" : "重命名";
         _link2Text = doubao ? "删除豆包账号" : "删除账号";
@@ -753,7 +754,18 @@ sealed class AccountEditorPanel : Panel
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
-        e.Graphics.Clear(UiChrome.ColorOf(UiChrome.Tone.Window));
+        var g = e.Graphics;
+        g.Clear(UiChrome.ColorOf(UiChrome.Tone.Window));
+        // 和账号表格同底色，只靠一条圆角描边把「编辑区」和上下两条账号行分开——
+        // 这样不引入新底色，就不用去改子控件（标签、下拉框）的背景，不会出现补丁块。
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var pal = UiChrome.Tone;
+        var inset = S(4);
+        var box = new RectangleF(inset, S(3), Math.Max(1, Width - inset * 2 - 1), Math.Max(1, Height - S(6) - 1));
+        using var path = UiChrome.RoundRect(box, S(9));
+        var line = AccountPaint.Mix(UiChrome.ColorOf(pal.Hairline), UiChrome.ColorOf(pal.Text), 0.22);
+        using var pen = new Pen(line);
+        g.DrawPath(pen, path);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -775,9 +787,12 @@ sealed class AccountEditorPanel : Panel
         // 首次绘制、布局尚未归位时链接矩形为空，用面板右边界兜底，避免账号名被压到负宽度。
         var link1Left = _link1.IsEmpty ? Math.Max(nameX, ClientSize.Width - Padding.Right) : _link1.Left;
         var nameW = Math.Max(S(40), link1Left - S(10) - nameX);
-        TextRenderer.DrawText(g, _name, AccountFonts.Name,
-            new Rectangle(nameX, y, nameW, Math.Max(S(18), capSize.Height)), text,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        // 豆包行在表格里不列账号名（它自己就是那条提示），这里要写出来；
+        // Cursor 账号的名字上一行已经显示，再写一遍是重复。
+        if (_doubao)
+            TextRenderer.DrawText(g, _name, AccountFonts.Name,
+                new Rectangle(nameX, y, nameW, Math.Max(S(18), capSize.Height)), text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
         var font = AccountFonts.Link;
         var c1 = LinkColor(1);

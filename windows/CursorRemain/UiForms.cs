@@ -370,10 +370,11 @@ sealed class SettingsForm : Form
         PadFooter();
         FitOnce();
         // 首次 FitOnce 跑在账号行、编辑区还没量稳的时候，正文高度偏小；
-        // 等消息队列空一次再按真实内容补一遍高度，避免页脚/豆包卡片被挤到滚动区里。
+        // 等消息队列空一次再按真实内容补一遍高度。这一遍只许长不许缩：
+        // 缩会让页脚那三个按钮被压出客户区（上一版就是不涨反缩，底部被切掉半截）。
         BeginInvoke(() =>
         {
-            if (!IsDisposed) FitOnce();
+            if (!IsDisposed) FitOnce(onlyGrow: true);
         });
     }
 
@@ -437,7 +438,7 @@ sealed class SettingsForm : Form
             StretchRows(page, inner);
     }
 
-    void FitOnce()
+    void FitOnce(bool onlyGrow = false)
     {
         if (_fitting) return;
         _fitting = true;
@@ -485,6 +486,7 @@ sealed class SettingsForm : Form
             var extra = UiLayout.ScalePx(SettingsLayout.FitExtra, dpi);
             var cap = Math.Max(1, work.Height - margin);
             var height = Math.Min(cap, Math.Max(floor, bodyH + extra));
+            if (onlyGrow) height = Math.Max(height, ClientSize.Height);
             ClientSize = new Size(width, height);
             // 页脚是根表格最后一行；高度按“正文 + FitExtra”估算时偶尔差几十像素，
             // 页脚就被挤出客户区（截图里 取消/应用/保存 只露出半截）。这里按页脚实测高度补足。
@@ -966,6 +968,40 @@ sealed class SettingsForm : Form
         _expanded = true;
         ActivateAccount(acc);
         FillAccountRows();
+        ScrollEditorIntoView();
+    }
+
+    /// <summary>展开/切换账号后把编辑区滚进视野，避免下半截被推出可视区还得手动滚一下。</summary>
+    void ScrollEditorIntoView()
+    {
+        BeginInvoke(() =>
+        {
+            if (IsDisposed || !_expanded || _accountEditor.Parent is null) return;
+            Control? scrollable = _accountEditor.Parent;
+            var offset = 0;
+            while (scrollable is not null && !(scrollable is ScrollableControl { AutoScroll: true }))
+            {
+                offset += scrollable.Top;
+                scrollable = scrollable.Parent;
+            }
+            if (scrollable is not ScrollableControl host) return;
+            var dpi = host.DeviceDpi > 0 ? host.DeviceDpi : 96;
+            var top = offset + _accountEditor.Top;
+            var view = host.ClientSize.Height;
+            var current = -host.AutoScrollPosition.Y;
+            var margin = UiLayout.ScalePx(10, dpi);
+            // 编辑区比可视区还高时没有“完全可见”的选项，对齐顶部更合适（先看到标题和字段）。
+            if (_accountEditor.Height + margin * 2 > view)
+            {
+                if (top - margin > current || top + _accountEditor.Height > current + view)
+                    host.AutoScrollPosition = new Point(0, Math.Max(0, top - margin));
+                return;
+            }
+            if (top + _accountEditor.Height + margin > current + view)
+                host.AutoScrollPosition = new Point(0, Math.Max(0, top + _accountEditor.Height + margin - view));
+            else if (top - margin < current)
+                host.AutoScrollPosition = new Point(0, Math.Max(0, top - margin));
+        });
     }
 
     void ToggleAccountRow(Account acc)
@@ -981,6 +1017,7 @@ sealed class SettingsForm : Form
             _expanded = !_expanded;
         }
         FillAccountRows();
+        if (_expanded) ScrollEditorIntoView();
     }
 
     /// <summary>行点击 = 选中并切换「当前账号」，和原来的表格选中行为一致。</summary>
