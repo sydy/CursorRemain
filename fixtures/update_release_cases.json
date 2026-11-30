@@ -375,7 +375,9 @@
       "current_sha": "518192b000000000000000000000000000000000",
       "asset": "windows",
       "available": false,
-      "up_to_date": true
+      "up_to_date": true,
+      "installed_sha": "",
+      "installed_asset_id": 0
     },
     {
       "name": "older_remote_stamp_does_not_downgrade",
@@ -385,7 +387,9 @@
       "current_sha": "518192b000000000000000000000000000000000",
       "asset": "windows",
       "available": false,
-      "up_to_date": true
+      "up_to_date": true,
+      "installed_sha": "",
+      "installed_asset_id": 0
     },
     {
       "name": "newer_remote_stamp_updates",
@@ -395,7 +399,9 @@
       "current_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "asset": "windows",
       "available": true,
-      "up_to_date": false
+      "up_to_date": false,
+      "installed_sha": "",
+      "installed_asset_id": 0
     }
   ],
   "extract_version": [
