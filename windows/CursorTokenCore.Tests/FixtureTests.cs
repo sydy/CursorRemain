@@ -928,7 +928,8 @@ public class FixtureTests
         Assert.Equal(3, FormTone.FieldInset);
         Assert.Equal(28, FormTone.ButtonMinHeight);
         Assert.Equal(72, FormTone.ButtonMinWidth);
-        Assert.Equal(160, FormTone.LabelColumn);
+        Assert.Equal(132, FormTone.LabelColumn);
+        Assert.Equal(34, FormTone.RowHeight);
         Assert.Equal(0, FormTone.FieldWidthFill);
         Assert.Equal(96, FormTone.FieldWidthShort);
         Assert.Equal(112, FormTone.FieldWidthDuration);
