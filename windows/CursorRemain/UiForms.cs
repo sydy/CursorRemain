@@ -369,6 +369,12 @@ sealed class SettingsForm : Form
         SizeButtons();
         PadFooter();
         FitOnce();
+        // 首次 FitOnce 跑在账号行、编辑区还没量稳的时候，正文高度偏小；
+        // 等消息队列空一次再按真实内容补一遍高度，避免页脚/豆包卡片被挤到滚动区里。
+        BeginInvoke(() =>
+        {
+            if (!IsDisposed) FitOnce();
+        });
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -480,7 +486,16 @@ sealed class SettingsForm : Form
             var cap = Math.Max(1, work.Height - margin);
             var height = Math.Min(cap, Math.Max(floor, bodyH + extra));
             ClientSize = new Size(width, height);
-            MinimumSize = new Size(Math.Min(width, UiLayout.ScalePx(SettingsLayout.WindowsMinWidth, dpi)), Math.Min(height, floor));
+            // 页脚是根表格最后一行；高度按“正文 + FitExtra”估算时偶尔差几十像素，
+            // 页脚就被挤出客户区（截图里 取消/应用/保存 只露出半截）。这里按页脚实测高度补足。
+            var footH = Math.Max(_footer.Height, _footer.PreferredSize.Height);
+            var needH = Math.Min(cap, bodyH + footH + UiLayout.ScalePx(4, dpi));
+            if (footH > 0 && ClientSize.Height < needH)
+                ClientSize = new Size(width, needH);
+            MinimumSize = new Size(Math.Min(width, UiLayout.ScalePx(SettingsLayout.WindowsMinWidth, dpi)), Math.Min(ClientSize.Height, floor));
+            // 高 DPI 下窗口连边框往往比工作区还高，Windows 又按整屏居中，页脚（保存/应用/取消）
+            // 会落到任务栏后面——压回工作区并把位置夹进去。
+            ClampToWorkArea(work, margin);
             UpdateTempVisibility();
             foreach (var page in _tabs.Pages)
                 page.AutoScrollPosition = Point.Empty;
@@ -494,6 +509,19 @@ sealed class SettingsForm : Form
             NativeTheme.SetRedraw(this, true);
             _fitting = false;
         }
+    }
+
+    void ClampToWorkArea(Rectangle work, int margin)
+    {
+        var frameH = Math.Max(0, Size.Height - ClientSize.Height);
+        var maxH = Math.Max(UiLayout.ScalePx(SettingsLayout.MinHeight, DeviceDpi), work.Height - margin);
+        if (Size.Height > maxH)
+            ClientSize = new Size(ClientSize.Width, Math.Max(1, maxH - frameH));
+        var w = Size.Width;
+        var h = Size.Height;
+        var x = Math.Min(Math.Max(Left, work.Left), Math.Max(work.Left, work.Right - w));
+        var y = Math.Min(Math.Max(Top, work.Top), Math.Max(work.Top, work.Bottom - h));
+        if (x != Left || y != Top) Location = new Point(x, y);
     }
 
     void ShowAddAccount()
@@ -593,7 +621,9 @@ sealed class SettingsForm : Form
 
     static void CollapseHiddenRows(Control root)
     {
-        if (root is TableLayoutPanel tlp)
+        // 只收拾「非 AutoSize」的表格：AutoSize 的 TableLayoutPanel 本来就会忽略隐藏单元格，
+        // 再去把行钉成 Absolute 0 反而没人恢复——账号编辑区第二行就是这么永久塌陷的。
+        if (root is TableLayoutPanel tlp && !tlp.AutoSize)
         {
             for (var i = 0; i < tlp.RowCount; i++)
             {
@@ -636,6 +666,13 @@ sealed class SettingsForm : Form
                 if (root is not FieldRowPanel && !HoldsSpin(child))
                     child.Width = width;
                 StretchRows(child, Math.Max(80, Math.Max(8, child.ClientSize.Width)));
+                continue;
+            }
+            if (child is AccountsCard or AccountEditorPanel or DoubaoCard)
+            {
+                // 这三块自己按内部网格排版；继续往下按同一宽度刷子控件，只会让字段行
+                // 先被拉宽再缩回，白跑一轮昂贵的重排（切换账号时的主要卡顿来源）。
+                child.Width = width;
                 continue;
             }
             if (child is Panel or FlowLayoutPanel or TableLayoutPanel or HintBlock)

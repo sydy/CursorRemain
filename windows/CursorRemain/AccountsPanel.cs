@@ -69,6 +69,8 @@ static class AccountFonts
     public static readonly Font Meta = UiChrome.UiFont(8f);
     public static readonly Font Pill = UiChrome.UiFont(8f);
     public static readonly Font Caption = UiChrome.UiFont(8f);
+    /// <summary>编辑区右上角链接用的字重；缓存在这里，避免每次排版/重绘都新建并释放一个 Font。</summary>
+    public static readonly Font Link = UiChrome.UiFont(9f, FontStyle.Bold);
 }
 
 static class AccountPaint
@@ -99,6 +101,19 @@ static class AccountPaint
 
     /// <summary>额度分档：≥70% 绿、≥35% 琥珀、其余红，和效果图一致。</summary>
     public static RowTone TierOf(int pct) => pct >= 70 ? RowTone.Good : pct >= 35 ? RowTone.Warn : RowTone.Danger;
+}
+
+/// <summary>圆角 Region 按当前宽高重建，尺寸没变就跳过。</summary>
+static class RoundRegionTracker
+{
+    public static void Sync(Control control, int radius, ref int width, ref int height)
+    {
+        if (!control.IsHandleCreated || control.Width <= 1 || control.Height <= 1) return;
+        if (width == control.Width && height == control.Height) return;
+        width = control.Width;
+        height = control.Height;
+        UiChrome.ApplyRoundRegion(control, radius);
+    }
 }
 
 /// <summary>
@@ -179,6 +194,15 @@ sealed class AccountsCard : Panel
         UiChrome.ApplyRoundRegion(this, S(10));
     }
 
+    int _regionW = -1;
+    int _regionH = -1;
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        RoundRegionTracker.Sync(this, S(10), ref _regionW, ref _regionH);
+    }
+
     int RowTop(int index)
     {
         var y = HeaderHeight;
@@ -222,16 +246,15 @@ sealed class AccountsCard : Panel
             for (var i = 0; i < _models.Count; i++)
             {
                 y += rowH;
-                if (_models[i].Expanded && inline is not null)
-                {
-                    inline.Width = width;
-                    inline.PerformLayout();
-                    inline.SetBounds(0, y, width, inline.Height);
-                    // 布局归位完成后再显示，挂载与摆位之间不产生可见中间帧。
-                    if (!inline.Visible) inline.Visible = true;
-                    placed = true;
-                    y += inline.Height + S(4);
-                }
+                if (placed || !_models[i].Expanded || inline is null) continue;
+                // 先让它可见再排版：不可见控件会被 WinForms 跳过布局，Height 还是挂载时的旧值，
+                // 卡片就会按一个错误高度摆位——先小后大、画一帧再跳回去，正是展开时看到的卡顿。
+                if (!inline.Visible) inline.Visible = true;
+                inline.Width = width;
+                inline.PerformLayout();
+                inline.SetBounds(0, y, width, inline.Height);
+                placed = true;
+                y += inline.Height + S(4);
             }
             // 编辑器被挂到卡片上但当前没有展开行时，保持隐藏，避免残留旧位置的一帧。
             if (inline is not null && !placed && inline.Visible)
@@ -443,7 +466,10 @@ sealed class AccountEditorPanel : Panel
     public event EventHandler? DeleteClicked;
     public event EventHandler? ReloginClicked;
 
-    readonly TableLayoutPanel _fields;
+    readonly Panel _fields;
+    readonly Control _kindRow;
+    readonly Control _channelRow;
+    readonly Control _costRow;
     readonly Control _startRow;
     readonly Control _durationRow;
     readonly Control _endRow;
@@ -460,6 +486,8 @@ sealed class AccountEditorPanel : Panel
     bool _laying;
     int _padDpi = -1;
     string? _lastKey;
+    string _arrangeKey = "";
+    int _arrangeHeight;
 
     public AccountEditorPanel(Control kindRow, Control channelRow, Control costRow, Control startRow, Control durationRow, Control endRow)
     {
@@ -467,35 +495,33 @@ sealed class AccountEditorPanel : Panel
         SetStyle(ControlStyles.ResizeRedraw, true);
         Margin = Padding.Empty;
 
-        _fields = new TableLayoutPanel
-        {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 3,
-            RowCount = 2,
-            Dock = DockStyle.None,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty,
-        };
-        for (var i = 0; i < 3; i++)
-            _fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3f));
-        _fields.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        _fields.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        AddCell(kindRow, 0, 0);
-        AddCell(channelRow, 1, 0);
-        AddCell(costRow, 2, 0);
-        AddCell(startRow, 0, 1);
-        _fields.Controls.Add(durationRow, 1, 1);
-        _fields.SetColumnSpan(durationRow, 2);
-        durationRow.Dock = DockStyle.Fill;
-        durationRow.Margin = new Padding(0, 0, 10, 2);
-
+        _kindRow = kindRow;
+        _channelRow = channelRow;
+        _costRow = costRow;
         _startRow = startRow;
         _durationRow = durationRow;
+        _endRow = endRow;
+
+        // 字段行不再交给 TableLayoutPanel：它在这里同时踩了两个坑——
+        // 1) AutoSize + 百分比列会把外面写进来的宽度改回「首选宽度」，网格宽度和卡片对不齐；
+        // 2) 页面级 CollapseHiddenRows 会把隐藏行的 RowStyle 钉成 Absolute 0，而「开始时间/有效时间」
+        //    之后重新可见时没人恢复，整行永久塌陷、子控件溢出到面板边界外（截图里那条被裁掉的半行）。
+        // 现在由一个普通容器承载，三列网格在 OnLayout 里手工排布，行高即字段行自己的高度。
+        _fields = new Panel { Margin = Padding.Empty, Padding = Padding.Empty };
+        foreach (var row in new[] { kindRow, channelRow, costRow, startRow, durationRow })
+        {
+            row.Dock = DockStyle.None;
+            row.Margin = Padding.Empty;
+            _fields.Controls.Add(row);
+        }
+
         _startRow.Visible = false;
         _durationRow.Visible = false;
-        _endRow = endRow;
         _endRow.Visible = false;
+        // 结束时间这行由本面板定位；AutoSize 会被里面的 AutoSize 标签撑到无上限宽度。
+        _endRow.AutoSize = false;
+        _endRow.Dock = DockStyle.None;
+        _endRow.Margin = Padding.Empty;
 
         _costNote = new Label
         {
@@ -518,13 +544,6 @@ sealed class AccountEditorPanel : Panel
         Controls.Add(_endRow);
         Controls.Add(_costNote);
         Controls.Add(_note);
-    }
-
-    void AddCell(Control control, int column, int row)
-    {
-        control.Dock = DockStyle.Fill;
-        control.Margin = new Padding(0, 0, 10, 2);
-        _fields.Controls.Add(control, column, row);
     }
 
     int Dpi => DeviceDpi > 0 ? DeviceDpi : 96;
@@ -583,51 +602,110 @@ sealed class AccountEditorPanel : Panel
             SyncPadding();
             var width = ClientSize.Width;
             if (width < S(80)) return;
-            var left = Padding.Left;
-            var inner = Math.Max(S(60), width - Padding.Horizontal);
-            var y = Padding.Top + S(2);
-
-            using (var font = UiChrome.UiFont(9f, FontStyle.Bold))
-            {
-                _link2 = LinkBounds(_link2Text, left + inner, y, font);
-                _link1 = LinkBounds(_link1Text, _link2.Left - S(16), y, font);
-            }
-            var headH = Math.Max(S(18), _link2.Height);
-            y += headH + S(8);
-
-            if (_fields.Visible)
-            {
-                _fields.Width = inner;
-                _fields.PerformLayout();
-                _fields.Location = new Point(left, y);
-                y += _fields.Height + S(2);
-            }
-
-            if (_endRow.Visible)
-            {
-                _endRow.Width = inner;
-                if (_endRow is FieldRowPanel endFit) endFit.Fit(Dpi);
-                _endRow.Location = new Point(left, y);
-                y += _endRow.Height + S(2);
-            }
-
-            var block = _doubao ? _note : _costNote;
-            block.MaximumSize = new Size(inner, 0);
-            if (block.Visible)
-            {
-                var blockH = Math.Max(S(16), block.GetPreferredSize(new Size(inner, int.MaxValue)).Height);
-                block.SetBounds(left, y, inner, blockH);
-                y += blockH + S(2);
-            }
-
-            var want = Math.Max(S(88), y + Padding.Bottom);
-            if (Height != want)
-                Height = want;
+            var height = Arrange(width);
+            if (Height != height)
+                Height = height;
         }
         finally
         {
             _laying = false;
         }
+    }
+
+    /// <summary>把标题行、三列字段网格、结束时间、说明按当前宽度摆一遍，返回面板应有的高度。</summary>
+    int Arrange(int width)
+    {
+        // 一次刷新里往往会连着排好几次（SetContent、SetAccount、SetTemporary、ResumeLayout），
+        // 只要宽度和内容没变就直接吐上次算好的高度，别再把 5 条字段行重新量一遍。
+        var key = $"{width}|{_fields.Visible}|{_startRow.Visible}|{_durationRow.Visible}|{_endRow.Visible}|{_doubao}|{_caption}|{_name}|{_link1Text}|{_link2Text}|{Dpi}";
+        if (key == _arrangeKey) return _arrangeHeight;
+
+        var left = Padding.Left;
+        var inner = Math.Max(S(60), width - Padding.Horizontal);
+        var y = Padding.Top + S(2);
+
+        var font = AccountFonts.Link;
+        _link2 = LinkBounds(_link2Text, left + inner, y, font);
+        _link1 = LinkBounds(_link1Text, _link2.Left - S(16), y, font);
+        var headH = Math.Max(S(18), _link2.Height);
+        y += headH + S(8);
+
+        if (_fields.Visible)
+        {
+            var fieldsH = ArrangeFields(left, y, inner);
+            y += fieldsH + S(2);
+        }
+
+        if (_endRow.Visible)
+        {
+            _endRow.SetBounds(left, y, inner, _endRow.Height);
+            if (_endRow is FieldRowPanel endFit) endFit.Fit(Dpi);
+            _endRow.SetBounds(left, y, inner, _endRow.Height);
+            y += _endRow.Height + S(2);
+        }
+
+        var block = _doubao ? _note : _costNote;
+        if (block.Visible)
+        {
+            block.MaximumSize = new Size(inner, 0);
+            var blockH = Math.Max(S(16), block.GetPreferredSize(new Size(inner, int.MaxValue)).Height);
+            block.SetBounds(left, y, inner, blockH);
+            y += blockH + S(2);
+        }
+
+        _arrangeKey = key;
+        _arrangeHeight = Math.Max(S(88), y + Padding.Bottom);
+        return _arrangeHeight;
+    }
+
+    /// <summary>三列网格：第一行三格，临时账号的第二行是「开始时间 + 有效时间（跨两格）」。</summary>
+    int ArrangeFields(int left, int top, int inner)
+    {
+        var dpi = Dpi;
+        var gutter = S(10);
+        var colW = Math.Max(S(70), (inner - gutter * 2) / 3);
+        var x1 = colW + gutter;
+        var x2 = (colW + gutter) * 2;
+        var w2 = Math.Max(S(70), inner - x2);
+        var showTemp = _startRow.Visible && _durationRow.Visible;
+        var wTemp = Math.Max(S(70), inner - x1);
+
+        // 先定宽再量高：FieldRowPanel 的首选高度按自己的宽度算，顺序反了会先用旧宽度量一遍。
+        _kindRow.Width = colW;
+        _channelRow.Width = colW;
+        _costRow.Width = w2;
+        _startRow.Width = colW;
+        _durationRow.Width = wTemp;
+
+        var row0H = 0;
+        foreach (var row in new[] { _kindRow, _channelRow, _costRow })
+        {
+            if (row is FieldRowPanel fit) fit.Fit(dpi);
+            row0H = Math.Max(row0H, row.Height);
+        }
+
+        var row1H = 0;
+        if (showTemp)
+        {
+            foreach (var row in new[] { _startRow, _durationRow })
+            {
+                if (row is FieldRowPanel fit) fit.Fit(dpi);
+                row1H = Math.Max(row1H, row.Height);
+            }
+        }
+
+        var gridH = row0H + (showTemp ? S(2) + row1H : 0);
+        _fields.SetBounds(left, top, inner, gridH);
+        _kindRow.SetBounds(0, 0, colW, row0H);
+        _channelRow.SetBounds(x1, 0, colW, row0H);
+        _costRow.SetBounds(x2, 0, w2, row0H);
+        if (showTemp)
+        {
+            var y1 = row0H + S(2);
+            _startRow.SetBounds(0, y1, colW, row1H);
+            _durationRow.SetBounds(x1, y1, wTemp, row1H);
+        }
+        return gridH;
     }
 
     static Rectangle LinkBounds(string text, int rightX, int y, Font font)
@@ -701,7 +779,7 @@ sealed class AccountEditorPanel : Panel
             new Rectangle(nameX, y, nameW, Math.Max(S(18), capSize.Height)), text,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-        using var font = UiChrome.UiFont(9f, FontStyle.Bold);
+        var font = AccountFonts.Link;
         var c1 = LinkColor(1);
         var c2 = LinkColor(2);
         if (_linkHover == 1) c1 = AccountPaint.Mix(c1, text, 0.5);
@@ -803,6 +881,15 @@ sealed class DoubaoCard : Panel
         UiChrome.ApplyRoundRegion(this, S(10));
     }
 
+    int _doubaoRegionW = -1;
+    int _doubaoRegionH = -1;
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        RoundRegionTracker.Sync(this, S(10), ref _doubaoRegionW, ref _doubaoRegionH);
+    }
+
     protected override void OnLayout(LayoutEventArgs levent)
     {
         base.OnLayout(levent);
@@ -853,3 +940,4 @@ sealed class DoubaoCard : Panel
         UiChrome.DrawRoundBorder(g, UiChrome.ColorOf(pal.Hairline), UiChrome.ColorOf(pal.Window), Width, Height, S(10));
     }
 }
+
