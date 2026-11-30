@@ -366,6 +366,36 @@
       "asset": "windows",
       "available": false,
       "up_to_date": true
+    },
+    {
+      "name": "same_build_stamp_is_up_to_date",
+      "tag": "latest",
+      "version": "2026.11.30",
+      "current_version": "2026.11.30.0825",
+      "current_sha": "518192b000000000000000000000000000000000",
+      "asset": "windows",
+      "available": false,
+      "up_to_date": true
+    },
+    {
+      "name": "older_remote_stamp_does_not_downgrade",
+      "tag": "latest",
+      "version": "2026.11.28",
+      "current_version": "2026.11.30.0825",
+      "current_sha": "518192b000000000000000000000000000000000",
+      "asset": "windows",
+      "available": false,
+      "up_to_date": true
+    },
+    {
+      "name": "newer_remote_stamp_updates",
+      "tag": "latest",
+      "version": "2026.11.30",
+      "current_version": "2026.11.28.1453",
+      "current_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "asset": "windows",
+      "available": true,
+      "up_to_date": false
     }
   ],
   "extract_version": [
@@ -470,6 +500,33 @@
       "rolling_version": "2026.11.28.1453",
       "current_version": "2.1.0",
       "choice": "rolling"
+    }
+  ],
+  "sha_from_informational_version": [
+    {
+      "name": "single_sha",
+      "input": "2.2.7+d448783baa84fb2b3fd9a65b01a32f567a5d74d4",
+      "sha": "d448783baa84fb2b3fd9a65b01a32f567a5d74d4"
+    },
+    {
+      "name": "duplicated_sha",
+      "input": "2.2.7+d448783baa84fb2b3fd9a65b01a32f567a5d74d4.d448783baa84fb2b3fd9a65b01a32f567a5d74d4",
+      "sha": "d448783baa84fb2b3fd9a65b01a32f567a5d74d4"
+    },
+    {
+      "name": "build_stamp_and_short_sha",
+      "input": "2026.11.28.1453+6869b0c",
+      "sha": "6869b0c"
+    },
+    {
+      "name": "version_only",
+      "input": "2.2.7",
+      "sha": ""
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "sha": ""
     }
   ]
 }

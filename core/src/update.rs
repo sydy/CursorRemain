@@ -91,10 +91,21 @@ pub fn same_sha(left: Option<&str>, right: Option<&str>) -> bool {
 
 pub fn sha_from_informational_version(informational: Option<&str>) -> String {
     let info = informational.unwrap_or("");
-    match info.rfind('+') {
-        Some(plus) => normalize_sha(Some(&info[plus + 1..])),
-        None => String::new(),
+    let Some(plus) = info.rfind('+') else {
+        return String::new();
+    };
+    let tail = info[plus + 1..].trim();
+    let whole = normalize_sha(Some(tail));
+    if !whole.is_empty() {
+        return whole;
     }
+    // `2.2.7+sha.sha`: MSBuild 拼过一次 SourceRevisionId，SDK 又追加一次。取第一段合法的十六进制。
+    let first = tail.split(['.', '+', '-', '_', ' ']).next().unwrap_or("");
+    let first = normalize_sha(Some(first));
+    if !first.is_empty() {
+        return first;
+    }
+    find_word_hex(tail, 7, 40).map(|hex| normalize_sha(Some(&hex))).unwrap_or_default()
 }
 
 pub fn version_from_informational(informational: Option<&str>) -> String {

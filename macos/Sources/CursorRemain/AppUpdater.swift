@@ -38,7 +38,9 @@ enum AppUpdater {
                 currentSha: AppUpdate.currentCommitSha,
                 installedSha: cfg.updateInstalledSha,
                 installedAssetId: cfg.updateInstalledAssetId,
-                currentVersion: AppUpdate.productVersion
+                // 比对用发版时间戳（界面上「当前版本」显示的就是它），不能用 2.2.7 这种产品版本：
+                // 发布包的版本是 2026.11.30 这类时间戳，和产品版本比一定"更高"，会反复提示同一个版本。
+                currentVersion: AppUpdate.buildVersion
             )
             rememberCheck(store: store, error: decision.upToDate ? "" : (decision.available ? "" : decision.message))
             if decision.upToDate { return decision.message }

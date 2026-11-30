@@ -702,6 +702,14 @@ fn update_release_cases() {
     for row in root["extract_version"].as_array().unwrap() {
         assert_eq!(cursor_core::update::product_version_from_release(row["tag"].as_str(), row["body"].as_str()), row["version"].as_str().unwrap_or(""));
     }
+    for row in root["sha_from_informational_version"].as_array().unwrap() {
+        assert_eq!(
+            cursor_core::update::sha_from_informational_version(row["input"].as_str()),
+            row["sha"].as_str().unwrap_or(""),
+            "{}",
+            row["name"].as_str().unwrap_or("")
+        );
+    }
     for row in root["compare_versions"].as_array().unwrap() {
         assert_eq!(cursor_core::update::compare_product_versions(row["left"].as_str(), row["right"].as_str()), row["cmp"].as_i64().unwrap() as i32);
     }
