@@ -763,9 +763,19 @@ sealed class AccountEditorPanel : Panel
         return gridH;
     }
 
+    /// <summary>
+    /// 标题行文字的统一绘制标志：量宽度用的是 <see cref="TextFormatFlags.NoPadding"/>，画的时候也必须带上，
+    /// 否则 GDI 会在左右各留 ~7px（216dpi 下）的内边距，文字从矩形左边偏移 7px 起步，
+    /// 右边就超出矩形、最后一个字被矩形右边缘切掉（「编辑中」的「中」、「重命名」的「名」、「删除账号」的「号」）。
+    /// 再加上 NoClipping 兜底，字形外沿永远不留缺口。
+    /// </summary>
+    const TextFormatFlags RowTextFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter
+        | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.NoClipping;
+
     static Rectangle LinkBounds(string text, int rightX, int y, Font font)
     {
         var size = TextRenderer.MeasureText(text, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+        // 宽度按量出来的值，右边缘对齐 rightX。
         return new Rectangle(rightX - size.Width, y, size.Width, size.Height);
     }
 
@@ -835,8 +845,8 @@ sealed class AccountEditorPanel : Panel
         var y = Padding.Top + S(2);
         var capSize = TextRenderer.MeasureText(_caption, AccountFonts.Caption, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
         TextRenderer.DrawText(g, _caption, AccountFonts.Caption,
-            new Rectangle(Padding.Left, y, capSize.Width + 2, Math.Max(S(18), capSize.Height)), secondary,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            new Rectangle(Padding.Left, y, capSize.Width + S(4), Math.Max(S(18), capSize.Height)), secondary,
+            RowTextFlags);
         var nameX = Padding.Left + capSize.Width + S(8);
         // 首次绘制、布局尚未归位时链接矩形为空，用面板右边界兜底，避免账号名被压到负宽度。
         var link1Left = _link1.IsEmpty ? Math.Max(nameX, ClientSize.Width - Padding.Right) : _link1.Left;
@@ -846,7 +856,8 @@ sealed class AccountEditorPanel : Panel
         if (_doubao)
             TextRenderer.DrawText(g, _name, AccountFonts.Name,
                 new Rectangle(nameX, y, nameW, Math.Max(S(18), capSize.Height)), text,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
+                | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.NoClipping);
 
         var font = AccountFonts.Link;
         var c1 = LinkColor(1);
@@ -854,9 +865,9 @@ sealed class AccountEditorPanel : Panel
         if (_linkHover == 1) c1 = AccountPaint.Mix(c1, text, 0.5);
         if (_linkHover == 2) c2 = AccountPaint.Mix(c2, text, 0.45);
         if (!_link1.IsEmpty)
-            TextRenderer.DrawText(g, _link1Text, font, _link1, c1, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, _link1Text, font, _link1, c1, RowTextFlags);
         if (!_link2.IsEmpty)
-            TextRenderer.DrawText(g, _link2Text, font, _link2, c2, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, _link2Text, font, _link2, c2, RowTextFlags);
     }
 }
 
