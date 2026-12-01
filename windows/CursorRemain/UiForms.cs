@@ -5,6 +5,9 @@ namespace CursorRemain;
 
 sealed class SettingsForm : Form
 {
+    // 豆包卡片上唯一的说明句：只留「只在本地、不同步、拉取间隔」这三点，当前账号由状态与账号行体现。
+    const string DoubaoHintText = "豆包额度只在本机显示，Cookie 加密保存、不参与云同步 · 拉取间隔最短 5 分钟";
+
     readonly TableLayoutPanel _root = new()
     {
         ColumnCount = 1,
@@ -116,7 +119,7 @@ sealed class SettingsForm : Form
         AutoSize = true,
         ForeColor = Color.DimGray,
         Margin = new Padding(0, 2, 0, 4),
-        Text = "豆包额度只在本机显示，Cookie 加密保存且不参与云同步；拉取间隔最短 5 分钟。",
+        Text = DoubaoHintText,
     };
     readonly Button _doubaoAdd = ActionButton("登录豆包账号", UiButtonKind.Primary);
     readonly Button _doubaoPaste = ActionButton("粘贴 Cookie");
@@ -1235,11 +1238,8 @@ sealed class SettingsForm : Form
         _doubaoState.ForeColor = acc is null
             ? UiChrome.SecondaryText()
             : stale ? UiChrome.ColorOf(UiChrome.Tone.Danger) : UiChrome.GoodText();
-        var who = acc is null
-            ? "当前没有豆包账号。"
-            : $"当前豆包账号：{(string.IsNullOrWhiteSpace(acc.Label) ? "豆包账号（登录已失效）" : acc.DisplayLabel)}；「删除豆包账号」只删这一行。";
-        _doubaoHint.Text = "豆包额度只在本机显示，Cookie 加密保存且不参与云同步；拉取间隔最短 5 分钟。"
-            + Environment.NewLine + who;
+        // 只有一句固定说明；当前用哪个豆包账号由上面的「已连接」和账号行体现，不再重复。
+        _doubaoHint.Text = DoubaoHintText;
         _doubaoDelete.Enabled = _cfg.DoubaoAccounts.Count > 0;
     }
 

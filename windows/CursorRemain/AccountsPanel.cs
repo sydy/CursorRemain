@@ -1008,6 +1008,9 @@ sealed class DoubaoCard : Panel
         using var path = UiChrome.RoundRect(new RectangleF(0.5f, 0.5f, Math.Max(1, Width - 1), Math.Max(1, Height - 1)), S(10));
         using var fill = new SolidBrush(UiChrome.ColorOf(UiChrome.Tone.Header));
         g.FillPath(fill, path);
+        // 子控件默认按父级 BackColor 填底，而这张卡的底色是自己画的，流式按钮面板就会留下一块白底
+        // （右侧空出来的那截、按钮下沿那一条）。让它的底色跟卡面同步。
+        if (_actions.BackColor != fill.Color) _actions.BackColor = fill.Color;
     }
 
     protected override void OnPaint(PaintEventArgs e)
