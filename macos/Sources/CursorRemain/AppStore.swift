@@ -131,6 +131,7 @@ final class AppStore: ObservableObject {
     func applyConfig(_ cfg: AppConfig, refresh: Bool) {
         let prevToken = config.sessionToken
         let prevActive = config.activeAccountId
+        let prevDisplay = config.displayAccount?.id
         let prevAuto = config.autostartEnabled
         let prevColor = config.colorMode
         config = cfg
@@ -149,6 +150,9 @@ final class AppStore: ObservableObject {
         }
         if refresh || prevToken != cfg.sessionToken || prevActive != cfg.activeAccountId {
             requestRefresh()
+        } else if prevDisplay != cfg.displayAccount?.id {
+            // 只改了「展示账号」：不重拉额度，换一下趋势数据即可。
+            reloadHistory()
         }
         enqueueReconcile(refresh: false)
         CompareWindowController.shared.reloadIfVisible()
@@ -188,7 +192,8 @@ final class AppStore: ObservableObject {
     }
 
     func reloadHistory() {
-        let aid = config.activeAccount?.id
+        // 趋势线跟着菜单栏展示账号走，否则固定展示别的账号时会把当前账号的走势画上去。
+        let aid = config.displayAccount?.id
         let points = UsageHistory.loadRecent(days: 7, accountId: aid, directory: settingsDirectory)
         historyPoints = points
         dailyAvgBurn = UsageHistory.dailyAvgBurn(points: points)
