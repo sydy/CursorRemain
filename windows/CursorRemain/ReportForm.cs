@@ -889,7 +889,7 @@ sealed class ReportForm : Form
         if (_grid.Columns["user"] is { } userCol)
             userCol.Visible = _state().IsTeam;
         if (_grid.Columns["account"] is { } accountCol)
-            accountCol.Visible = _account.SelectedIndex <= 0 && _accounts.Count > 1;
+            accountCol.Visible = _accounts.Count > 1;
         if (_grid.RowCount != _detailEvents.Count)
             _grid.RowCount = _detailEvents.Count;
         else

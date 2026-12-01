@@ -482,9 +482,7 @@ struct ReportRootView: View {
                 .foregroundStyle(.secondary)
             Table(store.report.events) {
                 TableColumn("日期 (本地时间)") { ev in Text(UsageEvents.formatTime(ev.timestampMs)) }
-                if store.accountFilter.isEmpty && store.accountChoices.count > 1 {
-                    TableColumn("账号") { ev in Text(store.eventLabels[ev.id] ?? "") }
-                }
+                TableColumn("账号") { ev in Text(store.eventLabels[ev.id] ?? "") }
                 TableColumn("用户") { ev in Text(ev.userEmail) }
                 TableColumn("类型") { ev in Text(UsageEvents.kindLabel(ev.kind)) }
                 TableColumn("模型") { ev in Text(ev.model) }
