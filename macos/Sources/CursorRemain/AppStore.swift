@@ -10,6 +10,8 @@ final class AppStore: ObservableObject {
     @Published var config: AppConfig
     @Published var usage: UsageSnapshot?
     @Published var errorMessage: String?
+    /// 每个 Cursor 账号最近一次的额度快照：菜单栏可以固定展示非当前账号。
+    @Published private var usageByAccount: [String: UsageSnapshot] = [:]
     @Published var updatedAt: String?
     /// 豆包账号独立的一套状态：Cursor 的 `usage` 只对应 Cursor 当前账号。
     @Published var doubaoUsage: UsageSnapshot?
@@ -403,6 +405,20 @@ final class AppStore: ObservableObject {
         notify("云同步失败", body)
     }
 
+    /// 菜单栏/浮窗展示的账号（固定展示优先，否则跟随当前账号）。
+    var displayAccount: Account? { config.displayAccount }
+
+    var displayUsage: UsageSnapshot? {
+        guard let id = displayAccount?.id else { return nil }
+        if id == config.activeAccountId { return usage }
+        return usageByAccount[id]
+    }
+
+    var displayError: String? {
+        guard let id = displayAccount?.id else { return errorMessage }
+        return id == config.activeAccountId ? errorMessage : nil
+    }
+
     func refreshAll() async {
         refreshGeneration += 1
         let generation = refreshGeneration
@@ -427,8 +443,10 @@ final class AppStore: ObservableObject {
         let doubaoTargets = targets.filter { $0.provider == AccountProvider.doubao }.filter {
             forced || Self.doubaoFetchAllowed(doubaoNextFetch[$0.id])
         }
+        // 菜单栏展示账号排在最前：圆环的数字不必等别的账号排队。
+        let displayId = config.displayAccount?.id ?? activeId
         let ordered = cursorTargets.sorted { a, b in
-            (a.id == activeId ? 0 : 1) < (b.id == activeId ? 0 : 1)
+            (a.id == displayId ? 0 : 1) < (b.id == displayId ? 0 : 1)
         } + doubaoTargets.sorted { a, b in
             (a.id == config.activeDoubaoAccount?.id ? 0 : 1) < (b.id == config.activeDoubaoAccount?.id ? 0 : 1)
         }
@@ -654,6 +672,10 @@ final class AppStore: ObservableObject {
 
     private func applyActiveOutcome(_ o: Outcome, generation: Int) {
         guard o.provider != AccountProvider.doubao else { return }
+        // 非当前账号的结果也留一份快照，菜单栏固定展示时才有数可显示。
+        if generation == refreshGeneration, let snap = o.snap {
+            usageByAccount[o.id] = snap
+        }
         guard RefreshGeneration.shouldApply(
             outcomeId: o.id,
             activeId: config.activeAccountId,

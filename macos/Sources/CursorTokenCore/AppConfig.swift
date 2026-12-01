@@ -333,6 +333,8 @@ public struct AppConfig: Equatable, Sendable {
     public var loadError: Bool
     public var decryptError: Bool
     public var storedSessionToken: String
+    /// 菜单栏图标固定展示的账号；空表示跟随当前账号。与 Windows 的 tray_account_id 一致，只存本机、不参与云同步。
+    public var trayAccountId: String = ""
 
     public static let displayModes: Set<String> = ["ring", "number", "dot"]
     public static let colorModes: Set<String> = ["system", "light", "dark"]
@@ -397,6 +399,24 @@ public struct AppConfig: Equatable, Sendable {
     public var activeAccount: Account? {
         if let found = cursorAccounts.first(where: { $0.id == activeAccountId }) { return found }
         return cursorAccounts.first
+    }
+
+    /// 菜单栏图标/浮窗展示哪个账号：固定展示优先，没指定就跟随当前账号（同 Windows 的 DisplayAccount）。
+    public var displayAccount: Account? {
+        if !trayAccountId.isEmpty, let pinned = cursorAccounts.first(where: { $0.id == trayAccountId }) {
+            return pinned
+        }
+        return activeAccount
+    }
+
+    /// 设置菜单栏固定展示的账号；传空串表示恢复「跟随当前账号」。返回是否有变化。
+    @discardableResult
+    public mutating func setTrayAccount(_ id: String) -> Bool {
+        let trimmed = id.trimmingCharacters(in: .whitespaces)
+        let target = cursorAccounts.contains(where: { $0.id == trimmed }) ? trimmed : ""
+        if trayAccountId == target { return false }
+        trayAccountId = target
+        return true
     }
 
     /// 「当前账号」永远是 Cursor 账号：菜单栏圆环、告警和历史只认它。
@@ -897,6 +917,7 @@ public enum ConfigStore {
             }
         }
         if let v = raw["active_account_id"] as? String { cfg.activeAccountId = v }
+        if let v = raw["tray_account_id"] as? String { cfg.trayAccountId = v.trimmingCharacters(in: .whitespaces) }
         if let v = raw["active_doubao_account_id"] as? String { cfg.activeDoubaoAccountId = v.trimmingCharacters(in: .whitespaces) }
         if let v = raw["active_account_updated_at"] as? String { cfg.activeAccountUpdatedAt = v.trimmingCharacters(in: .whitespaces) }
         if let rawFields = raw["settings_field_updated_at"] as? [String: Any] {
@@ -1017,6 +1038,10 @@ public enum ConfigStore {
         let doubao = cfg.doubaoAccounts
         if !doubao.contains(where: { $0.id == cfg.activeDoubaoAccountId }) {
             cfg.activeDoubaoAccountId = doubao.first?.id ?? ""
+        }
+        // 固定展示的账号被删掉后回到「跟随当前账号」，否则菜单栏会一直空着。
+        if !cfg.trayAccountId.isEmpty && !cursor.contains(where: { $0.id == cfg.trayAccountId }) {
+            cfg.trayAccountId = ""
         }
         cfg.syncLegacyFields()
         return cfg
@@ -1243,6 +1268,7 @@ public enum ConfigStore {
             "active_account_id": cfg.activeAccountId,
             "active_account_updated_at": cfg.activeAccountUpdatedAt,
             "active_doubao_account_id": cfg.activeDoubaoAccountId,
+            "tray_account_id": cfg.trayAccountId,
             "settings_field_updated_at": cfg.settingsFieldUpdatedAt,
             "refresh_interval_minutes": cfg.refreshIntervalMinutes,
             "low_quota_threshold": cfg.lowQuotaThreshold,

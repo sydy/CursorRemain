@@ -97,6 +97,8 @@ sealed class SettingsForm : Form
     readonly Label _accountHeading = UiChrome.Heading("账号", first: true);
     readonly Label _accountMeta = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = Padding.Empty };
     readonly Label _doubaoState = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = Padding.Empty };
+    /// 豆包额度下次允许拉取的时间（与 macOS 的「下次刷新」对齐）。
+    readonly Func<DateTimeOffset?>? _doubaoNextFetch;
     readonly ComboBox _kind = new FlatCombo { Width = 220 };
     readonly FlatDatePicker _startAt = new FlatDatePicker()
     {
@@ -171,9 +173,9 @@ sealed class SettingsForm : Form
     bool _loading;
     bool _fitting;
 
-    public SettingsForm(AppConfig cfg, Action<AppConfig, bool> onSaved, Func<string?, Task<ImportResult>> import, bool startImport, Func<bool, Task<string>> checkUpdate, Action requestRefresh, Action<string, string> testNotify)
+    public SettingsForm(AppConfig cfg, Action<AppConfig, bool> onSaved, Func<string?, Task<ImportResult>> import, bool startImport, Func<bool, Task<string>> checkUpdate, Action requestRefresh, Action<string, string> testNotify, Func<DateTimeOffset?>? doubaoNextFetch = null)
     {
-        _cfg = cfg; _onSaved = onSaved; _import = import; _checkUpdateAction = checkUpdate; _requestRefresh = requestRefresh; _testNotify = testNotify;
+        _cfg = cfg; _onSaved = onSaved; _import = import; _checkUpdateAction = checkUpdate; _requestRefresh = requestRefresh; _testNotify = testNotify; _doubaoNextFetch = doubaoNextFetch;
         SuspendLayout();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
@@ -1239,7 +1241,10 @@ sealed class SettingsForm : Form
             ? UiChrome.SecondaryText()
             : stale ? UiChrome.ColorOf(UiChrome.Tone.Danger) : UiChrome.GoodText();
         // 只有一句固定说明；当前用哪个豆包账号由上面的「已连接」和账号行体现，不再重复。
-        _doubaoHint.Text = DoubaoHintText;
+        var next = acc is null ? null : _doubaoNextFetch?.Invoke();
+        _doubaoHint.Text = next is { } at
+            ? DoubaoHintText + " · 下次 " + at.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
+            : DoubaoHintText;
         _doubaoDelete.Enabled = _cfg.DoubaoAccounts.Count > 0;
     }
 

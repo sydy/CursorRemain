@@ -233,6 +233,7 @@ sealed partial class TrayContext : ApplicationContext
     readonly ContextMenuStrip _menu;
     readonly ToolStripMenuItem _dashboardItem;
     readonly ToolStripMenuItem _switcher;
+    readonly ToolStripMenuItem _doubaoItem = new("打开豆包订阅…");
     readonly CursorClient _client = new();
     AppConfig _config;
     UsageSnapshot? _usage;
@@ -322,7 +323,9 @@ sealed partial class TrayContext : ApplicationContext
         _menu.Items.Add("用量报表…", null, (_, _) => OpenReport());
         _menu.Items.Add("账号对比…", null, (_, _) => OpenCompare());
         _menu.Items.Add(_switcher);
-        _menu.Items.Add("打开豆包订阅…", null, (_, _) => OpenDoubaoSubscription());
+        _doubaoItem.Click -= DoubaoClick;
+        _doubaoItem.Click += DoubaoClick;
+        _menu.Items.Add(_doubaoItem);
         _menu.Items.Add("让 Cursor 使用此账号…", null, (_, _) => LoginToCursor());
         _menu.Items.Add("添加账号…", null, (_, _) => OpenSettings(true, false));
         _menu.Items.Add("设置…", null, (_, _) => OpenSettings(false, false));
@@ -333,6 +336,24 @@ sealed partial class TrayContext : ApplicationContext
         _menu.Opening += MenuOpening;
         UiChrome.StyleMenu(_menu);
         RefreshAccountMenu();
+        RefreshDoubaoItem();
+    }
+
+    void DoubaoClick(object? sender, EventArgs e) => OpenDoubaoSubscription();
+
+    /// <summary>和 macOS 一致：没有豆包账号就不占菜单一项，有的话把账号名写进标题。</summary>
+    void RefreshDoubaoItem()
+    {
+        var acc = _config.ActiveDoubaoAccount;
+        _doubaoItem.Visible = acc is not null;
+        _doubaoItem.Text = acc is null ? "打开豆包订阅…" : $"打开豆包订阅（{acc.DisplayLabel}）…";
+    }
+
+    /// <summary>豆包额度下次允许拉取的时间；设置页显示「下次刷新」用。</summary>
+    DateTimeOffset? DoubaoNextFetchAt()
+    {
+        if (_config.ActiveDoubaoAccount is not { } acc) return null;
+        return _doubaoNextFetch.TryGetValue(acc.Id, out var at) ? at : null;
     }
 
     void DashboardClick(object? sender, EventArgs e) => OpenDashboard();
@@ -340,6 +361,7 @@ sealed partial class TrayContext : ApplicationContext
     void MenuOpening(object? sender, EventArgs e)
     {
         if (_sync.IsHandleCreated) SetForegroundWindow(_sync.Handle);
+        RefreshDoubaoItem();
     }
 
     void RefreshAccountMenu()
@@ -619,7 +641,7 @@ sealed partial class TrayContext : ApplicationContext
                     {
                         try { _icon.ShowBalloonTip(4000, title, body, ToolTipIcon.Info); } catch { }
                     });
-                });
+                }, DoubaoNextFetchAt);
                 _settings.FormClosed += (_, _) => _settings = null;
                 _settings.Show();
                 if (focusToken) _settings.FocusToken();

@@ -519,6 +519,17 @@ struct SettingsRootView: View {
                         menubarIconPreview
                     }
                 }
+                SettingsRowDivider()
+                SettingsRow(
+                    "展示账号",
+                    hint: "固定用某个账号的额度画菜单栏图标和浮窗；「跟随当前账号」则随切换变化。只影响展示，不改当前账号。"
+                ) {
+                    settingsMenuPicker(
+                        selection: trayAccountBinding,
+                        current: trayAccountLabel,
+                        options: trayAccountOptions
+                    )
+                }
             }
 
             SettingsSection("启动与更新") {
@@ -1067,6 +1078,24 @@ struct SettingsRootView: View {
             get: { store.config.trayDisplayMode },
             set: { v in applySetting { $0.trayDisplayMode = v } }
         )
+    }
+
+    var trayAccountBinding: Binding<String> {
+        Binding(
+            get: { store.config.trayAccountId },
+            set: { v in applySetting { $0.setTrayAccount(v) } }
+        )
+    }
+
+    var trayAccountLabel: String {
+        guard let pinned = store.config.displayAccount, !store.config.trayAccountId.isEmpty else {
+            return "跟随当前账号"
+        }
+        return pinned.displayLabel
+    }
+
+    var trayAccountOptions: [(String, String)] {
+        [("", "跟随当前账号")] + store.config.cursorAccounts.map { ($0.id, $0.displayLabel) }
     }
 
     var autostartBinding: Binding<Bool> {

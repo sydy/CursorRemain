@@ -135,7 +135,7 @@ struct FlyoutView: View {
     var showsDoubao: Bool { store.config.activeDoubaoAccount != nil }
     var doubaoRows: [UsageWindow] { store.doubaoUsage?.windows ?? [] }
     var cursorInner: CGFloat {
-        FlyoutLayout.stackedCursorInner(usage: store.usage, updated: store.updatedAt != nil)
+        FlyoutLayout.stackedCursorInner(usage: store.displayUsage, updated: store.updatedAt != nil)
     }
 
     var doubaoInner: CGFloat {
@@ -209,9 +209,9 @@ struct FlyoutView: View {
         return AnyShapeStyle(.ultraThinMaterial)
     }
 
-    var remaining: Double? { store.usage?.remainingPercent }
-    var isError: Bool { store.usage == nil && store.errorMessage != nil }
-    var isUnlimited: Bool { store.usage?.isUnlimited == true }
+    var remaining: Double? { store.displayUsage?.remainingPercent }
+    var isError: Bool { store.displayUsage == nil && store.displayError != nil }
+    var isUnlimited: Bool { store.displayUsage?.isUnlimited == true }
 
     var leftColumn: some View {
         VStack(spacing: 10) {
@@ -223,21 +223,21 @@ struct FlyoutView: View {
             ) {
                 pill
             }
-            if store.usage != nil, !isError {
+            if store.displayUsage != nil, !isError {
                 Text(planCaption)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
             } else {
-                Text(StatusText.formatFlyoutError(store.errorMessage))
+                Text(StatusText.formatFlyoutError(store.displayError ?? store.errorMessage))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
                     .frame(maxWidth: FlyoutLayout.leftWidth, alignment: .center)
             }
-            Button(UsageParser.dashboardLinkLabel(store.usage)) { store.openDashboard() }
+            Button(UsageParser.dashboardLinkLabel(store.displayUsage)) { store.openDashboard() }
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.accentColor)
                 .font(.caption)
@@ -247,8 +247,8 @@ struct FlyoutView: View {
     }
 
     var planCaption: String {
-        guard let usage = store.usage else { return "" }
-        return StatusText.formatPlanCaption(usage.membershipType, accountLabel: store.config.activeAccount?.displayLabel)
+        guard let usage = store.displayUsage else { return "" }
+        return StatusText.formatPlanCaption(usage.membershipType, accountLabel: store.displayAccount?.displayLabel)
     }
 
     var gaugeColor: Color { RemainingTone.color(remaining: remaining, error: isError, unlimited: isUnlimited) }
@@ -304,7 +304,7 @@ struct FlyoutView: View {
 
     var stackedCursorRight: some View {
         VStack(alignment: .leading, spacing: FlyoutLayout.stackedRowGap) {
-            if let usage = store.usage, !isError {
+            if let usage = store.displayUsage, !isError {
                 Text(planCaption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -339,7 +339,7 @@ struct FlyoutView: View {
                 stackedInfoBlock(usage)
                 dashboardLink
             } else {
-                Text(StatusText.formatFlyoutError(store.errorMessage))
+                Text(StatusText.formatFlyoutError(store.displayError ?? store.errorMessage))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
@@ -358,7 +358,7 @@ struct FlyoutView: View {
     }
 
     var dashboardLink: some View {
-        Button(UsageParser.dashboardLinkLabel(store.usage)) { store.openDashboard() }
+        Button(UsageParser.dashboardLinkLabel(store.displayUsage)) { store.openDashboard() }
             .buttonStyle(.plain)
             .foregroundStyle(Color.accentColor)
             .font(.caption)
@@ -497,7 +497,7 @@ struct FlyoutView: View {
 
     var rightColumn: some View {
         VStack(alignment: .leading, spacing: FlyoutLayout.cardGap) {
-            if let usage = store.usage, !isError {
+            if let usage = store.displayUsage, !isError {
                 if usage.isXSubscription, let prepaid = usage.prepaidRemainingCents {
                     card {
                         labeled("预付余额", UsageParser.formatUSDCents(prepaid))
@@ -812,7 +812,7 @@ final class FlyoutWindowController: NSObject, NSWindowDelegate {
     /// 豆包区块可能让浮窗变高：窗口尺寸与 SwiftUI 根视图必须一起更新。
     func contentSize(store: AppStore) -> NSSize {
         guard store.config.activeDoubaoAccount != nil else { return FlyoutLayout.size }
-        let cursor = FlyoutLayout.stackedCursorInner(usage: store.usage, updated: store.updatedAt != nil)
+        let cursor = FlyoutLayout.stackedCursorInner(usage: store.displayUsage, updated: store.updatedAt != nil)
         let doubao = FlyoutLayout.stackedDoubaoInner(rows: store.doubaoUsage?.windows.count ?? 0, error: store.doubaoError != nil)
         return CGSize(width: FlyoutLayout.width, height: FlyoutLayout.panelHeight(cursorInner: cursor, doubaoInner: doubao))
     }

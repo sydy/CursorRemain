@@ -56,8 +56,8 @@ final class StatusItemController: NSObject {
         }
         let mode = store.config.trayDisplayMode
         let (remaining, error) = StatusText.trayTemplateState(
-            errorMessage: store.errorMessage,
-            remainingPercent: store.usage?.remainingPercent
+            errorMessage: store.displayError,
+            remainingPercent: store.displayUsage?.remainingPercent
         )
         let key = "\(mode)|\(remaining.map { String(Int($0.rounded())) } ?? "nil")|\(error)"
         if key != lastIconLog {
@@ -69,10 +69,10 @@ final class StatusItemController: NSObject {
             lastIconLog = key
             AppLog.log("menubar icon applied \(key) pt=\(MenubarIcon.pointSize())")
         }
-        if let err = store.errorMessage, !err.hasPrefix("未配置") {
+        if let err = store.displayError, !err.hasPrefix("未配置") {
             button.toolTip = StatusText.shortError(err)
-        } else if let usage = store.usage {
-            let label = store.config.activeAccount?.displayLabel ?? ""
+        } else if let usage = store.displayUsage {
+            let label = store.displayAccount?.displayLabel ?? ""
             let pct = String(format: "%.0f%%", usage.remainingPercent)
             button.toolTip = label.isEmpty ? pct : "\(label) · \(pct)"
         } else {
@@ -159,7 +159,7 @@ final class StatusItemController: NSObject {
             sub.addItem(empty)
         } else {
             for acc in accounts {
-                let live = acc.id == store.config.activeAccountId ? store.usage?.remainingPercent : nil
+                let live = acc.id == store.displayAccount?.id ? store.displayUsage?.remainingPercent : nil
                 let title = StatusText.formatAccountMenuTitle(acc.displayLabel, remaining: live ?? acc.lastRemaining)
                 let item = NSMenuItem(title: title, action: #selector(switchAccount(_:)), keyEquivalent: "")
                 item.target = self

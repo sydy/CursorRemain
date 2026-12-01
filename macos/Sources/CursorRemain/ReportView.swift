@@ -17,6 +17,8 @@ final class ReportStore: ObservableObject {
     @Published var accountChoices: [AccountChoice] = []
     /// 事件的 id → 账号名：合并模式下明细要标出这条属于哪个账号。
     @Published var eventLabels: [String: String] = [:]
+    /// 明细「账号」列只在有多个账号可区分时显示（与 Windows 一致）。
+    var showAccountColumn: Bool { accountChoices.count > 1 }
     @Published var kind = ""
     @Published var category = ""
     @Published var model = ""
@@ -483,16 +485,31 @@ struct ReportRootView: View {
             Text(store.events.isEmpty || !store.report.events.isEmpty || empty.isEmpty ? "明细" : "明细 · \(empty)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Table(store.report.events) {
-                TableColumn("日期 (本地时间)") { ev in Text(UsageEvents.formatTime(ev.timestampMs)) }
-                TableColumn("账号") { ev in Text(store.eventLabels[ev.id] ?? "") }
-                TableColumn("用户") { ev in Text(ev.userEmail) }
-                TableColumn("类型") { ev in Text(UsageEvents.kindLabel(ev.kind)) }
-                TableColumn("模型") { ev in Text(ev.model) }
-                TableColumn("Token") { ev in Text(UsageParser.formatTokenCount(Double(ev.tokens))).frame(maxWidth: .infinity, alignment: .trailing) }
-                TableColumn("费用") { ev in Text(UsageEvents.formatCost(ev)).frame(maxWidth: .infinity, alignment: .trailing) }
-                TableColumn("实付") { ev in Text(UsageEvents.formatEventCny(ev)).frame(maxWidth: .infinity, alignment: .trailing) }
-                TableColumn("云端") { ev in Text(ev.isHeadless ? "是" : "否") }
+            // 只有一个账号时不必占一列（Windows 也是这么处理的）；条件列要 macOS 14.4，
+            // 这里用两套 Table 分支，部署目标仍是 13。
+            if store.showAccountColumn {
+                Table(store.report.events) {
+                    TableColumn("日期 (本地时间)") { ev in Text(UsageEvents.formatTime(ev.timestampMs)) }
+                    TableColumn("账号") { ev in Text(store.eventLabels[ev.id] ?? "") }
+                    TableColumn("用户") { ev in Text(ev.userEmail) }
+                    TableColumn("类型") { ev in Text(UsageEvents.kindLabel(ev.kind)) }
+                    TableColumn("模型") { ev in Text(ev.model) }
+                    TableColumn("Token") { ev in Text(UsageParser.formatTokenCount(Double(ev.tokens))).frame(maxWidth: .infinity, alignment: .trailing) }
+                    TableColumn("费用") { ev in Text(UsageEvents.formatCost(ev)).frame(maxWidth: .infinity, alignment: .trailing) }
+                    TableColumn("实付") { ev in Text(UsageEvents.formatEventCny(ev)).frame(maxWidth: .infinity, alignment: .trailing) }
+                    TableColumn("云端") { ev in Text(ev.isHeadless ? "是" : "否") }
+                }
+            } else {
+                Table(store.report.events) {
+                    TableColumn("日期 (本地时间)") { ev in Text(UsageEvents.formatTime(ev.timestampMs)) }
+                    TableColumn("用户") { ev in Text(ev.userEmail) }
+                    TableColumn("类型") { ev in Text(UsageEvents.kindLabel(ev.kind)) }
+                    TableColumn("模型") { ev in Text(ev.model) }
+                    TableColumn("Token") { ev in Text(UsageParser.formatTokenCount(Double(ev.tokens))).frame(maxWidth: .infinity, alignment: .trailing) }
+                    TableColumn("费用") { ev in Text(UsageEvents.formatCost(ev)).frame(maxWidth: .infinity, alignment: .trailing) }
+                    TableColumn("实付") { ev in Text(UsageEvents.formatEventCny(ev)).frame(maxWidth: .infinity, alignment: .trailing) }
+                    TableColumn("云端") { ev in Text(ev.isHeadless ? "是" : "否") }
+                }
             }
         }
     }
