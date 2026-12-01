@@ -1755,7 +1755,14 @@ sealed class FieldRowPanel : Panel
         {
             // 按钮组 / 勾选框这类按“子控件实际宽度之和”算，避免按首选宽度留出多余空隙。
             var natural = Field is FlowLayoutPanel flow ? Math.Max(FlowContentWidth(flow), pref.Width) : pref.Width;
-            fieldW = Math.Min(avail, Math.Max(natural + UiLayout.ScalePx(2, dpi), UiLayout.ScalePx(18, dpi)));
+            // 单控件（勾选框/单选）和横排控件组不额外留 2pt 余量：它们的宽度就是内容本身，
+            // 多留的那点会在贴右对齐时变成一条说不清来历的空隙，右边线就跟上面的按钮错开了。
+            var slack = Field is FlowLayoutPanel || Field is CheckBox || Field is RadioButton
+                ? 0
+                : UiLayout.ScalePx(2, dpi);
+            // 18pt 的下限是给按钮用的；勾选框本身就只有一个 14pt 的框，套下限会让它离右缘空出几像素。
+            var floor = Field is CheckBox || Field is RadioButton ? 0 : UiLayout.ScalePx(18, dpi);
+            fieldW = Math.Min(avail, Math.Max(natural + slack, floor));
         }
         Field.MaximumSize = new Size(Math.Max(8, fieldW), 0);
         var fieldH = compact ? pref.Height : Math.Max(UiChrome.FieldPx(dpi), pref.Height);
@@ -2878,10 +2885,12 @@ sealed class FlatCheck : CheckBox
     {
         var box = Math.Max(14, UiLayout.ScalePx(14, DeviceDpi));
         var text = TextRenderer.MeasureText(Text, Font);
-        // 没有文字时不预留「框和文字之间」那 8pt，否则勾选框右边会多出一条空气，
-        // 贴右对齐时看着就比其他控件缩进了一截。
-        var gap = string.IsNullOrEmpty(Text) ? 2 : 8;
-        return new Size(box + gap + text.Width, Math.Max(FormTone.FieldHeight - 2, text.Height + 2));
+        // 没有文字时不预留任何空白：贴右对齐时框的右边线才和上面的按钮、输入框齐平。
+        var gap = string.IsNullOrEmpty(Text) ? 0 : 8;
+        // 高度至少盛得下框本身 + 上下各 1px，否则框会被控件边界裁掉，四角看着像缺了两块。
+        // 这里不再要求 28pt 行高：勾选框自己会把框竖直居中，多出来的高度只会把行撑高。
+        var h = Math.Max(box + 2, text.Height + 2);
+        return new Size(box + gap + text.Width, h);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -2894,27 +2903,33 @@ sealed class FlatCheck : CheckBox
         var pal = UiChrome.Tone;
         var box = Math.Max(14, UiLayout.ScalePx(14, DeviceDpi));
         var y = Math.Max(0, (Height - box) / 2);
-        var rect = new Rectangle(1, y, box, box);
+        // 框贴控件左缘画满，右侧不再留 1px 空隙，贴右对齐时才能和上面的按钮、
+        // 输入框落在同一条竖线上。宽高各让 1px 给抗锯齿，避免描边被裁掉半格。
+        var rect = new Rectangle(0, y, box - 1, box - 1);
         var accent = UiChrome.ColorOf(pal.Accent);
         var stroke = UiChrome.ColorOf(pal.Stroke);
         var field = UiChrome.ColorOf(pal.Field);
-        using var path = UiChrome.RoundRect(rect, 3);
+        using var path = UiChrome.RoundRect((RectangleF)rect, Math.Max(2f, box * 0.22f));
         using (var br = new SolidBrush(Checked ? accent : field))
             g.FillPath(br, path);
         using (var pen = new Pen(Checked ? accent : stroke))
             g.DrawPath(pen, path);
         if (Checked)
         {
-            using var mark = new Pen(UiChrome.ColorOf(pal.OnAccent), 1.6f)
+            // 勾按框尺寸取比例，留出四周边距：之前用的是写死的 3px / 4px 偏移，
+            // 225% 缩放下勾几乎顶到框的右边和下边，看着像被切掉了一角。
+            var w = rect.Width;
+            using var mark = new Pen(UiChrome.ColorOf(pal.OnAccent), Math.Max(1.6f, w * 0.10f))
             {
                 StartCap = LineCap.Round,
                 EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round,
             };
             g.DrawLines(mark, new[]
             {
-                new Point(rect.X + 3, rect.Y + box / 2),
-                new Point(rect.X + box / 2 - 1, rect.Bottom - 4),
-                new Point(rect.Right - 3, rect.Y + 3),
+                new PointF(rect.X + w * 0.26f, rect.Y + w * 0.50f),
+                new PointF(rect.X + w * 0.43f, rect.Y + w * 0.68f),
+                new PointF(rect.X + w * 0.76f, rect.Y + w * 0.30f),
             });
         }
         var textRect = new Rectangle(box + 8, 0, Math.Max(4, Width - box - 8), Height);
