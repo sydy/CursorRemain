@@ -412,6 +412,28 @@ sealed class SettingsForm : Form
         });
     }
 
+    bool _taskbarRelisted;
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        // 首次显示时资源管理器经常抢在窗体图标生效之前就把任务栏按钮建好：那一格要么是空的，
+        // 要么只画成一个占位灰块，用户得再点一次才正常。等第一次布局/消息处理完再下发一遍图标，
+        // 并让资源管理器重建一次按钮（DeleteTab+AddTab），第一次打开就是正常图标。
+        if (_taskbarRelisted) return;
+        _taskbarRelisted = true;
+        var retry = new System.Windows.Forms.Timer { Interval = 300 };
+        retry.Tick += (_, _) =>
+        {
+            retry.Stop();
+            retry.Dispose();
+            if (IsDisposed) return;
+            AppWindow.ReapplyIcon(Handle);
+            TaskbarButton.Refresh(Handle);
+        };
+        retry.Start();
+    }
+
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);

@@ -66,7 +66,34 @@ static class TrayIpc
 
 static class AppWindow
 {
+    static Icon? _cached;
+
     public static Icon? CreateIcon()
+    {
+        if (_cached is not null) return _cached;
+        _cached = LoadFromResource() ?? LoadFromExe();
+        return _cached;
+    }
+
+    /// 从随包的 app_icon.ico 里挑一个跟当前 DPI 匹配的尺寸。
+    static Icon? LoadFromResource()
+    {
+        try
+        {
+            using var stream = typeof(AppWindow).Assembly.GetManifestResourceStream("CursorRemain.app_icon.ico");
+            if (stream is null) return null;
+            using var baseIcon = new Icon(stream);
+            var size = SystemInformation.SmallIconSize;
+            if (size.Width <= 0) return (Icon)baseIcon.Clone();
+            return new Icon(baseIcon, size);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    static Icon? LoadFromExe()
     {
         try
         {
@@ -78,6 +105,61 @@ static class AppWindow
         {
             return null;
         }
+    }
+
+    [DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    /// <summary>
+    /// 把窗体图标再下发一次。首次显示时资源管理器可能只拿到占位图，重新下发后它才会用真实图标。
+    /// 图标缓存在静态字段里，句柄不会被 GC 回收。
+    /// </summary>
+    public static void ReapplyIcon(IntPtr hwnd)
+    {
+        var icon = CreateIcon();
+        if (icon is null || hwnd == IntPtr.Zero) return;
+        const int WmSetIcon = 0x0080;
+        SendMessage(hwnd, WmSetIcon, (IntPtr)1 /* ICON_SMALL */, icon.Handle);
+        SendMessage(hwnd, WmSetIcon, (IntPtr)0 /* ICON_BIG */, icon.Handle);
+    }
+}
+
+/// <summary>
+/// 让资源管理器重建某个窗口的任务栏按钮。窗口首次显示时按钮可能先于窗体图标建好，
+/// 表现为任务栏留出一个空槽、没有图标，重建一次就正常了。
+/// </summary>
+static class TaskbarButton
+{
+    [ComImport, Guid("56FDF342-FD6D-11d0-958A-006097C9A090"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ITaskbarList
+    {
+        void HrInit();
+        void AddTab(IntPtr hwnd);
+        void DeleteTab(IntPtr hwnd);
+        void ActivateTab(IntPtr hwnd);
+        void SetActiveAlt(IntPtr hwnd);
+    }
+
+    public static void Refresh(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            var type = Type.GetTypeFromCLSID(new Guid("56FDF344-FD6D-11d0-958A-006097C9A090"));
+            if (type is null) return;
+            var list = (ITaskbarList)Activator.CreateInstance(type)!;
+            try
+            {
+                list.HrInit();
+                list.DeleteTab(hwnd);
+                list.AddTab(hwnd);
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(list);
+            }
+        }
+        catch (Exception ex) { CrashLog.Write(ex); }
     }
 }
 
