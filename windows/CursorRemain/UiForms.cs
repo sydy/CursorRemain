@@ -480,6 +480,10 @@ sealed class SettingsForm : Form
             _endAt.Visible = false;
             PadFooter();
             var work = Screen.FromControl(this).WorkingArea;
+            // 尺寸是算出来的：设计尺寸先居中显示，随后几轮 Fit 才把宽度和高度定下来。
+            // 如果这一轮之前窗口还在“自动居中”的位置，就跟着新尺寸重新居中；
+            // 用户自己拖过窗口（位置已经不是居中位置）之后就不再动它。
+            var keepCentered = IsCenteredIn(work);
             var dpi = DeviceDpi;
             var margin = UiLayout.ScalePx(48, dpi);
             var box = UiLayout.FitWindow(
@@ -526,6 +530,7 @@ sealed class SettingsForm : Form
             MinimumSize = new Size(Math.Min(width, UiLayout.ScalePx(SettingsLayout.WindowsMinWidth, dpi)), Math.Min(ClientSize.Height, floor));
             // 高 DPI 下窗口连边框往往比工作区还高，Windows 又按整屏居中，页脚（保存/应用/取消）
             // 会落到任务栏后面——压回工作区并把位置夹进去。
+            if (keepCentered) CenterIn(work);
             ClampToWorkArea(work, margin);
             UpdateTempVisibility();
             foreach (var page in _tabs.Pages)
@@ -541,6 +546,18 @@ sealed class SettingsForm : Form
             _fitting = false;
         }
     }
+
+    static Point CenteredIn(Rectangle work, Size size) => new(
+        work.Left + Math.Max(0, (work.Width - size.Width) / 2),
+        work.Top + Math.Max(0, (work.Height - size.Height) / 2));
+
+    bool IsCenteredIn(Rectangle work)
+    {
+        var want = CenteredIn(work, Size);
+        return Math.Abs(Left - want.X) <= 2 && Math.Abs(Top - want.Y) <= 2;
+    }
+
+    void CenterIn(Rectangle work) => Location = CenteredIn(work, Size);
 
     void ClampToWorkArea(Rectangle work, int margin)
     {
