@@ -214,7 +214,7 @@ sealed class AccountsCard : Panel
         {
             y += rowH;
             if (_models[i].Expanded && _editor is not null)
-                y += _editor.Height + S(4);
+                y += _editor.Height;
         }
         return y;
     }
@@ -257,7 +257,7 @@ sealed class AccountsCard : Panel
                 inline.PerformLayout();
                 inline.SetBounds(0, y, width, inline.Height);
                 placed = true;
-                y += inline.Height + S(4);
+                y += inline.Height;
             }
             // 编辑器被挂到卡片上但当前没有展开行时，保持隐藏，避免残留旧位置的一帧。
             if (inline is not null && !placed && inline.Visible)
@@ -367,7 +367,7 @@ sealed class AccountsCard : Panel
             DrawRow(g, _models[i], i, y);
             y += RowHeight;
             if (_models[i].Expanded && _editor is not null)
-                y += _editor.Height + S(4);
+                y += _editor.Height;
         }
 
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -644,7 +644,7 @@ sealed class AccountEditorPanel : Panel
         var dpi = Dpi;
         if (_padDpi == dpi) return;
         _padDpi = dpi;
-        Padding = new Padding(S(16), S(10), S(14), S(6));
+        Padding = new Padding(S(14), S(10), S(14), S(10));
     }
 
     protected override void OnLayout(LayoutEventArgs levent)
@@ -820,16 +820,12 @@ sealed class AccountEditorPanel : Panel
     {
         var g = e.Graphics;
         g.Clear(UiChrome.ColorOf(UiChrome.Tone.Window));
-        // 和账号表格同底色，只靠一条圆角描边把「编辑区」和上下两条账号行分开——
-        // 这样不引入新底色，就不用去改子控件（标签、下拉框）的背景，不会出现补丁块。
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        // 和 macOS 一样：编辑区不再是「另一张卡片」，只是账号行之间的一段留白，
+        // 下沿补一条和账号行同位置的细分隔线把下一行分开。
         var pal = UiChrome.Tone;
-        var inset = S(4);
-        var box = new RectangleF(inset, S(3), Math.Max(1, Width - inset * 2 - 1), Math.Max(1, Height - S(6) - 1));
-        using var path = UiChrome.RoundRect(box, S(9));
-        var line = AccountPaint.Mix(UiChrome.ColorOf(pal.Hairline), UiChrome.ColorOf(pal.Text), 0.22);
-        using var pen = new Pen(line);
-        g.DrawPath(pen, path);
+        g.SmoothingMode = SmoothingMode.None;
+        using var line = new SolidBrush(UiChrome.ColorOf(pal.Hairline));
+        g.FillRectangle(line, S(14), Math.Max(0, Height - 1), Math.Max(1, Width - S(28)), 1);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -837,8 +833,6 @@ sealed class AccountEditorPanel : Panel
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var pal = UiChrome.Tone;
-        using (var bar = new SolidBrush(UiChrome.ColorOf(pal.Accent)))
-            g.FillRectangle(bar, 0, 0, S(2), Height);
 
         var secondary = UiChrome.ColorOf(pal.Secondary);
         var text = UiChrome.ColorOf(pal.Text);

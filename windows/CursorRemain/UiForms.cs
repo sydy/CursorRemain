@@ -184,8 +184,8 @@ sealed class SettingsForm : Form
         _mode.SelectedValueChanged += (_, _) => RefreshTrayPreview();
         _notifyTest.Click += (_, _) => SendTestNotification();
         _endAtRow = FollowRow(_endAt);
-        _startRow = FieldRow("开始时间", _startAt, FormTone.FieldWidthCombo);
-        _durationRow = FieldRow("有效时间", DurationFields());
+        _startRow = FieldRow("开始时间", _startAt, FormTone.FieldWidthFill, side: false);
+        _durationRow = FieldRow("有效时间", DurationFields(), FormTone.FieldWidthFill, side: false);
         _channel.Items.AddRange(["未标", "自费", "第三方"]);
         _mode.Items.AddRange(["圆环百分比", "纯数字", "仅色点"]);
         _syncStorage.Items.AddRange(["服务器保存明细", "本机加密信封"]);
@@ -243,9 +243,9 @@ sealed class SettingsForm : Form
         addStack.Dock = DockStyle.Fill;
         _addPanel.Controls.Add(addStack);
         _addToggle.Click += (_, _) => ShowAddAccount();
-        _kindRow = FieldRow("账号类型", _kind, FormTone.FieldWidthCombo);
-        _channelRow = FieldRow("渠道", _channel, FormTone.FieldWidthCombo);
-        _actualCnyRow = FieldRow("实际成本（¥）", _actualCny, FormTone.FieldWidthMedium);
+        _kindRow = FieldRow("账号类型", _kind, FormTone.FieldWidthFill, side: false);
+        _channelRow = FieldRow("渠道", _channel, FormTone.FieldWidthFill, side: false);
+        _actualCnyRow = FieldRow("实际成本（¥）", _actualCny, FormTone.FieldWidthFill, side: false);
         _accountEditor = new AccountEditorPanel(_kindRow, _channelRow, _actualCnyRow, _startRow, _durationRow, _endAtRow);
         _accountEditor.RenameClicked += (_, _) => RenameSelected();
         _accountEditor.DeleteClicked += (_, _) => DeleteSelected();
