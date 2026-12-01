@@ -1067,7 +1067,8 @@ sealed class ReportForm : Form
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            File.WriteAllText(dlg.FileName, UsageEvents.ToCsv(report.Events, spend, _all, allocation));
+            var labels = _account.SelectedIndex <= 0 && _accounts.Count > 1 ? (Func<UsageEvent, string>)EventAccountLabel : null;
+            File.WriteAllText(dlg.FileName, UsageEvents.ToCsv(report.Events, spend, _all, allocation, labels));
             _status.Text = "已导出 " + dlg.FileName;
         }
         catch (Exception ex)

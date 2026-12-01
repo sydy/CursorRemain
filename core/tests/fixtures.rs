@@ -853,3 +853,21 @@ fn usage_merge_collapses_streaming_snapshots() {
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0]["tokens"].as_i64(), Some(900));
 }
+#[test]
+fn csv_prepends_account_column_when_events_carry_labels() {
+    use serde_json::json;
+    let events = vec![
+        json!({"id":"a","timestamp_ms":1_700_000_000_000i64,"user_email":"a@x.io","kind":"usage","model":"m","tokens":10,"charged_cents":100,"account":"年付主账号"}),
+        json!({"id":"b","timestamp_ms":1_700_000_060_000i64,"user_email":"b@x.io","kind":"usage","model":"m","tokens":20,"charged_cents":200,"account":"备用账号"}),
+    ];
+    let csv = cursor_core::events::usage_events_csv(&events, "\n");
+    let mut lines = csv.trim_start_matches('\u{feff}').lines();
+    assert_eq!(lines.next().unwrap(), format!("账号,{}", cursor_core::events::CSV_HEADER));
+    assert!(lines.next().unwrap().starts_with("年付主账号,"));
+    assert!(lines.next().unwrap().starts_with("备用账号,"));
+
+    let bare = vec![json!({"id":"a","timestamp_ms":1_700_000_000_000i64,"user_email":"a@x.io","kind":"usage","model":"m","tokens":10,"charged_cents":100})];
+    let plain = cursor_core::events::usage_events_csv(&bare, "\n");
+    let mut plain_lines = plain.trim_start_matches('\u{feff}').lines();
+    assert_eq!(plain_lines.next().unwrap(), cursor_core::events::CSV_HEADER);
+}

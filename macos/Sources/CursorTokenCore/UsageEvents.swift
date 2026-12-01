@@ -1100,13 +1100,14 @@ public enum UsageEvents {
     static func int64Value(_ value: Any?) -> Int64 { value as? Int64 ?? (value as? NSNumber)?.int64Value ?? 0 }
     static func doubleValue(_ value: Any?) -> Double { value as? Double ?? (value as? NSNumber)?.doubleValue ?? 0 }
 
-    public static func toCSV(_ events: [UsageEvent], spend: CnySpendSettings? = nil, allocationBase: [UsageEvent]? = nil, allocation: ReportAllocationWindow? = nil) -> String {
+    public static func toCSV(_ events: [UsageEvent], spend: CnySpendSettings? = nil, allocationBase: [UsageEvent]? = nil, allocation: ReportAllocationWindow? = nil, accountLabel: ((UsageEvent) -> String)? = nil) -> String {
         let rows: [[String: Any]] = events.map { event in
             [
                 "id": event.id,
                 "timestamp_ms": event.timestampMs, "user_email": event.userEmail, "kind": event.kind,
                 "model": event.model, "tokens": event.tokens, "charged_cents": event.chargedCents as Any,
                 "total_cents": event.totalCents as Any, "is_headless": event.isHeadless, "allocated_cny": event.allocatedCny,
+                "account": accountLabel?(event) ?? "",
             ]
         }
         var payload: [String: Any] = [

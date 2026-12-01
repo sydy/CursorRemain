@@ -33,11 +33,12 @@ public static partial class UsageEvents
         cny_per_million = cat.CnyPerMillion, cny_per_request = cat.CnyPerRequest,
     };
 
-    public static string ToCsv(IEnumerable<UsageEvent> events, CnySpendSettings? spend = null, IEnumerable<UsageEvent>? allocationBase = null, ReportAllocationWindow? allocation = null)
+    public static string ToCsv(IEnumerable<UsageEvent> events, CnySpendSettings? spend = null, IEnumerable<UsageEvent>? allocationBase = null, ReportAllocationWindow? allocation = null, Func<UsageEvent, string>? accountLabel = null)
     {
+        string Label(UsageEvent ev) => accountLabel?.Invoke(ev) ?? "";
         return RustCore.String("usage_events_csv", new
         {
-            events = events.Select(CsvEventJson).ToList(),
+            events = events.Select(ev => CsvEventJson(ev, Label(ev))).ToList(),
             spend = spend is null ? null : new
             {
                 monthly_plan_usd = spend.Value.MonthlyPlanUsd,
@@ -59,12 +60,12 @@ public static partial class UsageEvents
         });
     }
 
-    static object CsvEventJson(UsageEvent ev) => new
+    static object CsvEventJson(UsageEvent ev, string account = "") => new
     {
         id = ev.Id,
         timestamp_ms = ev.TimestampMs, user_email = ev.UserEmail, kind = ev.Kind, model = ev.Model,
         tokens = ev.Tokens, charged_cents = ev.ChargedCents, total_cents = ev.TotalCents,
-        is_headless = ev.IsHeadless, allocated_cny = ev.AllocatedCny,
+        is_headless = ev.IsHeadless, allocated_cny = ev.AllocatedCny, account,
     };
 
     static string EscapeCsv(string value)

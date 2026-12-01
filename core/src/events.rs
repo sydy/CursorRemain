@@ -652,7 +652,11 @@ pub fn usage_events_csv_full(
     newline: &str,
 ) -> String {
     let newline = if newline == "\n" { "\n" } else { "\r\n" };
+    let has_account = events.iter().any(|e| e["account"].as_str().is_some_and(|s| !s.is_empty()));
     let mut out = String::from("\u{feff}");
+    if has_account {
+        out.push_str("账号,");
+    }
     out.push_str(CSV_HEADER);
     out.push_str(newline);
     let (cny_by_id_map, rate) = if let Some(spend) = spend {
@@ -687,7 +691,11 @@ pub fn usage_events_csv_full(
             discount,
             if event["is_headless"].as_bool().unwrap_or(false) { "是" } else { "否" }.to_string(),
         ];
-        out.push_str(&cells.map(|cell| csv_cell(&cell)).join(","));
+        let mut line = cells.map(|cell| csv_cell(&cell)).join(",");
+        if has_account {
+            line = format!("{},{}", csv_cell(event["account"].as_str().unwrap_or("")), line);
+        }
+        out.push_str(&line);
         out.push_str(newline);
     }
     out
