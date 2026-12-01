@@ -1754,7 +1754,9 @@ sealed class FieldRowPanel : Panel
         else
         {
             // 按钮组 / 勾选框这类按“子控件实际宽度之和”算，避免按首选宽度留出多余空隙。
-            var natural = Field is FlowLayoutPanel flow ? Math.Max(FlowContentWidth(flow), pref.Width) : pref.Width;
+            // 横排控件组只认「子控件宽度之和」（已扣掉最后一个的右边距）：按首选宽度算会把
+            // 末尾按钮自带的 8pt 右边距也算进去，整组就会比右边线缩进 8pt。
+            var natural = Field is FlowLayoutPanel flow ? FlowContentWidth(flow) : pref.Width;
             // 单控件（勾选框/单选）和横排控件组不额外留 2pt 余量：它们的宽度就是内容本身，
             // 多留的那点会在贴右对齐时变成一条说不清来历的空隙，右边线就跟上面的按钮错开了。
             var slack = Field is FlowLayoutPanel || Field is CheckBox || Field is RadioButton

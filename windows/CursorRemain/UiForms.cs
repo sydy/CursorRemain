@@ -53,7 +53,9 @@ sealed class SettingsForm : Form
     readonly TextBox _cloudDataPassphrase = new() { Width = 220, UseSystemPasswordChar = true };
     readonly TextBox _cloudDataPassphraseConfirm = new() { Width = 220, UseSystemPasswordChar = true };
     readonly Label _cloudAccount = new() { AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
-    readonly Label _syncStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 4, 0, 4) };
+    // 状态从「分组小标题 + 单独一行」改成正经的一行（标签在左、值贴右），
+    // 跟上面「账号 / 操作」同一套行节奏，左边不再是空的。
+    readonly Label _syncStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = Padding.Empty };
     readonly HintDot _syncInfo = UiChrome.Hint(
         "默认同步方式是服务器保存明细。",
         "「服务器保存明细」把账号、设置和用量存在同步服务器上，登录密码重置后数据仍在；Token 和账号密码对服务器可见。「本机加密信封」沿用原来的端到端加密，需要至少 16 位数据加密口令，服务器只存密文。两台设备要用同一种方式。");
@@ -61,6 +63,8 @@ sealed class SettingsForm : Form
     readonly FlowLayoutPanel _cloudActions = new() { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight };
     readonly Panel _cloudAuthRow;
     readonly Panel _cloudActionsRow;
+    readonly Control _cloudActionsDivider = DividerRow();
+    readonly Control _syncStatusDivider = DividerRow();
     readonly Panel _syncStorageRow;
     readonly Panel _cloudAccountRow;
     readonly Panel _cloudEmailRow;
@@ -206,7 +210,7 @@ sealed class SettingsForm : Form
         _cloudAuth.Controls.AddRange([_cloudLogin, _cloudRegister, _cloudVerify, _cloudResendVerify, _cloudForgot, _cloudGenerateKey]);
         _cloudActions.Controls.AddRange([_syncNow, _cloudMore]);
         _cloudAuthRow = FieldRow("", _cloudAuth);
-        _cloudActionsRow = FieldRow("", _cloudActions);
+        _cloudActionsRow = FieldRow("操作", _cloudActions);
         _cloudAccountRow = FieldRow("账号", _cloudAccount);
         var cloudMenu = new ContextMenuStrip();
         UiChrome.StyleMenu(cloudMenu);
@@ -307,9 +311,10 @@ sealed class SettingsForm : Form
             _cloudDataPassphraseRow,
             _cloudDataPassphraseConfirmRow,
             _cloudAuthRow,
+            _cloudActionsDivider,
             _cloudActionsRow,
-            SectionCaption("状态"),
-            FollowRow(_syncStatus)));
+            _syncStatusDivider,
+            FieldRow("状态", _syncStatus)));
         var cancel = ActionButton("取消");
         var apply = ActionButton("应用");
         var save = ActionButton("保存", UiButtonKind.Primary);
@@ -1358,7 +1363,7 @@ sealed class SettingsForm : Form
             _cloudDataPassphrase.PlaceholderText = cfg.SyncSecret.Length >= AccountSync.MinimumDataPassphraseLength
                 ? "本机已保存；其他设备需输入"
                 : "至少 16 位随机短语";
-            _cloudAccount.Text = cfg.CloudLoggedIn ? "已登录  " + cfg.CloudEmail : "未登录";
+            _cloudAccount.Text = cfg.CloudLoggedIn ? "已登录 " + cfg.CloudEmail : "未登录";
             _cloudAccount.ForeColor = cfg.CloudLoggedIn
                 ? UiChrome.ColorOf(UiChrome.Tone.Text)
                 : UiChrome.ColorOf(UiChrome.Tone.Secondary);
@@ -1374,6 +1379,9 @@ sealed class SettingsForm : Form
             _cloudAuth.Visible = !cfg.CloudLoggedIn;
             _cloudAuthRow.Visible = !cfg.CloudLoggedIn;
             _cloudActionsRow.Visible = cfg.CloudLoggedIn;
+            // 「操作」这一行只在登录后存在，它上面那条分隔线得跟着一起收，否则未登录时
+            // 会和「状态」上面那条挤成双线。
+            _cloudActionsDivider.Visible = cfg.CloudLoggedIn;
             _cloudLogout.Visible = cfg.CloudLoggedIn;
             _cloudChangePassword.Visible = cfg.CloudLoggedIn;
             _cloudChangeDataKey.Visible = cfg.CloudLoggedIn;
