@@ -31,7 +31,7 @@ enum AppUpdater {
         busy = true
         defer { busy = false }
         do {
-            let release = try await fetchLatest()
+            let release = await withBuildStamp(try await fetchLatest())
             let decision = AppUpdate.evaluate(
                 release: release,
                 assetName: AppUpdate.macosAssetName,
@@ -143,6 +143,24 @@ enum AppUpdater {
         } catch {
             throw CursorAPIError("无法检查更新（\(shortError(apiError ?? error))）。也可打开下载页手动安装")
         }
+    }
+
+    /// 用本平台自己的发版戳（release 里的 windows.sha / macos.sha）覆盖说明里的提交号。
+    /// 说明只由 macOS 那一次构建刷新，Windows 包却会被后续构建单独覆盖，
+    /// 两者错位时旧逻辑会把正常更新当成「安装包与发布版本不一致」取消掉。
+    private static func withBuildStamp(_ release: AppRelease) async -> AppRelease {
+        let stampName = AppUpdate.stampAssetName(for: AppUpdate.platformAssetName)
+        guard !stampName.isEmpty,
+              let asset = release.assets.first(where: { $0.name.caseInsensitiveCompare(stampName) == .orderedSame }),
+              AppUpdate.isAllowedDownloadURL(asset.url),
+              let url = URL(string: asset.url),
+              let text = try? await getText(url, accept: "text/plain", timeout: 8) else { return release }
+        let stamp = AppUpdate.parseStamp(text)
+        guard !stamp.sha.isEmpty else { return release }
+        var updated = release
+        updated.commitSha = stamp.sha
+        if !stamp.version.isEmpty { updated.version = stamp.version }
+        return updated
     }
 
     private static func fetchApiRelease(_ url: URL) async throws -> AppRelease {

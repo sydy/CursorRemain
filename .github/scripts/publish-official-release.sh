@@ -30,6 +30,29 @@ RUN_URL="${SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 COMMIT_URL="${SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
 NOTES_FILE="${GITHUB_WORKSPACE:-$ROOT}/official-release-notes.md"
 
+# 把本平台包对应的提交号 + 发版时间戳写成小附件，跟着包一起挂到滚动 latest 上。
+# Windows 与 macOS 会各自覆盖 latest 里的包，说明里的提交号只由 macOS 那次构建刷新；
+# 客户端按这个附件校验，才不会把「包已更新、说明还写着旧提交」当成
+# 「下载的安装包与发布版本不一致」把更新取消掉。
+publish_platform_stamp() {
+  local platform="" asset
+  for asset in "$@"; do
+    case "$asset" in
+      *windows*) platform="windows" ;;
+      *macos*) platform="macos" ;;
+    esac
+  done
+  [[ -n "$platform" ]] || return 0
+  printf '%s\n%s\n' "${GITHUB_SHA}" "${STAMP}" > "${platform}.sha"
+  if gh release upload latest "${platform}.sha" --clobber; then
+    echo "Published ${platform}.sha for ${SHORT_SHA}"
+  else
+    echo "Could not publish ${platform}.sha; rolling latest stays on the release notes SHA" >&2
+  fi
+}
+
+publish_platform_stamp "$@"
+
 same_sha_release() {
   local body
   body="$(gh release view "$TAG" --json body -q .body 2>/dev/null || true)"

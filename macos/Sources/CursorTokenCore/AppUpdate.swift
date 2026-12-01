@@ -146,6 +146,52 @@ public enum AppUpdate {
         isWindowsLightAssetName(name) ? maxLightZipBytes : maxZipBytes
     }
 
+    /// 每个平台把自己的「提交号 + 发版时间戳」写成一个小附件，和 zip 在同一次发布里一起上传。
+    /// Windows 与 macOS 各自独立覆盖 `latest` 里的包，只靠发布说明里的提交号会出现
+    /// 「说明写着 A、包其实是 B」的错位，更新就会被误判成不一致而取消。
+    public static let windowsStampAssetName = "windows.sha"
+    public static let macosStampAssetName = "macos.sha"
+
+    public static func stampAssetName(for assetName: String?) -> String {
+        let name = (assetName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return "" }
+        if name.caseInsensitiveCompare(windowsAssetName) == .orderedSame
+            || name.caseInsensitiveCompare(windowsLightAssetName) == .orderedSame {
+            return windowsStampAssetName
+        }
+        if name.caseInsensitiveCompare(macosAssetName) == .orderedSame { return macosStampAssetName }
+        return ""
+    }
+
+    public struct BuildStamp: Equatable, Sendable {
+        public var sha: String
+        public var version: String
+
+        public init(sha: String = "", version: String = "") {
+            self.sha = sha
+            self.version = version
+        }
+    }
+
+    /// 附件内容形如「提交号 + 换行 + 发版时间戳」，两行都可缺省，认不出的部分留空。
+    public static func parseStamp(_ text: String?) -> BuildStamp {
+        var sha = ""
+        var version = ""
+        let tokens = (text ?? "").components(separatedBy: CharacterSet(charactersIn: " \t\r\n"))
+        for token in tokens where !token.isEmpty {
+            if version.isEmpty,
+               token.range(of: #"^\d{4}\.\d{2}\.\d{2}\.\d{4}$"#, options: .regularExpression) != nil {
+                version = token
+                continue
+            }
+            if sha.isEmpty {
+                let candidate = normalizeSha(token)
+                if candidate.count >= 7 { sha = candidate }
+            }
+        }
+        return BuildStamp(sha: sha, version: version)
+    }
+
     public static func normalizeSha(_ raw: String?) -> String {
         RustCore.string("normalize_sha", ["input": raw ?? ""])
     }

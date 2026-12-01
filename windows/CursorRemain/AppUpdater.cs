@@ -45,6 +45,7 @@ static class AppUpdater
         try
         {
             var release = await FetchLatest(ct);
+            release = await WithBuildStamp(release, ct);
             var preferLight = AppUpdate.CanUseWindowsLightUpdate();
             var decision = AppUpdate.Evaluate(
                 release,
@@ -253,6 +254,49 @@ static class AppUpdater
             PublishedAt = release.PublishedAt,
             Assets = release.Assets,
         };
+
+    /// <summary>
+    /// 用本平台自己的发版戳（release 里的 windows.sha / macos.sha）覆盖说明里的提交号。
+    /// 说明只由 macOS 那一次构建刷新，Windows 包却会被后续构建单独覆盖，
+    /// 两者错位时旧逻辑会把正常更新当成「安装包与发布版本不一致」取消掉。
+    /// </summary>
+    static async Task<AppRelease> WithBuildStamp(AppRelease release, CancellationToken ct)
+    {
+        var stampName = AppUpdate.StampAssetNameFor(AppUpdate.PlatformAssetName);
+        if (stampName.Length == 0) return release;
+        var asset = release.Assets.FirstOrDefault(a => a.Name.Equals(stampName, StringComparison.OrdinalIgnoreCase));
+        if (asset is null || !AppUpdate.IsAllowedDownloadUrl(asset.Url)) return release;
+        try
+        {
+            using var stampCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            stampCts.CancelAfter(TimeSpan.FromSeconds(8));
+            using var req = new HttpRequestMessage(HttpMethod.Get, asset.Url);
+            req.Headers.Accept.Clear();
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/plain"));
+            using var resp = await Http.SendAsync(req, stampCts.Token);
+            if (!resp.IsSuccessStatusCode) return release;
+            if (resp.Content.Headers.ContentLength > 4096) return release;
+            var stamp = AppUpdate.ParseStamp(await resp.Content.ReadAsStringAsync(stampCts.Token));
+            if (stamp.Sha.Length == 0) return release;
+            var version = stamp.Version.Length > 0 ? stamp.Version : release.Version;
+            if (AppUpdate.SameSha(stamp.Sha, release.CommitSha) && version == release.Version) return release;
+            return new AppRelease
+            {
+                Tag = release.Tag,
+                Version = version,
+                Body = release.Body,
+                CommitSha = stamp.Sha,
+                PageUrl = release.PageUrl,
+                PublishedAt = release.PublishedAt,
+                Assets = release.Assets,
+            };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            CrashLog.Write(ex);
+            return release;
+        }
+    }
 
     static string ShortError(Exception ex) =>
         ex is OperationCanceledException or TaskCanceledException ? "连接超时" : ex.Message;

@@ -252,6 +252,36 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertNil(AppUpdate.readPendingInstall(directory: dir))
     }
 
+    func testStampAssetNameFollowsPlatformPackage() {
+        // latest 里的 Windows 包和 macOS 包由两次构建各自覆盖，靠说明里的提交号会错位，
+        // 每个平台因此带一份自己的发版戳。
+        XCTAssertEqual(AppUpdate.stampAssetName(for: AppUpdate.windowsAssetName), "windows.sha")
+        XCTAssertEqual(AppUpdate.stampAssetName(for: AppUpdate.windowsLightAssetName), "windows.sha")
+        XCTAssertEqual(AppUpdate.stampAssetName(for: AppUpdate.macosAssetName), "macos.sha")
+        XCTAssertEqual(AppUpdate.stampAssetName(for: ""), "")
+        XCTAssertEqual(AppUpdate.stampAssetName(for: "notes.txt"), "")
+    }
+
+    func testStampParsesShaAndBuildVersion() {
+        let sha = "6c41575aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let full = AppUpdate.parseStamp("\(sha)\n2026.11.30.2054\n")
+        XCTAssertEqual(full.sha, AppUpdate.normalizeSha(sha))
+        XCTAssertEqual(full.version, "2026.11.30.2054")
+
+        let shaOnly = AppUpdate.parseStamp(sha)
+        XCTAssertEqual(shaOnly.sha, AppUpdate.normalizeSha(sha))
+        XCTAssertEqual(shaOnly.version, "")
+
+        // 时间戳排在前面、或者带 CRLF 也要认得出来。
+        let swapped = AppUpdate.parseStamp("2026.11.30.2054 \(sha)\r\n")
+        XCTAssertEqual(swapped.sha, AppUpdate.normalizeSha(sha))
+        XCTAssertEqual(swapped.version, "2026.11.30.2054")
+
+        let empty = AppUpdate.parseStamp("   \n\n")
+        XCTAssertEqual(empty.sha, "")
+        XCTAssertEqual(empty.version, "")
+    }
+
     func testStagedBundleMustMatchReleaseBeforeQuit() {
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>

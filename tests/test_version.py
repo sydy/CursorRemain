@@ -80,6 +80,28 @@ class VersionConsistencyTests(unittest.TestCase):
         # mv under `set -e` aborted macOS packaging on CI.
         self.assertIn('[[ -e "$dylib" ]] || continue', script)
 
+    def test_ci_publishes_per_platform_stamps(self) -> None:
+        # latest 里的 Windows 包和 macOS 包由两次构建各自覆盖，说明里的提交号只反映
+        # macOS 那次。客户端按平台的 windows.sha / macos.sha 校验，否则会误判
+        # 「下载的安装包与发布版本不一致」把正常更新取消掉。
+        script = (ROOT / ".github" / "scripts" / "publish-official-release.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("publish_platform_stamp", script)
+        self.assertIn('platform="windows"', script)
+        self.assertIn('platform="macos"', script)
+        self.assertIn('gh release upload latest "${platform}.sha"', script)
+        cs = (ROOT / "windows" / "CursorTokenCore" / "AppUpdate.cs").read_text(encoding="utf-8")
+        swift = (ROOT / "macos" / "Sources" / "CursorTokenCore" / "AppUpdate.swift").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('WindowsStampAssetName = "windows.sha"', cs)
+        self.assertIn('MacosStampAssetName = "macos.sha"', cs)
+        self.assertIn('windowsStampAssetName = "windows.sha"', swift)
+        self.assertIn('macosStampAssetName = "macos.sha"', swift)
+        self.assertIn("StampAssetNameFor", (ROOT / "windows" / "CursorRemain" / "AppUpdater.cs").read_text(encoding="utf-8"))
+        self.assertIn("stampAssetName", (ROOT / "macos" / "Sources" / "CursorRemain" / "AppUpdater.swift").read_text(encoding="utf-8"))
+
     def test_build_version_is_commit_timestamp(self) -> None:
         # 每次发版的版本号 = 提交时间戳（北京时间 YYYY.MM.DD.HHMM）。
         # macOS 在打包时写进 Info.plist，Windows 由打包脚本写进程序集元数据，

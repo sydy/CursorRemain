@@ -117,6 +117,55 @@ public static class AppUpdate
     public static long MaxBytesForAsset(string? name) =>
         IsWindowsLightAssetName(name) ? MaxLightZipBytes : MaxZipBytes;
 
+    /// <summary>
+    /// 每个平台把自己的「提交号 + 发版时间戳」写成一个小附件，和 zip 在同一次发布里一起上传。
+    /// Windows 与 macOS 各自独立覆盖 `latest` 里的包，只靠发布说明里的提交号会出现
+    /// 「说明写着 A、包其实是 B」的错位，更新就会被误判成不一致而取消。
+    /// </summary>
+    public const string WindowsStampAssetName = "windows.sha";
+    public const string MacosStampAssetName = "macos.sha";
+
+    public static string StampAssetNameFor(string? assetName)
+    {
+        var name = (assetName ?? "").Trim();
+        if (name.Length == 0) return "";
+        if (name.Equals(WindowsAssetName, StringComparison.OrdinalIgnoreCase)
+            || name.Equals(WindowsLightAssetName, StringComparison.OrdinalIgnoreCase))
+            return WindowsStampAssetName;
+        if (name.Equals(MacosAssetName, StringComparison.OrdinalIgnoreCase))
+            return MacosStampAssetName;
+        return "";
+    }
+
+    public readonly record struct BuildStamp(string Sha, string Version);
+
+    static readonly Regex StampVersionPattern =
+        new(@"^\d{4}\.\d{2}\.\d{2}\.\d{4}$", RegexOptions.CultureInvariant);
+
+    /// <summary>附件内容形如「提交号 + 换行 + 发版时间戳」，两行都可缺省，认不出的部分留空。</summary>
+    public static BuildStamp ParseStamp(string? text)
+    {
+        var sha = "";
+        var version = "";
+        foreach (var line in (text ?? "").Split('\n'))
+        {
+            foreach (var token in line.Split([' ', '\t', '\r'], StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (version.Length == 0 && StampVersionPattern.IsMatch(token))
+                {
+                    version = token;
+                    continue;
+                }
+                if (sha.Length == 0)
+                {
+                    var candidate = NormalizeSha(token);
+                    if (candidate.Length >= 7) sha = candidate;
+                }
+            }
+        }
+        return new BuildStamp(sha, version);
+    }
+
     public static bool RunsOnSharedFramework(string? assemblyPath = null)
     {
         var path = assemblyPath ?? typeof(object).Assembly.Location;

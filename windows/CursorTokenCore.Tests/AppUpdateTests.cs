@@ -430,4 +430,38 @@ public class AppUpdateTests
             try { Directory.Delete(dir, true); } catch { }
         }
     }
+
+    [Fact]
+    public void StampAssetNameFollowsPlatformPackage()
+    {
+        // latest 里的 Windows 包和 macOS 包由两次构建各自覆盖，靠说明里的提交号会错位，
+        // 每个平台因此带一份自己的发版戳。
+        Assert.Equal("windows.sha", AppUpdate.StampAssetNameFor(AppUpdate.WindowsAssetName));
+        Assert.Equal("windows.sha", AppUpdate.StampAssetNameFor(AppUpdate.WindowsLightAssetName));
+        Assert.Equal("macos.sha", AppUpdate.StampAssetNameFor(AppUpdate.MacosAssetName));
+        Assert.Equal("", AppUpdate.StampAssetNameFor(""));
+        Assert.Equal("", AppUpdate.StampAssetNameFor("notes.txt"));
+    }
+
+    [Fact]
+    public void StampParsesShaAndBuildVersion()
+    {
+        const string sha = "6c41575aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var full = AppUpdate.ParseStamp($"{sha}\n2026.11.30.2054\n");
+        Assert.Equal(AppUpdate.NormalizeSha(sha), full.Sha);
+        Assert.Equal("2026.11.30.2054", full.Version);
+
+        var shaOnly = AppUpdate.ParseStamp(sha);
+        Assert.Equal(AppUpdate.NormalizeSha(sha), shaOnly.Sha);
+        Assert.Equal("", shaOnly.Version);
+
+        // 时间戳排在前面、或者带 CRLF 也要认得出来。
+        var swapped = AppUpdate.ParseStamp($"2026.11.30.2054 {sha}\r\n");
+        Assert.Equal(AppUpdate.NormalizeSha(sha), swapped.Sha);
+        Assert.Equal("2026.11.30.2054", swapped.Version);
+
+        var empty = AppUpdate.ParseStamp("   \n\n");
+        Assert.Equal("", empty.Sha);
+        Assert.Equal("", empty.Version);
+    }
 }
