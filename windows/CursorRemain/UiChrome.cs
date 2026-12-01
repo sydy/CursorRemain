@@ -4068,7 +4068,15 @@ sealed class HintDot : Control
 sealed class HintPopup : Form
 {
     const int DesignWidth = 300;
+    const int WmLeftDown = 0x0201;
+    const int WmRightDown = 0x0204;
+    const int WmMiddleDown = 0x0207;
+    const int WmNcLeftDown = 0x00A1;
+    const int WmMouseWheel = 0x020A;
     readonly Label _text;
+    static HintPopup? _open;
+    static readonly DismissFilter Filter = new();
+    Form? _host;
 
     public HintPopup(string detail)
     {
@@ -4094,6 +4102,22 @@ sealed class HintPopup : Form
         Controls.Add(_text);
     }
 
+    // 这个气泡只是「看一眼」的说明，不该抢走设置窗口的焦点：一旦它被激活，
+    // 主窗口就走一遍 Deactivate → Activate，标题栏、选中的行都会闪一下，
+    // 用户看到的就是「点提示的时候窗口失焦了一下」。
+    protected override bool ShowWithoutActivation => true;
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE：显示时不要激活
+            cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW：不占 Alt+Tab
+            return cp;
+        }
+    }
+
     int Dpi => DeviceDpi > 0 ? DeviceDpi : 96;
     int S(int px) => UiLayout.ScalePx(px, Dpi);
 
@@ -4114,10 +4138,36 @@ sealed class HintPopup : Form
             UiChrome.ColorOf(UiChrome.Tone.Window), Width, Height, S(8));
     }
 
-    protected override void OnDeactivate(EventArgs e)
+    protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        base.OnDeactivate(e);
-        Close();
+        Application.RemoveMessageFilter(Filter);
+        if (ReferenceEquals(_open, this)) _open = null;
+        if (_host is not null) _host.Deactivate -= HostDeactivated;
+        base.OnFormClosed(e);
+    }
+
+    /// <summary>
+    /// 气泡不接管焦点，就收不到「点别处」的失活通知，改成在消息层拦：任何一次鼠标按下、
+    /// 滚轮，或主窗口自己失活，都把它收起来。
+    /// </summary>
+    sealed class DismissFilter : IMessageFilter
+    {
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (_open is not { IsDisposed: false }) return false;
+            switch (m.Msg)
+            {
+                case WmLeftDown:
+                case WmRightDown:
+                case WmMiddleDown:
+                case WmNcLeftDown:
+                case WmMouseWheel:
+                    _open.Close();
+                    break;
+            }
+            // 一律放行：点的是输入框就照样把光标放进去，只是顺手收起气泡。
+            return false;
+        }
     }
 
     protected override bool ProcessDialogKey(Keys keyData)
@@ -4130,8 +4180,14 @@ sealed class HintPopup : Form
         return base.ProcessDialogKey(keyData);
     }
 
+    void HostDeactivated(object? sender, EventArgs e) => Close();
+
     public void ShowAt(Form owner, Point anchor)
     {
+        _host = owner;
+        _open = this;
+        Application.AddMessageFilter(Filter);
+        owner.Deactivate += HostDeactivated;
         Show(owner);
         var work = Screen.FromPoint(anchor).WorkingArea;
         var x = anchor.X - Width / 2;
