@@ -1737,7 +1737,8 @@ sealed class FieldRowPanel : Panel
         // 上一轮布局留下的封顶宽度会把 AutoSize 控件“棘轮”式压窄，先清掉再量。
         Field.MaximumSize = Size.Empty;
         // 勾选框、状态文字、按钮组这类“小控件”按内容宽度贴右，不再撑满整段。
-        var compact = Field is CheckBox || Field is RadioButton || Field is Label || Field is FlowLayoutPanel;
+        var compact = Field is CheckBox || Field is RadioButton || Field is Label || Field is FlowLayoutPanel
+            || Field is Button;
         if (Field is Label text)
         {
             text.AutoSize = false;
@@ -1758,8 +1759,64 @@ sealed class FieldRowPanel : Panel
         }
         Field.MaximumSize = new Size(Math.Max(8, fieldW), 0);
         var fieldH = compact ? pref.Height : Math.Max(UiChrome.FieldPx(dpi), pref.Height);
+        // 首选高度是子控件“首选”高度算的，但框住的输入控件（下拉、日期）实际会被撑到 28pt 行高，
+        // 比首选高。按实际高度补一遍，容器才不会比里面的控件矮、把控件顶出去。
+        if (Field is FlowLayoutPanel content)
+        {
+            foreach (Control child in content.Controls)
+                if (child.Visible) fieldH = Math.Max(fieldH, child.Height + child.Margin.Vertical);
+        }
         fieldH = Math.Min(fieldH, Math.Max(8, Height - UiLayout.ScalePx(4, dpi)));
         Field.SetBounds(Math.Max(0, Width - fieldW), Math.Max(0, (Height - fieldH) / 2), fieldW, fieldH);
+    }
+}
+
+/// <summary>
+/// 单行横排的控件组（勾选框 + 说明文字、状态文字 + 按钮这种）。
+/// <para>
+/// FlowLayoutPanel 只按行排，子控件一律贴顶：一行里 36pt 的状态文字配 26pt 的勾选框时，
+/// 勾选框就会高出中线一截，看起来和左边的行标题不在同一水平线上。这里在默认排版之后，
+/// 把每个子控件的 Top 挪到竖直中线上，左右顺序不变。
+/// </para>
+/// </summary>
+sealed class RowFlow : FlowLayoutPanel
+{
+    bool _aligning;
+
+    protected override void OnLayout(LayoutEventArgs levent)
+    {
+        base.OnLayout(levent);
+        AlignVertically();
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        AlignVertically();
+    }
+
+    void AlignVertically()
+    {
+        if (_aligning) return;
+        // 只有单行才对齐；真折成两行时交回 FlowLayoutPanel 自己排，免得几行叠在一起。
+        var needed = 0;
+        foreach (Control child in Controls)
+            if (child.Visible) needed += child.Width + child.Margin.Horizontal;
+        if (needed > ClientSize.Width) return;
+        _aligning = true;
+        try
+        {
+            foreach (Control child in Controls)
+            {
+                if (!child.Visible) continue;
+                var top = Math.Max(0, (ClientSize.Height - child.Height - child.Margin.Vertical) / 2 + child.Margin.Top);
+                if (child.Top != top) child.Top = top;
+            }
+        }
+        finally
+        {
+            _aligning = false;
+        }
     }
 }
 
@@ -2821,7 +2878,10 @@ sealed class FlatCheck : CheckBox
     {
         var box = Math.Max(14, UiLayout.ScalePx(14, DeviceDpi));
         var text = TextRenderer.MeasureText(Text, Font);
-        return new Size(box + 8 + text.Width, Math.Max(FormTone.FieldHeight - 2, text.Height + 2));
+        // 没有文字时不预留「框和文字之间」那 8pt，否则勾选框右边会多出一条空气，
+        // 贴右对齐时看着就比其他控件缩进了一截。
+        var gap = string.IsNullOrEmpty(Text) ? 2 : 8;
+        return new Size(box + gap + text.Width, Math.Max(FormTone.FieldHeight - 2, text.Height + 2));
     }
 
     protected override void OnPaint(PaintEventArgs e)

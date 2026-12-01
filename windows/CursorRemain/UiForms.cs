@@ -32,9 +32,9 @@ sealed class SettingsForm : Form
     readonly CheckBox _exhaust = new FlatCheck { Text = "", Margin = Padding.Empty };
     readonly ComboBox _mode = new FlatCombo { Width = 200 };
     readonly AppearanceSegment _appearance = new();
-    readonly CheckBox _auto = new FlatCheck { Text = "", Margin = Padding.Empty };
+    readonly CheckBox _auto = new FlatCheck { Text = "", Margin = new Padding(10, 0, 0, 0) };
     readonly CheckBox _autoUpdate = new FlatCheck { Text = "", Margin = Padding.Empty };
-    readonly Label _autostartNote = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(8, 0, 0, 0), Text = "下次登录生效" };
+    readonly Label _autostartNote = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = Padding.Empty, Text = "下次登录生效" };
     readonly TrayIconPreview _trayPreview = new();
     readonly Button _notifyTest = ActionButton("发送测试通知");
     readonly Label _notifyTestStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 0, 8, 0) };
@@ -42,11 +42,11 @@ sealed class SettingsForm : Form
     readonly HintDot _thresholdInfo = UiChrome.Hint("逗号分隔，例如 50,20,5。", "剩余额度跌破每一档时提醒一次，逗号分隔，例如 50,20,5。");
     readonly HintDot _exhaustInfo = UiChrome.Hint("按本月消耗速度估算。", "按本月消耗速度估算，可能在周期结束前用完时提醒。");
     readonly Label _updateVersion = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 4, 0, 4) };
-    readonly Label _updateStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 0, 0, 4) };
+    readonly Label _updateStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = Padding.Empty };
     readonly HintDot _updateInfo = UiChrome.Hint(
         "对照 GitHub 正式版（v*）自动更新。",
         "对照 GitHub 正式版（v*）。打包版会下载替换后重启；本机有 .NET 8 Desktop Runtime 时下不含运行时的轻量包。开发运行则打开下载页。");
-    readonly Button _checkUpdate = ActionButton("检查更新");
+    readonly Button _checkUpdate = WithMargin(ActionButton("检查更新"), new Padding(10, 0, 0, 0));
     readonly ComboBox _syncStorage = new FlatCombo { Width = 220 };
     readonly TextBox _cloudEmail = new() { Width = 220 };
     readonly TextBox _cloudPassword = new() { Width = 220, UseSystemPasswordChar = true };
@@ -855,9 +855,16 @@ sealed class SettingsForm : Form
     static Button ActionButton(string text, UiButtonKind kind = UiButtonKind.Secondary)
         => UiChrome.Button(text, kind);
 
+    /// <summary>静态字段初始化用：设置边距后原样返回，省掉一个初始化块。</summary>
+    static T WithMargin<T>(T control, Padding margin) where T : Control
+    {
+        control.Margin = margin;
+        return control;
+    }
+
     static FlowLayoutPanel Flow(params Control[] items)
     {
-        var p = new FlowLayoutPanel
+        var p = new RowFlow
         {
             AutoSize = true,
             WrapContents = true,
@@ -888,7 +895,12 @@ sealed class SettingsForm : Form
     static Panel FieldRow(string label, Control field, int width = FormTone.FieldMaxWidth, Control? trail = null, bool side = true)
     {
         field.Margin = Padding.Empty;
-        field.MinimumSize = new Size(0, FormTone.FieldHeight);
+        // 勾选框、按钮组这类「按内容撑高」的控件不能强加输入框那套 28pt 行高：
+        // 高度一旦被抬到整行高，LayoutSide 还按首选高度算居中位置，控件就会顶着行底往下溢，
+        // 看上去就是「没垂直居中」。只有文本/下拉/日期这些输入类控件才需要撑到最小高度。
+        var compact = field is CheckBox || field is RadioButton || field is Button
+            || field is FlowLayoutPanel || field is Label;
+        field.MinimumSize = compact ? Size.Empty : new Size(0, FormTone.FieldHeight);
         field.MaximumSize = Size.Empty;
         FieldRowPanel row;
         if ((field is TextBox box && !box.Multiline) || field is ComboBox or FlatDatePicker or NumericUpDown)
