@@ -79,7 +79,10 @@ pub fn parse_event(item: &Value) -> Option<Value> {
         .unwrap_or_default().trim().to_string();
     let owning = as_string(get(item, "owningUser")).or_else(|| as_string(get(item, "userId"))).unwrap_or_default().trim().to_string();
     let given = as_string(get(item, "id")).or_else(|| as_string(get(item, "eventId"))).unwrap_or_default().trim().to_string();
-    let id = if given.is_empty() { format!("{ts}|{owning}|{model}|{input}|{output}|{cache_write}|{cache_read}|{kind_raw}") } else { given };
+    // 兜底 id 只用来标识「同一条事件」，所以不能带上 token 数：Cursor 对同一次请求会在轮询中
+    // 分段上报用量（in/out/cache 一直在涨），带上 token 数就会把一次请求拆成一串快照，
+    // 明细里出现多行、总量和费用也翻倍。同理也不带 kind——请求从进行中变完成时 kind 会换名字。
+    let id = if given.is_empty() { format!("{ts}|{owning}|{model}") } else { given };
     Some(json!({
         "id": id,
         "timestamp_ms": ts,
@@ -113,16 +116,49 @@ pub fn parse_money_cents(value: &Value) -> Option<f64> {
     cleaned.parse::<f64>().ok().map(|dollars| dollars * 100.0)
 }
 
-pub fn merge(existing: &[Value], incoming: &[Value]) -> Vec<Value> {
-    let mut by_id: Vec<(String, Value)> = Vec::new();
-    for ev in existing.iter().chain(incoming) {
-        let id = ev["id"].as_str().unwrap_or("");
-        if id.is_empty() { continue; }
-        if let Some(slot) = by_id.iter_mut().find(|(key, _)| key == id) { slot.1 = ev.clone(); }
-        else { by_id.push((id.to_string(), ev.clone())); }
+/// 我们自己拼出来的兜底 id（新版 3 段 / 早期的 4 段带 kind / 更早的 8 段带 token 数）。
+/// 这类 id 只代表一条事件，换个快照不算新事件，合并时统一按时间戳+用户+模型归并。
+fn synthesized_id(id: &str) -> bool {
+    let parts: Vec<&str> = id.split('|').collect();
+    let head_ok = match parts.first() { Some(head) => !head.is_empty() && head.chars().all(|c| c.is_ascii_digit()), None => false };
+    if !head_ok { return false; }
+    match parts.len() {
+        3 | 4 => true,
+        8 => parts[3..7].iter().all(|p| p.chars().all(|c| c.is_ascii_digit())),
+        _ => false,
     }
-    by_id.sort_by(|a, b| b.1["timestamp_ms"].as_i64().unwrap_or(0).cmp(&a.1["timestamp_ms"].as_i64().unwrap_or(0)));
-    by_id.into_iter().map(|(_, ev)| ev).collect()
+}
+
+fn event_key(ev: &Value) -> String {
+    let id = ev["id"].as_str().unwrap_or("");
+    if !id.is_empty() && !synthesized_id(id) { return id.to_string(); }
+    let ts = ev["timestamp_ms"].as_i64().unwrap_or(0);
+    if ts <= 0 { return String::new(); }
+    format!("{ts}|{}|{}", ev["owning_user"].as_str().unwrap_or(""), ev["model"].as_str().unwrap_or(""))
+}
+
+/// 同一条事件的多次快照里，留下用量最全的那一份（token 单调递增，成本同向）。
+fn prefers(new: &Value, old: &Value) -> bool {
+    let (new_tokens, old_tokens) = (new["tokens"].as_i64().unwrap_or(0), old["tokens"].as_i64().unwrap_or(0));
+    if new_tokens != old_tokens { return new_tokens > old_tokens; }
+    cost_cents(new) > cost_cents(old)
+}
+
+pub fn merge(existing: &[Value], incoming: &[Value]) -> Vec<Value> {
+    let mut keys: Vec<String> = Vec::new();
+    let mut events: Vec<Value> = Vec::new();
+    for ev in existing.iter().chain(incoming) {
+        let key = event_key(ev);
+        if key.is_empty() { continue; }
+        if let Some(slot) = keys.iter().position(|k| k == &key) {
+            if prefers(ev, &events[slot]) { events[slot] = ev.clone(); }
+        } else {
+            keys.push(key);
+            events.push(ev.clone());
+        }
+    }
+    events.sort_by(|a, b| b["timestamp_ms"].as_i64().unwrap_or(0).cmp(&a["timestamp_ms"].as_i64().unwrap_or(0)));
+    events
 }
 
 pub fn prune(events: &[Value], min_timestamp: i64) -> Vec<Value> {

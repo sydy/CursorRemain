@@ -802,3 +802,54 @@ fn update_asset_and_pending_cases() {
     assert!(!should_auto_check(&now_iso(parse_iso(now).unwrap() - 3600), now, false));
     assert!(should_auto_check(&now_iso(parse_iso(now).unwrap() - 3600), now, true));
 }
+
+#[test]
+fn usage_merge_collapses_streaming_snapshots() {
+    // Cursor 对同一次请求会在轮询里分段上报用量，旧版兜底 id 把 token 数也编进了 id，
+    // 于是同一条事件被存成多行（明细重复、总量与费用翻倍）。合并后只留用量最全的一条。
+    let snapshot = |tokens: i64, cents: f64, id: String| json!({
+        "id": id,
+        "timestamp_ms": 1796111866317i64,
+        "model": "claude-fable-5-2-high",
+        "kind": "included",
+        "user_email": "",
+        "owning_user": "127913661",
+        "tokens": tokens,
+        "charged_cents": cents,
+        "is_headless": false,
+        "is_chargeable": true
+    });
+    let existing = vec![
+        snapshot(1559242, 244.0, "1796111866317|127913661|claude-fable-5-2-high|30|9107|100000|1450000|USAGE_EVENT_KIND_INCLUDED_IN_PRO".to_string()),
+        snapshot(2245927, 300.29, "1796111866317|127913661|claude-fable-5-2-high|42|21327|173935|2050623|USAGE_EVENT_KIND_INCLUDED_IN_PRO".to_string()),
+        snapshot(3839742, 465.07, "1796111866317|127913661|claude-fable-5-2-high|58|41714|226742|3571228|USAGE_EVENT_KIND_INCLUDED_IN_PRO".to_string()),
+    ];
+    let incoming = vec![snapshot(4086000, 500.0, "1796111866317|127913661|claude-fable-5-2-high|USAGE_EVENT_KIND_INCLUDED_IN_PRO".to_string())];
+    let merged = cursor_core::events::merge(&existing, &incoming);
+    assert_eq!(merged.len(), 1, "同一条事件的多次快照应合并成一行");
+    assert_eq!(merged[0]["tokens"].as_i64(), Some(4086000));
+    assert_eq!(merged[0]["charged_cents"].as_f64(), Some(500.0));
+
+    // 不同请求（时间戳不同）不能被并掉。
+    let mut other = snapshot(1000, 1.0, "1796111867999|127913661|claude-fable-5-2-high|USAGE_EVENT_KIND_INCLUDED_IN_PRO".to_string());
+    other["timestamp_ms"] = json!(1796111867999i64);
+    let merged = cursor_core::events::merge(&merged, &[other]);
+    assert_eq!(merged.len(), 2);
+
+    // 服务器给了真 id 的，按 id 归并：id 不同就是两条事件。
+    let mut a = snapshot(10, 0.0, "cuid_a".to_string());
+    a["timestamp_ms"] = json!(1796111900000i64);
+    let mut b = snapshot(20, 0.0, "cuid_b".to_string());
+    b["timestamp_ms"] = json!(1796111900000i64);
+    assert_eq!(cursor_core::events::merge(&[a.clone(), b], &[]).len(), 2);
+    assert_eq!(cursor_core::events::merge(&[a.clone()], &[a]).len(), 1);
+
+    // kind 从「进行中」变成最终类型时不能算两条。
+    let mut pro = snapshot(500, 1.0, "1796111866317|127913661|claude-fable-5-2-high".to_string());
+    pro["kind"] = json!("included");
+    let mut done = snapshot(900, 3.0, "1796111866317|127913661|claude-fable-5-2-high".to_string());
+    done["kind"] = json!("on_demand");
+    let merged = cursor_core::events::merge(&[pro], &[done]);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0]["tokens"].as_i64(), Some(900));
+}

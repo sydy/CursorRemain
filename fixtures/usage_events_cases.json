@@ -91,7 +91,7 @@
       "total_count": 3,
       "events": [
         {
-          "id": "1787884620000|152683922|cursor-grok-4.6-high-fast|1000|500|200|100|USAGE_EVENT_KIND_INCLUDED_IN_BUSINESS",
+          "id": "1787884620000|152683922|cursor-grok-4.6-high-fast",
           "timestamp_ms": 1787884620000,
           "model": "cursor-grok-4.6-high-fast",
           "kind": "included",
@@ -108,7 +108,7 @@
           "is_chargeable": false
         },
         {
-          "id": "1787884500000|152683922|auto|2000|100|0|0|USAGE_EVENT_KIND_USAGE_BASED",
+          "id": "1787884500000|152683922|auto",
           "timestamp_ms": 1787884500000,
           "model": "auto",
           "kind": "on_demand",
@@ -125,7 +125,7 @@
           "is_chargeable": true
         },
         {
-          "id": "1787798220000|99|cursor-grok-4.6-high|50|10|0|0|USAGE_EVENT_KIND_FREE",
+          "id": "1787798220000|99|cursor-grok-4.6-high",
           "timestamp_ms": 1787798220000,
           "model": "cursor-grok-4.6-high",
           "kind": "free",
@@ -149,7 +149,7 @@
       "name": "all_events",
       "events": [
         {
-          "id": "1787884620000|152683922|cursor-grok-4.6-high-fast|1000|500|200|100|USAGE_EVENT_KIND_INCLUDED_IN_BUSINESS",
+          "id": "1787884620000|152683922|cursor-grok-4.6-high-fast",
           "timestamp_ms": 1787884620000,
           "model": "cursor-grok-4.6-high-fast",
           "kind": "included",
@@ -166,7 +166,7 @@
           "is_chargeable": false
         },
         {
-          "id": "1787884500000|152683922|auto|2000|100|0|0|USAGE_EVENT_KIND_USAGE_BASED",
+          "id": "1787884500000|152683922|auto",
           "timestamp_ms": 1787884500000,
           "model": "auto",
           "kind": "on_demand",
@@ -183,7 +183,7 @@
           "is_chargeable": true
         },
         {
-          "id": "1787798220000|99|cursor-grok-4.6-high|50|10|0|0|USAGE_EVENT_KIND_FREE",
+          "id": "1787798220000|99|cursor-grok-4.6-high",
           "timestamp_ms": 1787798220000,
           "model": "cursor-grok-4.6-high",
           "kind": "free",
