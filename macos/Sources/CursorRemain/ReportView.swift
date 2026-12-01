@@ -5,8 +5,18 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class ReportStore: ObservableObject {
+    struct AccountChoice: Identifiable, Hashable {
+        let id: String
+        let label: String
+    }
+
     let app: AppStore
     @Published var teamScope = false
+    /// 空 = 全部账号。报表默认把所有 Cursor 账号合起来看，也可以只挑一个。
+    @Published var accountFilter = ""
+    @Published var accountChoices: [AccountChoice] = []
+    /// 事件的 id → 账号名：合并模式下明细要标出这条属于哪个账号。
+    @Published var eventLabels: [String: String] = [:]
     @Published var kind = ""
     @Published var category = ""
     @Published var model = ""
@@ -33,6 +43,7 @@ final class ReportStore: ObservableObject {
         endEnabled = !end.isEmpty
         if let value = UsageEvents.reportDateValue(start) { startDate = value }
         if let value = UsageEvents.reportDateValue(end) { endDate = value }
+        loadCache()
     }
 
     var isTeam: Bool { app.usage?.isTeamAccount == true }
@@ -100,9 +111,34 @@ final class ReportStore: ObservableObject {
     }
 
     func loadCache() {
-        let accountId = app.config.activeAccountId
-        events = UsageEvents.load(accountId: accountId, teamScope: teamScope, directory: app.settingsDirectory)
+        accountChoices = app.config.cursorAccounts.map { AccountChoice(id: $0.id, label: $0.displayLabel) }
+        if !accountFilter.isEmpty && !accountChoices.contains(where: { $0.id == accountFilter }) {
+            accountFilter = ""
+        }
+        let targets = selectedAccounts
+        var merged: [UsageEvent] = []
+        var labels: [String: String] = [:]
+        for account in targets {
+            let events = UsageEvents.load(accountId: account.id, teamScope: teamScope, directory: app.settingsDirectory)
+            for ev in events where labels[ev.id] == nil {
+                labels[ev.id] = account.displayLabel
+            }
+            merged.append(contentsOf: events)
+        }
+        events = merged
+        eventLabels = labels
         refreshModelNames()
+    }
+
+    /// 当前要展示/同步的账号：全部，或下拉里挑的那一个。
+    var selectedAccounts: [Account] {
+        let all = app.config.cursorAccounts
+        return accountFilter.isEmpty ? all : all.filter { $0.id == accountFilter }
+    }
+
+    var accountScopeLabel: String {
+        if accountFilter.isEmpty { return "全部账号" }
+        return app.config.cursorAccounts.first { $0.id == accountFilter }?.displayLabel ?? ""
     }
 
     func reloadForCurrentAccount() {
@@ -136,54 +172,71 @@ final class ReportStore: ObservableObject {
             status = ""
             return
         }
-        let token = app.config.activeAccount?.token ?? app.config.sessionToken
-        let accountId = app.config.activeAccountId
-        if token.trimmingCharacters(in: .whitespaces).isEmpty {
-            status = StatusText.formatReportSyncResult(count: 0, fetched: 0, stamp: "", hasToken: false)
+        let targets = selectedAccounts
+        let tokens = targets.map { account in
+            (account.id == app.config.activeAccountId ? (app.config.activeAccount?.token ?? app.config.sessionToken) : account.token)
+        }
+        if targets.isEmpty || tokens.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+            loadCache()
+            status = StatusText.formatReportSyncResult(count: events.count, fetched: 0, stamp: "", hasToken: false)
             return
         }
         syncing = true
         loadCache()
-        status = StatusText.formatReportCacheStatus(count: events.count, accountLabel: app.config.activeAccount?.displayLabel)
+        status = StatusText.formatReportCacheStatus(count: events.count, accountLabel: accountScopeLabel)
         defer { syncing = false }
-        do {
-            let result = try await UsageEvents.sync(
-                client: app.client,
-                token: token,
-                accountId: accountId,
-                usage: app.usage,
-                teamScope: teamScope,
-                directory: app.settingsDirectory,
-                onPage: { page in
-                    Task { @MainActor in
-                        self.status = StatusText.formatReportSyncProgress(page)
+        var fetched = 0
+        var totalAvailable = 0
+        var truncated = false
+        var note = ""
+        var firstError: String?
+        for (index, account) in targets.enumerated() {
+            let token = tokens[index]
+            if token.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            do {
+                let result = try await UsageEvents.sync(
+                    client: app.client,
+                    token: token,
+                    accountId: account.id,
+                    usage: account.id == app.config.activeAccountId ? app.usage : nil,
+                    teamScope: teamScope,
+                    directory: app.settingsDirectory,
+                    onPage: { page in
+                        Task { @MainActor in
+                            self.status = StatusText.formatReportSyncProgress(page)
+                        }
                     }
-                }
-            )
-            events = result.events
-            refreshModelNames()
-            let stamp: String = {
-                let f = DateFormatter()
-                f.locale = Locale(identifier: "en_US_POSIX")
-                f.timeZone = .current
-                f.dateFormat = "HH:mm:ss"
-                return f.string(from: Date())
-            }()
-            status = StatusText.formatReportSyncResult(
-                count: events.count,
-                fetched: result.fetched,
-                stamp: stamp,
-                truncated: result.truncated,
-                totalAvailable: result.totalAvailable,
-                note: result.note
-            )
-        } catch let err as CursorAPIError {
-            refreshModelNames()
-            status = StatusText.formatReportSyncError(err.message)
-        } catch {
-            refreshModelNames()
-            status = StatusText.formatReportSyncError(error.localizedDescription)
+                )
+                fetched += result.fetched
+                totalAvailable += result.totalAvailable
+                truncated = truncated || result.truncated
+                if note.isEmpty { note = result.note }
+            } catch let err as CursorAPIError {
+                firstError = firstError ?? err.message
+            } catch {
+                firstError = firstError ?? error.localizedDescription
+            }
         }
+        loadCache()
+        if let firstError, fetched == 0 {
+            status = StatusText.formatReportSyncError(firstError)
+            return
+        }
+        let stamp: String = {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = .current
+            f.dateFormat = "HH:mm:ss"
+            return f.string(from: Date())
+        }()
+        status = StatusText.formatReportSyncResult(
+            count: events.count,
+            fetched: fetched,
+            stamp: stamp,
+            truncated: truncated,
+            totalAvailable: totalAvailable,
+            note: note
+        )
     }
 
     func exportCSV() {
@@ -196,7 +249,7 @@ final class ReportStore: ObservableObject {
         panel.allowedContentTypes = [.commaSeparatedText]
         panel.nameFieldStringValue = StatusText.formatExportFilename(
             "cursor-usage",
-            label: app.config.activeAccount?.displayLabel
+            label: accountScopeLabel
         )
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -231,6 +284,10 @@ struct ReportRootView: View {
         .padding(16)
         .frame(minWidth: 980, minHeight: 620)
         .onChange(of: store.teamScope) { _ in
+            Task { await store.sync() }
+        }
+        .onChange(of: store.accountFilter) { _ in
+            store.loadCache()
             Task { await store.sync() }
         }
         .onChange(of: store.app.config.activeAccountId) { _ in
@@ -303,6 +360,15 @@ struct ReportRootView: View {
                     Text("全员").tag(true)
                 }
                 .frame(width: 140)
+            }
+            if store.accountChoices.count > 1 {
+                Picker("账号", selection: $store.accountFilter) {
+                    Text("全部账号").tag("")
+                    ForEach(store.accountChoices) { choice in
+                        Text(choice.label).tag(choice.id)
+                    }
+                }
+                .frame(minWidth: 160)
             }
             Picker("类型", selection: $store.kind) {
                 Text("全部类型").tag("")
@@ -416,6 +482,9 @@ struct ReportRootView: View {
                 .foregroundStyle(.secondary)
             Table(store.report.events) {
                 TableColumn("日期 (本地时间)") { ev in Text(UsageEvents.formatTime(ev.timestampMs)) }
+                if store.accountFilter.isEmpty && store.accountChoices.count > 1 {
+                    TableColumn("账号") { ev in Text(store.eventLabels[ev.id] ?? "") }
+                }
                 TableColumn("用户") { ev in Text(ev.userEmail) }
                 TableColumn("类型") { ev in Text(UsageEvents.kindLabel(ev.kind)) }
                 TableColumn("模型") { ev in Text(ev.model) }

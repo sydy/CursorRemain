@@ -563,6 +563,13 @@ sealed partial class TrayContext : ApplicationContext
                     var usage = _usage;
                     var owner = _config.DisplayAccount;
                     var membership = usage?.MembershipType ?? owner?.MembershipType;
+                    // 账号下拉要列全部 Cursor 账号：报表默认合并所有账号，再按需单选。
+                    var accounts = _config.CursorAccounts
+                        .Select(acc => new ReportForm.ReportAccount(
+                            acc.Id,
+                            acc.DisplayLabel,
+                            acc.Id == owner?.Id ? (owner?.Token ?? _config.SessionToken) : acc.Token))
+                        .ToList();
                     return new ReportForm.ReportState(
                         owner?.Token ?? _config.SessionToken,
                         owner?.Id ?? "",
@@ -574,7 +581,8 @@ sealed partial class TrayContext : ApplicationContext
                         ReportAllocationWindow.FromAccount(owner, usage),
                         owner?.DisplayLabel ?? "",
                         usage?.IsXSubscription == true || UsageParser.IsXMembership(membership),
-                        owner?.LastRemaining);
+                        owner?.LastRemaining,
+                        accounts);
                 }, (id, start, end) =>
                 {
                     var authoritativeIds = _config.Accounts.Select(a => a.Id).ToList();

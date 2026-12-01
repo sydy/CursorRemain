@@ -6,7 +6,10 @@ namespace CursorRemain;
 
 sealed class ReportForm : Form
 {
-    public readonly record struct ReportState(string Token, string AccountId, UsageSnapshot? Usage, bool IsTeam, CnySpendSettings Spend, string ReportStartDate = "", string ReportEndDate = "", ReportAllocationWindow? Allocation = null, string AccountLabel = "", bool WeeklyOnly = false, double? LastRemaining = null);
+    public readonly record struct ReportState(string Token, string AccountId, UsageSnapshot? Usage, bool IsTeam, CnySpendSettings Spend, string ReportStartDate = "", string ReportEndDate = "", ReportAllocationWindow? Allocation = null, string AccountLabel = "", bool WeeklyOnly = false, double? LastRemaining = null, IReadOnlyList<ReportAccount>? Accounts = null);
+
+    /// <summary>报表账号下拉里的一项：所有 Cursor 账号都能单独看，也能合起来看。</summary>
+    public readonly record struct ReportAccount(string Id, string Label, string Token);
 
     const int DesignWidth = 1100;
     const int DesignHeight = 880;
@@ -18,6 +21,7 @@ sealed class ReportForm : Form
     readonly CursorClient _client;
     readonly Func<ReportState> _state;
     readonly Action<string, string, string>? _persistDates;
+    readonly ComboBox _account = new FlatCombo();
     readonly ComboBox _scope = new FlatCombo();
     readonly ComboBox _kind = new FlatCombo();
     readonly ComboBox _category = new FlatCombo();
@@ -90,9 +94,11 @@ sealed class ReportForm : Form
         // Min sizes are applied in PlaceSplitter after the control has a real height.
     };
     static readonly int[] ModelMinWidths = [160, 72, 72, 72, 56, 56, 48];
-    static readonly int[] DetailMinWidths = [110, 100, 56, 140, 64, 72, 72, 48];
+    static readonly int[] DetailMinWidths = [110, 90, 100, 56, 140, 64, 72, 72, 48];
     List<UsageEvent> _all = [];
     IReadOnlyList<UsageEvent> _detailEvents = [];
+    IReadOnlyList<ReportAccount> _accounts = [];
+    Dictionary<string, string> _labelById = new(StringComparer.Ordinal);
     bool _syncing;
     bool _teamScope;
     bool _ready;
@@ -133,6 +139,8 @@ sealed class ReportForm : Form
         _cloud.SelectedIndex = 0;
         _model.Items.Add("全部模型");
         _model.SelectedIndex = 0;
+        _account.Items.Add("全部账号");
+        _account.SelectedIndex = 0;
 
         _models.Columns.Add(new DataGridViewTextBoxColumn { Name = "model", HeaderText = "模型", FillWeight = 36 });
         _models.Columns.Add(new DataGridViewTextBoxColumn { Name = "tokens", HeaderText = "Token", FillWeight = 16, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight } });
@@ -143,6 +151,7 @@ sealed class ReportForm : Form
         _models.Columns.Add(new DataGridViewTextBoxColumn { Name = "cloud", HeaderText = "云端", FillWeight = 8, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight } });
 
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "date", HeaderText = "日期 (本地时间)", FillWeight = 15 });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "account", HeaderText = "账号", FillWeight = 12 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "user", HeaderText = "用户", FillWeight = 14 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "kind", HeaderText = "类型", FillWeight = 8 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "model", HeaderText = "模型", FillWeight = 18 });
@@ -159,6 +168,7 @@ sealed class ReportForm : Form
         _filterBar.Controls.Add(FilterTag("开始日期", _startDate, first: true));
         _filterBar.Controls.Add(FilterTag("结束日期", _endDate));
         _filterBar.Controls.Add(_scopeTag);
+        _filterBar.Controls.Add(FilterTag("账号", _account));
         _filterBar.Controls.Add(FilterTag("类型", _kind));
         _filterBar.Controls.Add(FilterTag("额度", _category));
         _filterBar.Controls.Add(FilterTag("模型", _model));
@@ -241,6 +251,14 @@ sealed class ReportForm : Form
             _ = SyncAsync(false);
         };
         _kind.SelectedIndexChanged += (_, _) => { if (_ready && !_loadingDates) _ = RenderAsync(); };
+        _account.SelectedIndexChanged += (_, _) =>
+        {
+            if (!_ready || _loadingDates) return;
+            SyncAccountState(_state());
+            LoadCacheFor(TargetAccounts(_state()));
+            FillModels();
+            _ = RenderAsync();
+        };
         _category.SelectedIndexChanged += (_, _) => { if (_ready && !_loadingDates) _ = RenderAsync(); };
         _model.SelectedIndexChanged += (_, _) => { if (_ready && !_loadingDates) _ = RenderAsync(); };
         _cloud.SelectedIndexChanged += (_, _) => { if (_ready && !_loadingDates) _ = RenderAsync(); };
@@ -514,59 +532,74 @@ sealed class ReportForm : Form
             return;
         }
         ShowEventReport();
-        if (string.IsNullOrWhiteSpace(st.Token))
+        SyncAccountState(st);
+        var targets = TargetAccounts(st);
+        var label = _account.SelectedIndex <= 0 ? "全部账号" : AccountLabel(st);
+        if (targets.Count == 0 || targets.All(t => string.IsNullOrWhiteSpace(t.Token)))
         {
-            _status.Text = StatusText.FormatReportSyncResult(0, 0, "", hasToken: false);
+            LoadCacheFor(targets);
+            FillModels();
+            await RenderAsync();
+            _status.Text = StatusText.FormatReportSyncResult(_all.Count, 0, "", hasToken: false);
             _syncing = false;
             _syncBtn.Enabled = true;
             Reveal();
             return;
         }
-        _status.Text = StatusText.FormatReportCacheStatus(0, st.AccountLabel);
-        var accountId = st.AccountId;
-        var team = _teamScope;
-        var cached = await Task.Run(() => UsageEvents.Load(accountId, team));
+        _status.Text = StatusText.FormatReportCacheStatus(0, label);
+        LoadCacheFor(targets);
         if (IsDisposed)
         {
             _syncing = false;
             return;
         }
-        _all = cached;
         FillModels();
         await RenderAsync();
-        _status.Text = StatusText.FormatReportCacheStatus(_all.Count, st.AccountLabel);
+        _status.Text = StatusText.FormatReportCacheStatus(_all.Count, label);
+        var fetched = 0;
+        var truncated = false;
+        var totalAvailable = 0;
+        var note = "";
+        var failure = "";
         try
         {
-            var beforeCount = _all.Count;
-            var beforeStamp = _all.Count == 0 ? 0 : _all[0].TimestampMs;
-            var result = await UsageEvents.SyncAsync(_client, st.Token, st.AccountId, st.Usage, _teamScope, onPage: page =>
+            // 逐账号拉：某个账号 token 过期只跳过它，不能把其它账号的结果一起丢掉。
+            foreach (var target in targets)
             {
-                var text = StatusText.FormatReportSyncProgress(page);
-                void Apply() { if (!IsDisposed) _status.Text = text; }
-                if (IsDisposed) return;
-                if (InvokeRequired) BeginInvoke(Apply);
-                else Apply();
-            });
-            var changed = forceFull || result.Fetched > 0 || result.Events.Count != beforeCount
-                || (result.Events.Count > 0 && result.Events[0].TimestampMs != beforeStamp);
-            _all = result.Events;
-            if (changed)
-            {
-                FillModels();
-                await RenderAsync();
+                if (IsDisposed) break;
+                if (string.IsNullOrWhiteSpace(target.Token)) continue;
+                var usage = target.Id == st.AccountId ? st.Usage : null;
+                try
+                {
+                    var result = await UsageEvents.SyncAsync(_client, target.Token, target.Id, usage, _teamScope, onPage: page =>
+                    {
+                        var text = StatusText.FormatReportSyncProgress(page);
+                        void Apply() { if (!IsDisposed) _status.Text = text; }
+                        if (IsDisposed) return;
+                        if (InvokeRequired) BeginInvoke(Apply);
+                        else Apply();
+                    });
+                    fetched += result.Fetched;
+                    truncated |= result.Truncated;
+                    totalAvailable += result.TotalAvailable;
+                    if (note.Length == 0) note = result.Note;
+                }
+                catch (Exception ex)
+                {
+                    if (failure.Length == 0) failure = ex.Message;
+                }
             }
-            var stamp = DateTimeOffset.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
-            _status.Text = StatusText.FormatReportSyncResult(
-                _all.Count, result.Fetched, stamp, result.Truncated, result.TotalAvailable, result.Note);
-        }
-        catch (CursorApiException ex)
-        {
+            LoadCacheFor(targets);
             FillModels();
             await RenderAsync();
-            _status.Text = StatusText.FormatReportSyncError(ex.Message);
+            var stamp = DateTimeOffset.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            _status.Text = failure.Length > 0 && fetched == 0
+                ? StatusText.FormatReportSyncError(failure)
+                : StatusText.FormatReportSyncResult(_all.Count, fetched, stamp, truncated, totalAvailable, note);
         }
         catch (Exception ex)
         {
+            LoadCacheFor(targets);
             FillModels();
             await RenderAsync();
             _status.Text = StatusText.FormatReportSyncError(ex.Message);
@@ -576,6 +609,70 @@ sealed class ReportForm : Form
             _syncing = false;
             _syncBtn.Enabled = true;
         }
+    }
+
+    /// <summary>把当前账号列表灌进下拉：第一项是「全部账号」，之后每个 Cursor 账号一项。</summary>
+    void SyncAccountState(ReportState st)
+    {
+        IReadOnlyList<ReportAccount> next;
+        if (st.Accounts is { Count: > 0 } list) next = list;
+        else if (string.IsNullOrWhiteSpace(st.AccountId)) next = Array.Empty<ReportAccount>();
+        else next = [new ReportAccount(st.AccountId, st.AccountLabel, st.Token)];
+        var sameList = next.Count == _accounts.Count
+            && next.Zip(_accounts).All(pair => pair.First.Id == pair.Second.Id && pair.First.Label == pair.Second.Label);
+        if (sameList) return;
+        var selectedId = _account.SelectedIndex > 0 && _account.SelectedIndex - 1 < _accounts.Count
+            ? _accounts[_account.SelectedIndex - 1].Id
+            : "";
+        _accounts = next;
+        _loadingDates = true;
+        _account.BeginUpdate();
+        _account.Items.Clear();
+        _account.Items.Add("全部账号");
+        foreach (var acc in next) _account.Items.Add(acc.Label.Length > 0 ? acc.Label : acc.Id);
+        var index = selectedId.Length == 0 ? 0 : 1 + next.ToList().FindIndex(a => a.Id == selectedId);
+        _account.SelectedIndex = index >= 0 && index < _account.Items.Count ? index : 0;
+        _account.EndUpdate();
+        _loadingDates = false;
+    }
+
+    /// <summary>当前下拉选中的账号；选「全部账号」时返回所有账号。可以同步多个，也可以只看一个。</summary>
+    List<ReportAccount> TargetAccounts(ReportState st)
+    {
+        if (_accounts.Count == 0) return [];
+        if (_account.SelectedIndex <= 0) return _accounts.ToList();
+        var index = _account.SelectedIndex - 1;
+        if (index < _accounts.Count) return [_accounts[index]];
+        return _accounts.ToList();
+    }
+
+    string AccountLabel(ReportState st)
+    {
+        if (_account.SelectedIndex <= 0) return "全部账号";
+        var index = _account.SelectedIndex - 1;
+        return index < _accounts.Count ? _accounts[index].Label : st.AccountLabel;
+    }
+
+    /// <summary>
+    /// 读缓存：每个账号一份明细文件，合并成一张表。跨账号不归并（用户 id 不同，同秒同模型也是两次请求），
+    /// 但记下事件属于哪个账号，明细表要显示。
+    /// </summary>
+    void LoadCacheFor(List<ReportAccount> targets)
+    {
+        var all = new List<UsageEvent>();
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var target in targets)
+        {
+            if (string.IsNullOrWhiteSpace(target.Id)) continue;
+            var events = UsageEvents.Load(target.Id, _teamScope);
+            foreach (var ev in events)
+            {
+                if (!labels.ContainsKey(ev.Id)) labels[ev.Id] = target.Label;
+            }
+            all.AddRange(events);
+        }
+        _all = all;
+        _labelById = labels;
     }
 
     UsageReportFilter CurrentFilter()
@@ -791,6 +888,8 @@ sealed class ReportForm : Form
         _detailEvents = report.Events;
         if (_grid.Columns["user"] is { } userCol)
             userCol.Visible = _state().IsTeam;
+        if (_grid.Columns["account"] is { } accountCol)
+            accountCol.Visible = _account.SelectedIndex <= 0 && _accounts.Count > 1;
         if (_grid.RowCount != _detailEvents.Count)
             _grid.RowCount = _detailEvents.Count;
         else
@@ -819,6 +918,7 @@ sealed class ReportForm : Form
         return col.Name switch
         {
             "date" => UsageEvents.FormatTime(ev.TimestampMs),
+            "account" => EventAccountLabel(ev),
             "user" => ev.UserEmail,
             "kind" => UsageEvents.KindLabel(ev.Kind),
             "model" => ev.Model,
@@ -926,6 +1026,7 @@ sealed class ReportForm : Form
         e.Value = _grid.Columns[e.ColumnIndex].Name switch
         {
             "date" => UsageEvents.FormatTime(ev.TimestampMs),
+            "account" => EventAccountLabel(ev),
             "user" => ev.UserEmail,
             "kind" => UsageEvents.KindLabel(ev.Kind),
             "model" => ev.Model,
@@ -944,6 +1045,9 @@ sealed class ReportForm : Form
         return cents > 0 ? UsageParser.FormatUsdCents(cents) : "—";
     }
 
+    string EventAccountLabel(UsageEvent ev) =>
+        _labelById.TryGetValue(ev.Id, out var label) && label.Length > 0 ? label : "";
+
     void ExportCsv()
     {
         var spend = _state().Spend;
@@ -957,7 +1061,7 @@ sealed class ReportForm : Form
         using var dlg = new SaveFileDialog
         {
             Filter = "CSV 文件 (*.csv)|*.csv",
-            FileName = StatusText.FormatExportFilename("cursor-usage", _state().AccountLabel),
+            FileName = StatusText.FormatExportFilename("cursor-usage", AccountLabel(_state())),
             OverwritePrompt = true,
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
