@@ -1309,8 +1309,32 @@
       "api_billing_cycle_end": null,
       "now_ms": 1790036280000,
       "watermark_ms": 0,
-      "start_ms": 1788865572000,
+      "start_ms": 1787444280000,
       "end_ms": 1790036280000,
+      "stop_at_ms": null
+    },
+    {
+      "name": "cycle_start_inside_month_extends_to_month",
+      "billing_cycle_start": "2026-11-08T00:00:00.000Z",
+      "billing_cycle_end": "2026-12-08T00:00:00.000Z",
+      "end_overridden": false,
+      "api_billing_cycle_end": null,
+      "now_ms": 1796111866317,
+      "watermark_ms": 0,
+      "start_ms": 1793519866317,
+      "end_ms": 1796111866317,
+      "stop_at_ms": null
+    },
+    {
+      "name": "annual_cycle_does_not_pull_a_year",
+      "billing_cycle_start": "2026-01-08T00:00:00.000Z",
+      "billing_cycle_end": "2027-01-08T00:00:00.000Z",
+      "end_overridden": false,
+      "api_billing_cycle_end": null,
+      "now_ms": 1796111866317,
+      "watermark_ms": 0,
+      "start_ms": 1793519866317,
+      "end_ms": 1796111866317,
       "stop_at_ms": null
     },
     {

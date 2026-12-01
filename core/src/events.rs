@@ -1,7 +1,7 @@
 use crate::jsonutil::{as_bool, as_f64, as_int, as_string, get, has};
 use crate::usage::{format_usd_cents, usage_category};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 const MS_HOUR: i64 = 3_600_000;
 const MS_DAY: i64 = 86_400_000;
@@ -145,15 +145,17 @@ fn prefers(new: &Value, old: &Value) -> bool {
 }
 
 pub fn merge(existing: &[Value], incoming: &[Value]) -> Vec<Value> {
-    let mut keys: Vec<String> = Vec::new();
-    let mut events: Vec<Value> = Vec::new();
+    // 原来用 Vec 线性找 key，条数一多就是 O(n²)：120 天明细到五千行时每次 Load 都要几十万次比较，
+    // 轮询与报表刷新都会卡。改成 HashMap 索引，首次出现的顺序仍按原样保留（排序稳定）。
+    let mut index: HashMap<String, usize> = HashMap::with_capacity(existing.len() + incoming.len());
+    let mut events: Vec<Value> = Vec::with_capacity(existing.len() + incoming.len());
     for ev in existing.iter().chain(incoming) {
         let key = event_key(ev);
         if key.is_empty() { continue; }
-        if let Some(slot) = keys.iter().position(|k| k == &key) {
+        if let Some(&slot) = index.get(&key) {
             if prefers(ev, &events[slot]) { events[slot] = ev.clone(); }
         } else {
-            keys.push(key);
+            index.insert(key, events.len());
             events.push(ev.clone());
         }
     }
@@ -695,13 +697,17 @@ fn csv_cell(value: &str) -> String {
     if value.contains([',', '"', '\n', '\r']) { format!("\"{}\"", value.replace('"', "\"\"")) } else { value.to_string() }
 }
 
-pub fn resolve_sync_window(start: Option<&str>, end: Option<&str>, end_overridden: bool, api_end: Option<&str>, now_ms: i64, watermark_ms: i64) -> Value {
-    let cycle_start = event_timestamp_ms(start.unwrap_or("")).unwrap_or(now_ms - 30 * 86_400_000);
+pub fn resolve_sync_window(_cycle_start: Option<&str>, end: Option<&str>, end_overridden: bool, api_end: Option<&str>, now_ms: i64, watermark_ms: i64) -> Value {
+    // 拉取下界统一回到「近 30 天」：周期是 11-08 起的时候，单机首次打开只能看到 11-08 之后，
+    // 想核对近一个月就得靠别处补；年付账号的周期起点又可能是一年前，按周期起点拉太狠。
+    // 所以周期起点只用来定结束时间，起点固定为一个整月（水位存在时再收到水位前 60 秒）。
+    let recent_floor = now_ms - 30 * MS_DAY;
     let end_iso = if end_overridden { api_end.unwrap_or("") } else { end.unwrap_or("") };
     let mut cycle_end = event_timestamp_ms(end_iso).unwrap_or(now_ms).min(now_ms);
-    let mut start_ms = cycle_start;
+    let mut start_ms = recent_floor;
     let stop_at = if watermark_ms > 0 {
-        start_ms = cycle_start.max(watermark_ms - 60_000);
+        // 已经有水位就只补最后一段（水位前 60 秒留重叠），此时 start 提前到一个月也不会多翻页。
+        start_ms = recent_floor.max(watermark_ms - 60_000);
         Some(watermark_ms)
     } else {
         None
