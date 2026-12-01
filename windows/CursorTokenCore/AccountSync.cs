@@ -363,8 +363,11 @@ public static class AccountSync
             var row = SnapshotUsage(src);
             if (row.AccountId.Length == 0 || !keepIds.Contains(row.AccountId)) continue;
             UsageHistory.Replace(row.History, row.AccountId, directory);
-            UsageEvents.Save(row.Events, row.AccountId, false, directory);
-            UsageEvents.Save(row.TeamEvents, row.AccountId, true, directory);
+            // 同步快照为了体积只带近 21 天，回写时必须并进本地已有明细，
+            // 否则每轮云同步都会把更早的历史从本地删掉（报表里那些日期就永远空了）。
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            UsageEvents.MergeIntoFile(row.Events, row.AccountId, false, directory, nowMs);
+            UsageEvents.MergeIntoFile(row.TeamEvents, row.AccountId, true, directory, nowMs);
             changed = true;
         }
         return changed;

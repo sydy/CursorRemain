@@ -462,8 +462,11 @@ public enum AccountSync {
             let aid = src.accountId.trimmingCharacters(in: .whitespaces)
             if aid.isEmpty || !keepIds.contains(aid) { continue }
             UsageHistory.replace(src.history, accountId: aid, directory: directory)
-            UsageEvents.save(src.events, accountId: aid, teamScope: false, directory: directory)
-            UsageEvents.save(src.teamEvents, accountId: aid, teamScope: true, directory: directory)
+            // 同步快照为了体积只带近 21 天，回写时必须并进本地已有明细，
+            // 否则每轮云同步都会把更早的历史从本地删掉（报表里那些日期就永远空了）。
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            UsageEvents.mergeIntoFile(src.events, accountId: aid, teamScope: false, directory: directory, nowMs: nowMs)
+            UsageEvents.mergeIntoFile(src.teamEvents, accountId: aid, teamScope: true, directory: directory, nowMs: nowMs)
             changed = true
         }
         return changed

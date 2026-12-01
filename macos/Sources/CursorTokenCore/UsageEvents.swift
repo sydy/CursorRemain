@@ -422,6 +422,8 @@ public struct UsageEventsSyncResult: Sendable {
 }
 
 public enum UsageEvents {
+    /// 本地明细缓存保留天数：拉取和云同步回写都用它，两边不能各用各的数字。
+    public static let retentionDays = 120
     public static let noteTeamPersonal = "team_personal"
     public static let kindIncluded = "included"
     public static let kindFree = "free"
@@ -1279,6 +1281,13 @@ public enum UsageEvents {
         try? text.write(to: path, atomically: true, encoding: .utf8)
     }
 
+    /// 云同步回写：远端只带近 21 天，落到本地要和已有明细合并，不能把更早的历史冲掉。
+    public static func mergeIntoFile(_ incoming: [UsageEvent], accountId: String, teamScope: Bool, directory: URL? = nil, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+        let merged = merge(load(accountId: accountId, teamScope: teamScope, directory: directory), incoming: incoming)
+        let cutoff = nowMs - Int64(retentionDays) * 86_400 * 1000
+        save(prune(merged, minTimestampMs: cutoff), accountId: accountId, teamScope: teamScope, directory: directory)
+    }
+
     public static func resolveSyncWindow(
         billingCycleStart: String?,
         billingCycleEnd: String?,
@@ -1354,7 +1363,7 @@ public enum UsageEvents {
             let uidText = String(userId)
             merged = merged.filter { $0.owningUser.isEmpty || $0.owningUser == uidText }
         }
-        let minTs = min(cycleStart, nowMs - 120 * 86_400 * 1000)
+        let minTs = min(cycleStart, nowMs - Int64(retentionDays) * 86_400 * 1000)
         let pruned = prune(merged, minTimestampMs: minTs)
         save(pruned, accountId: accountId, teamScope: teamScope, directory: directory)
         return UsageEventsSyncResult(events: pruned, fetched: fetched.events.count, totalAvailable: fetched.totalCount, truncated: fetched.truncated)

@@ -211,6 +211,8 @@ public static partial class UsageEvents
     public const string ChannelSelfPay = "self_pay";
     public const string ChannelThirdParty = "third_party";
     public const double HoldingDays = 30;
+    /// <summary>本地明细缓存保留天数：拉取和云同步回写都用它，两边不能各用各的数字。</summary>
+    public const int RetentionDays = 120;
     public const string WindowCycle = "cycle";
     public const string WindowValidity = "validity";
     public const string WindowFallback = "fallback";
@@ -839,7 +841,28 @@ public static partial class UsageEvents
         Directory.CreateDirectory(dir);
         var path = AppPaths.UsageEventsPath(accountId, teamScope, dir);
         var lines = events.Select(ev => JsonSerializer.Serialize(ev, JsonOpts));
-        File.WriteAllText(path, string.Join("\n", lines) + (events.Any() ? "\n" : ""));
+        var text = string.Join("\n", lines) + (events.Any() ? "\n" : "");
+        // 轮询每几分钟重写一次，直接覆盖写一旦中途崩掉就是半个文件；先写临时文件再原子替换。
+        // 临时名带随机后缀：拉取线程和云同步线程可能同时落盘，共用一个 .tmp 会互相踩。
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, text);
+            File.Move(temp, path, true);
+        }
+        catch
+        {
+            try { File.Delete(temp); } catch { }
+            throw;
+        }
+    }
+
+    /// <summary>云同步回写：远端只带近 21 天，落到本地要和已有明细合并，不能把更早的历史冲掉。</summary>
+    public static void MergeIntoFile(IEnumerable<UsageEvent> incoming, string accountId, bool teamScope, string? directory = null, long? nowMs = null)
+    {
+        var merged = Merge(Load(accountId, teamScope, directory), incoming);
+        var cutoff = (nowMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) - RetentionDays * 86400L * 1000;
+        Save(Prune(merged, cutoff), accountId, teamScope, directory);
     }
 
     /// <summary>
@@ -920,7 +943,7 @@ public static partial class UsageEvents
             var uidText = userId.Value.ToString(CultureInfo.InvariantCulture);
             merged = merged.Where(e => e.OwningUser.Length == 0 || e.OwningUser == uidText).ToList();
         }
-        var minTs = Math.Min(cycleStart, nowMs - 120L * 86400 * 1000);
+        var minTs = Math.Min(cycleStart, nowMs - RetentionDays * 86400L * 1000);
         var pruned = Prune(merged, minTs);
         Save(pruned, accountId, teamScope, directory);
         return new UsageEventsSyncResult(pruned, fetched.events.Count, fetched.totalCount, fetched.truncated);

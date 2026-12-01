@@ -545,6 +545,31 @@ public class FixtureTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    [Fact]
+    public void UsageEventsMergeIntoFileKeepsOlderHistory()
+    {
+        // 云同步快照只带近 21 天，回写不能把本地更早的明细冲掉（之前每轮同步都会丢，报表那些日期就空了）。
+        var dir = Path.Combine(Path.GetTempPath(), "ctt_ev_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var old = new UsageEvent { Id = $"old|1|m", TimestampMs = now - 40L * 86400 * 1000, Tokens = 100, Kind = "included" };
+            var recent = new UsageEvent { Id = $"new|1|m", TimestampMs = now - 3600_000, Tokens = 200, Kind = "included" };
+            UsageEvents.Save([old], "user_01EV", false, dir);
+            UsageEvents.MergeIntoFile([recent], "user_01EV", false, dir, now);
+            var loaded = UsageEvents.Load("user_01EV", false, dir);
+            Assert.Equal(2, loaded.Count);
+            Assert.Contains(loaded, e => e.Tokens == 100);
+            // 同一事件的新快照仍然覆盖旧的，且不会重复成两行。
+            UsageEvents.MergeIntoFile([new UsageEvent { Id = "new|1|m", TimestampMs = recent.TimestampMs, Tokens = 500, Kind = "included" }], "user_01EV", false, dir, now);
+            loaded = UsageEvents.Load("user_01EV", false, dir);
+            Assert.Equal(2, loaded.Count);
+            Assert.Equal(500, loaded.First(e => e.TimestampMs == recent.TimestampMs).Tokens);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     static void AssertEvent(JsonElement exp, UsageEvent got)
     {
         Assert.Equal(exp.GetProperty("id").GetString(), got.Id);
