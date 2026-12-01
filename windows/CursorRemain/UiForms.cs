@@ -245,7 +245,10 @@ sealed class SettingsForm : Form
         _addToggle.Click += (_, _) => ShowAddAccount();
         _kindRow = FieldRow("账号类型", _kind, FormTone.FieldWidthFill, side: false);
         _channelRow = FieldRow("渠道", _channel, FormTone.FieldWidthFill, side: false);
-        _actualCnyRow = FieldRow("实际成本（¥）", _actualCny, FormTone.FieldWidthFill, side: false);
+        _actualCnyRow = FieldRow("实际成本（¥）", _actualCny, FormTone.FieldWidthFill,
+            UiChrome.Hint("仅当前账号；短期号按 买价 ÷ 天数 × 30 折算。",
+                "仅当前账号；短期号按 买价 ÷ 天数 × 30 折算，填了实际成本后按它分摊。"),
+            side: false);
         _accountEditor = new AccountEditorPanel(_kindRow, _channelRow, _actualCnyRow, _startRow, _durationRow, _endAtRow);
         _accountEditor.RenameClicked += (_, _) => RenameSelected();
         _accountEditor.DeleteClicked += (_, _) => DeleteSelected();

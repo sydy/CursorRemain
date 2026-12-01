@@ -253,9 +253,12 @@ sealed class AccountsCard : Panel
                 // 先让它可见再排版：不可见控件会被 WinForms 跳过布局，Height 还是挂载时的旧值，
                 // 卡片就会按一个错误高度摆位——先小后大、画一帧再跳回去，正是展开时看到的卡顿。
                 if (!inline.Visible) inline.Visible = true;
-                inline.Width = width;
+                // 左右各留 1px：那两列是卡片自己的边线，子窗口压上去就会把轮廓切断（见编辑区的
+                // OnPaintBackground 注释）。内容的内缩由编辑区自己按 PadX 算，不受这 1px 影响。
+                var boxW = Math.Max(S(40), width - AccountEditorPanel.EdgeInset * 2);
+                inline.Width = boxW;
                 inline.PerformLayout();
-                inline.SetBounds(0, y, width, inline.Height);
+                inline.SetBounds(AccountEditorPanel.EdgeInset, y, boxW, inline.Height);
                 placed = true;
                 y += inline.Height;
             }
@@ -397,7 +400,8 @@ sealed class AccountsCard : Panel
         if (selected)
         {
             using var bar = new SolidBrush(accent);
-            g.FillRectangle(bar, 0, top, S(2), rowH);
+            // macOS 的选中标记是 3pt 宽、贴着卡片左沿的一整条，这里跟它对齐。
+            g.FillRectangle(bar, 0, top, S(3), rowH);
         }
 
         // Avatar
@@ -507,7 +511,7 @@ sealed class AccountsCard : Panel
 
         g.SmoothingMode = SmoothingMode.None;
         using (var line = new SolidBrush(UiChrome.ColorOf(pal.Hairline)))
-            g.FillRectangle(line, S(14), top + rowH - 1, Math.Max(1, Width - S(28)), 1);
+            g.FillRectangle(line, 0, top + rowH - 1, Math.Max(1, Width), 1);
         g.SmoothingMode = SmoothingMode.AntiAlias;
     }
 }
@@ -528,7 +532,6 @@ sealed class AccountEditorPanel : Panel
     readonly Control _durationRow;
     readonly Control _endRow;
     readonly Label _note;
-    readonly Label _costNote;
     Rectangle _link1 = Rectangle.Empty;
     Rectangle _link2 = Rectangle.Empty;
     int _linkHover;
@@ -538,7 +541,6 @@ sealed class AccountEditorPanel : Panel
     string _link2Text = "删除账号";
     bool _doubao;
     bool _laying;
-    int _padDpi = -1;
     string? _lastKey;
     string _arrangeKey = "";
     int _arrangeHeight;
@@ -577,14 +579,6 @@ sealed class AccountEditorPanel : Panel
         _endRow.Dock = DockStyle.None;
         _endRow.Margin = Padding.Empty;
 
-        _costNote = new Label
-        {
-            AutoSize = true,
-            ForeColor = Color.DimGray,
-            Text = "仅当前账号；短期号按 买价 ÷ 天数 × 30 折算，填了实际成本后按它分摊。",
-            Margin = Padding.Empty,
-        };
-
         _note = new Label
         {
             AutoSize = true,
@@ -596,12 +590,25 @@ sealed class AccountEditorPanel : Panel
 
         Controls.Add(_fields);
         Controls.Add(_endRow);
-        Controls.Add(_costNote);
         Controls.Add(_note);
     }
 
     int Dpi => DeviceDpi > 0 ? DeviceDpi : 96;
     int S(int px) => UiLayout.ScalePx(px, Dpi);
+
+    /// <summary>
+    /// 内缩量自己算，不用 <see cref="Control.Padding"/>：WinForms 在按 DPI 缩放控件时会
+    /// 连 Padding 再乘一遍缩放比（225% 下 14pt 变成 72px），编辑区正文就会比账号行右移一大截，
+    /// 和上面那行的头像／下面的字段列对不齐——macOS 那边是同一套 padding，两端差的就是这一点。
+    /// 减去 <see cref="EdgeInset"/>：编辑区在卡片里左右各让了 1px 给卡片边线，补回来才能和账号行
+    /// 的 14pt 左内缩落在同一条竖线上。
+    /// </summary>
+    int PadX => Math.Max(0, S(14) - EdgeInset);
+
+    /// <summary>编辑区让给卡片边线的宽度：卡片那圈描边是 1 个设备像素粗（与 DPI 无关）。</summary>
+    public const int EdgeInset = 1;
+
+    int PadY => S(10);
 
     bool _temporary;
 
@@ -617,7 +624,6 @@ sealed class AccountEditorPanel : Panel
         _link1Text = doubao ? "重新登录" : "重命名";
         _link2Text = doubao ? "删除豆包账号" : "删除账号";
         _fields.Visible = !doubao;
-        _costNote.Visible = !doubao;
         _note.Visible = doubao;
         _startRow.Visible = _temporary && !doubao;
         _durationRow.Visible = _temporary && !doubao;
@@ -639,14 +645,6 @@ sealed class AccountEditorPanel : Panel
         Invalidate();
     }
 
-    void SyncPadding()
-    {
-        var dpi = Dpi;
-        if (_padDpi == dpi) return;
-        _padDpi = dpi;
-        Padding = new Padding(S(14), S(10), S(14), S(10));
-    }
-
     protected override void OnLayout(LayoutEventArgs levent)
     {
         base.OnLayout(levent);
@@ -654,7 +652,6 @@ sealed class AccountEditorPanel : Panel
         _laying = true;
         try
         {
-            SyncPadding();
             var width = ClientSize.Width;
             if (width < S(80)) return;
             var height = Arrange(width);
@@ -675,9 +672,9 @@ sealed class AccountEditorPanel : Panel
         var key = $"{width}|{_fields.Visible}|{_startRow.Visible}|{_durationRow.Visible}|{_endRow.Visible}|{_doubao}|{_caption}|{_name}|{_link1Text}|{_link2Text}|{Dpi}";
         if (key == _arrangeKey) return _arrangeHeight;
 
-        var left = Padding.Left;
-        var inner = Math.Max(S(60), width - Padding.Horizontal);
-        var y = Padding.Top + S(2);
+        var left = PadX;
+        var inner = Math.Max(S(60), width - PadX * 2);
+        var y = PadY + S(2);
 
         var font = AccountFonts.Link;
         _link2 = LinkBounds(_link2Text, left + inner, y, font);
@@ -699,7 +696,8 @@ sealed class AccountEditorPanel : Panel
             y += _endRow.Height + S(2);
         }
 
-        var block = _doubao ? _note : _costNote;
+        // 「仅当前账号…」那句不再单独占一行：和 macOS 一样挂在「实际成本（¥）」标签后的 ⓘ 里。
+        var block = _note;
         if (block.Visible)
         {
             block.MaximumSize = new Size(inner, 0);
@@ -709,7 +707,7 @@ sealed class AccountEditorPanel : Panel
         }
 
         _arrangeKey = key;
-        _arrangeHeight = Math.Max(S(88), y + Padding.Bottom);
+        _arrangeHeight = Math.Max(S(88), y + PadY);
         return _arrangeHeight;
     }
 
@@ -820,12 +818,18 @@ sealed class AccountEditorPanel : Panel
     {
         var g = e.Graphics;
         g.Clear(UiChrome.ColorOf(UiChrome.Tone.Window));
+        // 卡片那圈 1px 边线是父控件画的，子窗口会把卡片压在自己下面的那一列整块盖掉
+        //（WS_CLIPCHILDREN 让父控件根本画不到子窗口底下），卡片轮廓在经过编辑区这一段就断成缺口
+        // ——原始截图里红框圈出来的就是这个。所以编辑区在卡片里左右各让 1px（见 AccountsCard.OnLayout
+        // 的 SetBounds），自己不再压住边线，轮廓也就不会断。macOS 整张卡片是同一个被 clipShape 裁过的
+        // 视图，不存在这种覆盖，那边看不到断口。
         // 和 macOS 一样：编辑区不再是「另一张卡片」，只是账号行之间的一段留白，
-        // 下沿补一条和账号行同位置的细分隔线把下一行分开。
+        // 下沿补一条和账号行同位置的细分隔线把下一行分开。分隔线在 macOS 那边是通到卡片两边的，
+        // 这里也不再左右内缩，否则会像一条“悬空短线”。
         var pal = UiChrome.Tone;
         g.SmoothingMode = SmoothingMode.None;
         using var line = new SolidBrush(UiChrome.ColorOf(pal.Hairline));
-        g.FillRectangle(line, S(14), Math.Max(0, Height - 1), Math.Max(1, Width - S(28)), 1);
+        g.FillRectangle(line, 0, Math.Max(0, Height - 1), Math.Max(1, Width), 1);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -834,16 +838,16 @@ sealed class AccountEditorPanel : Panel
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var pal = UiChrome.Tone;
 
-        var secondary = UiChrome.ColorOf(pal.Secondary);
         var text = UiChrome.ColorOf(pal.Text);
-        var y = Padding.Top + S(2);
-        var capSize = TextRenderer.MeasureText(_caption, AccountFonts.Caption, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, _caption, AccountFonts.Caption,
-            new Rectangle(Padding.Left, y, capSize.Width + S(4), Math.Max(S(18), capSize.Height)), secondary,
+        var y = PadY + S(2);
+        // macOS 的编辑区标题是正文色 + 半粗，不是灰色小字：灰字配上面那行的选中蓝底会显得发虚。
+        var capSize = TextRenderer.MeasureText(_caption, AccountFonts.Link, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, _caption, AccountFonts.Link,
+            new Rectangle(PadX, y, capSize.Width + S(4), Math.Max(S(18), capSize.Height)), text,
             RowTextFlags);
-        var nameX = Padding.Left + capSize.Width + S(8);
+        var nameX = PadX + capSize.Width + S(8);
         // 首次绘制、布局尚未归位时链接矩形为空，用面板右边界兜底，避免账号名被压到负宽度。
-        var link1Left = _link1.IsEmpty ? Math.Max(nameX, ClientSize.Width - Padding.Right) : _link1.Left;
+        var link1Left = _link1.IsEmpty ? Math.Max(nameX, ClientSize.Width - PadX) : _link1.Left;
         var nameW = Math.Max(S(40), link1Left - S(10) - nameX);
         // 豆包行在表格里不列账号名（它自己就是那条提示），这里要写出来；
         // Cursor 账号的名字上一行已经显示，再写一遍是重复。

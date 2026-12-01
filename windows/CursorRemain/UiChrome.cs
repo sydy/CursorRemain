@@ -1589,6 +1589,9 @@ sealed class FieldRowPanel : Panel
         CaptionTrail = trail;
         trail.Margin = Padding.Empty;
         Controls.Add(trail);
+        // WinForms 的 Controls 集合是「后加的排在后面」，而标签铺满整行、会把自己后加的小图标
+        // 整块盖住（标签本身不透明）。图标必须提到最上层，否则排版位置对、屏幕上看不见。
+        trail.BringToFront();
         PerformLayout();
     }
 
