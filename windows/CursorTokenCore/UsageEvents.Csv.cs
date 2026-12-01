@@ -46,7 +46,7 @@ public static partial class UsageEvents
                 membership_type = spend.Value.MembershipType,
                 actual_cny = spend.Value.ActualCny,
             },
-            allocation_base = allocationBase?.Select(CsvEventJson).ToList(),
+            allocation_base = allocationBase?.Select(ev => CsvEventJson(ev)).ToList(),
             allocation = allocation is null ? null : new
             {
                 account_kind = allocation.Value.AccountKind,

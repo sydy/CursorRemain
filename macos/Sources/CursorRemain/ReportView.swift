@@ -255,7 +255,7 @@ final class ReportStore: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let mapper: ((UsageEvent) -> String)? = accountFilter.isEmpty && accountChoices.count > 1
-                ? { ev in eventLabels[ev.id] ?? "" }
+                ? { ev in self.eventLabels[ev.id] ?? "" }
                 : nil
             try UsageEvents.toCSV(rows, spend: spend, allocationBase: events, allocation: allocation, accountLabel: mapper).write(to: url, atomically: true, encoding: .utf8)
             status = "已导出 \(url.path)"
