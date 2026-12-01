@@ -835,34 +835,74 @@ public static partial class UsageEvents
         return Merge(events, []);
     }
 
+    /// <summary>
+    /// 明细文件是"读-改-写"，轮询线程、手动同步、云同步回写三方都会写；不串行化时
+    /// 后写的一方会用自己早先读到的旧快照覆盖，把别人刚加的行悄悄冲掉（拉取是增量的，
+    /// 冲掉就补不回来了）。所有落盘走这把锁。
+    /// </summary>
+    static readonly object FileGate = new();
+
     public static void Save(IEnumerable<UsageEvent> events, string accountId, bool teamScope, string? directory = null)
     {
         var dir = AppPaths.ConfigDirectory(directory);
         Directory.CreateDirectory(dir);
         var path = AppPaths.UsageEventsPath(accountId, teamScope, dir);
-        var lines = events.Select(ev => JsonSerializer.Serialize(ev, JsonOpts));
-        var text = string.Join("\n", lines) + (events.Any() ? "\n" : "");
+        var materialized = events.ToList();
+        var lines = materialized.Select(ev => JsonSerializer.Serialize(ev, JsonOpts));
+        var text = string.Join("\n", lines) + (materialized.Count > 0 ? "\n" : "");
         // 轮询每几分钟重写一次，直接覆盖写一旦中途崩掉就是半个文件；先写临时文件再原子替换。
         // 临时名带随机后缀：拉取线程和云同步线程可能同时落盘，共用一个 .tmp 会互相踩。
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
+        lock (FileGate)
         {
-            File.WriteAllText(temp, text);
-            File.Move(temp, path, true);
-        }
-        catch
-        {
-            try { File.Delete(temp); } catch { }
-            throw;
+            try
+            {
+                File.WriteAllText(temp, text);
+                File.Move(temp, path, true);
+            }
+            catch
+            {
+                try { File.Delete(temp); } catch { }
+                throw;
+            }
         }
     }
 
     /// <summary>云同步回写：远端只带近 21 天，落到本地要和已有明细合并，不能把更早的历史冲掉。</summary>
     public static void MergeIntoFile(IEnumerable<UsageEvent> incoming, string accountId, bool teamScope, string? directory = null, long? nowMs = null)
     {
-        var merged = Merge(Load(accountId, teamScope, directory), incoming);
         var cutoff = (nowMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) - RetentionDays * 86400L * 1000;
-        Save(Prune(merged, cutoff), accountId, teamScope, directory);
+        lock (FileGate)
+        {
+            var merged = Merge(Load(accountId, teamScope, directory), incoming);
+            Save(Prune(merged, cutoff), accountId, teamScope, directory);
+        }
+    }
+
+    /// <summary>
+    /// 拉取结果落盘：落盘前重新读一次磁盘，和这次拉到的合并，而不是拿开始拉取前的旧快照覆盖。
+    /// 一次分页拉取要几秒，这期间云同步可能刚把别的设备的历史写进来。
+    /// </summary>
+    public static List<UsageEvent> MergeNewEventsIntoFile(
+        IEnumerable<UsageEvent> incoming,
+        string accountId,
+        bool teamScope,
+        string? directory,
+        int? userId,
+        long minTimestampMs)
+    {
+        lock (FileGate)
+        {
+            var merged = Merge(Load(accountId, teamScope, directory), incoming);
+            if (!teamScope && userId is > 0)
+            {
+                var uidText = userId.Value.ToString(CultureInfo.InvariantCulture);
+                merged = merged.Where(e => e.OwningUser.Length == 0 || e.OwningUser == uidText).ToList();
+            }
+            var pruned = Prune(merged, minTimestampMs);
+            Save(pruned, accountId, teamScope, directory);
+            return pruned;
+        }
     }
 
     /// <summary>
@@ -937,15 +977,8 @@ public static partial class UsageEvents
             }
         }
         var fetched = await client.FetchUsageEvents(token, startMs, cycleEnd, team, teamScope ? null : userId, stopAt, onPage: onPage, ct: ct);
-        var merged = Merge(existing, fetched.events);
-        if (!teamScope && userId is > 0)
-        {
-            var uidText = userId.Value.ToString(CultureInfo.InvariantCulture);
-            merged = merged.Where(e => e.OwningUser.Length == 0 || e.OwningUser == uidText).ToList();
-        }
         var minTs = Math.Min(cycleStart, nowMs - RetentionDays * 86400L * 1000);
-        var pruned = Prune(merged, minTs);
-        Save(pruned, accountId, teamScope, directory);
+        var pruned = MergeNewEventsIntoFile(fetched.events, accountId, teamScope, directory, teamScope ? null : userId, minTs);
         return new UsageEventsSyncResult(pruned, fetched.events.Count, fetched.totalCount, fetched.truncated);
     }
 

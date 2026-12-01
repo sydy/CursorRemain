@@ -1272,20 +1272,49 @@ public enum UsageEvents {
         return merge(events, incoming: [])
     }
 
+    /// 明细文件是"读-改-写"，轮询、手动同步、云同步回写三方都会写；不串行化时后写的一方
+    /// 会用早先读到的旧快照覆盖，把别人刚加的行冲掉（拉取是增量的，冲掉补不回来）。
+    static let fileLock = NSRecursiveLock()
+
     public static func save(_ events: [UsageEvent], accountId: String, teamScope: Bool, directory: URL? = nil) {
         let dir = directory ?? AppPaths.configDirectory()
         AppPaths.ensureDirectory(dir)
         let path = AppPaths.usageEventsPath(accountId: accountId, teamScope: teamScope, in: dir)
         let lines = events.compactMap { serialize($0) }
         let text = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+        fileLock.lock()
+        defer { fileLock.unlock() }
         try? text.write(to: path, atomically: true, encoding: .utf8)
     }
 
     /// 云同步回写：远端只带近 21 天，落到本地要和已有明细合并，不能把更早的历史冲掉。
     public static func mergeIntoFile(_ incoming: [UsageEvent], accountId: String, teamScope: Bool, directory: URL? = nil, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
-        let merged = merge(load(accountId: accountId, teamScope: teamScope, directory: directory), incoming: incoming)
         let cutoff = nowMs - Int64(retentionDays) * 86_400 * 1000
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        let merged = merge(load(accountId: accountId, teamScope: teamScope, directory: directory), incoming: incoming)
         save(prune(merged, minTimestampMs: cutoff), accountId: accountId, teamScope: teamScope, directory: directory)
+    }
+
+    /// 拉取结果落盘：落盘前重新读一次磁盘再合并，不要拿开始拉取前的旧快照覆盖。
+    public static func mergeNewEventsIntoFile(
+        _ incoming: [UsageEvent],
+        accountId: String,
+        teamScope: Bool,
+        directory: URL? = nil,
+        userId: Int?,
+        minTimestampMs: Int64
+    ) -> [UsageEvent] {
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        var merged = merge(load(accountId: accountId, teamScope: teamScope, directory: directory), incoming: incoming)
+        if !teamScope, let userId {
+            let uidText = String(userId)
+            merged = merged.filter { $0.owningUser.isEmpty || $0.owningUser == uidText }
+        }
+        let pruned = prune(merged, minTimestampMs: minTimestampMs)
+        save(pruned, accountId: accountId, teamScope: teamScope, directory: directory)
+        return pruned
     }
 
     public static func resolveSyncWindow(
@@ -1358,14 +1387,15 @@ public enum UsageEvents {
             stopAtMs: stopAt,
             onPage: onPage
         )
-        var merged = merge(existing, incoming: fetched.events)
-        if !teamScope, let userId {
-            let uidText = String(userId)
-            merged = merged.filter { $0.owningUser.isEmpty || $0.owningUser == uidText }
-        }
         let minTs = min(cycleStart, nowMs - Int64(retentionDays) * 86_400 * 1000)
-        let pruned = prune(merged, minTimestampMs: minTs)
-        save(pruned, accountId: accountId, teamScope: teamScope, directory: directory)
+        let pruned = mergeNewEventsIntoFile(
+            fetched.events,
+            accountId: accountId,
+            teamScope: teamScope,
+            directory: directory,
+            userId: teamScope ? nil : userId,
+            minTimestampMs: minTs
+        )
         return UsageEventsSyncResult(events: pruned, fetched: fetched.events.count, totalAvailable: fetched.totalCount, truncated: fetched.truncated)
     }
 

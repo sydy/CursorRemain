@@ -570,6 +570,33 @@ public class FixtureTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    [Fact]
+    public void UsageEventsMergeNewEventsKeepsRowsWrittenDuringFetch()
+    {
+        // 一次分页拉取要几秒，这期间云同步可能刚把别的设备的明细写进本地；
+        // 拉取结束时如果拿"开始拉取前的快照"覆盖，这些行就被冲掉了。
+        var dir = Path.Combine(Path.GetTempPath(), "ctt_ev_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var fetched = new UsageEvent { Id = "f|1|m", TimestampMs = now - 60_000, Tokens = 10, Kind = "included", OwningUser = "1" };
+            var cloudRow = new UsageEvent { Id = $"c|1|m", TimestampMs = now - 30L * 86400 * 1000, Tokens = 77, Kind = "included" };
+            UsageEvents.Save([cloudRow], "user_01EV2", false, dir); // 拉取期间别人写进来的
+            var written = UsageEvents.MergeNewEventsIntoFile([fetched], "user_01EV2", false, dir, 1, now - 120L * 86400 * 1000);
+            Assert.Equal(2, written.Count);
+            var loaded = UsageEvents.Load("user_01EV2", false, dir);
+            Assert.Equal(2, loaded.Count);
+            Assert.Contains(loaded, e => e.Tokens == 77);
+            // 别的用户的明细不该被并进个人缓存。
+            UsageEvents.MergeNewEventsIntoFile(
+                [new UsageEvent { Id = "x|2|m", TimestampMs = now - 120_000, Tokens = 5, Kind = "included", OwningUser = "2" }],
+                "user_01EV2", false, dir, 1, now - 120L * 86400 * 1000);
+            Assert.DoesNotContain(UsageEvents.Load("user_01EV2", false, dir), e => e.OwningUser == "2");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     static void AssertEvent(JsonElement exp, UsageEvent got)
     {
         Assert.Equal(exp.GetProperty("id").GetString(), got.Id);
