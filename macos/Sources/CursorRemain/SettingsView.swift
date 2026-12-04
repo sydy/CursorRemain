@@ -380,7 +380,7 @@ struct SettingsRootView: View {
                 Button("登录新账号") { loginNewAccount() }
                     .buttonStyle(.borderedProminent)
                     .disabled(importing)
-                InfoHint(text: "在独立窗口里登录，完成后自动保存，不影响其他账号。")
+                InfoHint(text: "用 Cursor 官方 CLI 生成授权链接，在本窗口内完成登录，不跳默认浏览器；该账号也会同步成为 cursor-agent 的命令行登录账号。")
             }
             HStack(spacing: 6) {
                 Text("粘贴已有 Token").font(.headline)
@@ -1154,6 +1154,40 @@ struct SettingsRootView: View {
 
     func loginNewAccount() {
         if importing { return }
+        if loginProfileId.isEmpty { loginProfileId = UUID().uuidString.lowercased() }
+        let profileId = loginProfileId
+        if CursorAgentCLI.binaryPath() != nil {
+            Task { await loginWithAgentCLI(profileId: profileId) }
+            return
+        }
+        startPasswordLogin(profileId: profileId)
+    }
+
+    /// 方法一：官方 CLI 生成授权链接，本工具的内置 WebView 完成登录。
+    /// 不弹默认浏览器，也不依赖自建 PKCE 的实现细节。
+    func loginWithAgentCLI(profileId: String) async {
+        if importing { return }
+        importing = true
+        store.importStatus = "正在向 Cursor 申请授权链接…"
+        let outcome = await PasswordLoginController.shared.runAgentCLI(profileId: profileId)
+        importing = false
+        switch outcome {
+        case let .token(token):
+            let email = CursorAgentCLI.configEmail()
+            LoginProfileStore.bind(email: email, token: token, profileId: profileId)
+            loginProfileId = ""
+            _ = await storeImportedToken(token)
+        case .cancelled:
+            loginProfileId = ""
+            store.importStatus = "已取消授权"
+        case let .failed(message):
+            loginProfileId = ""
+            store.importStatus = message
+        }
+    }
+
+    func startPasswordLogin(profileId: String) {
+        if importing { return }
         var bytes = [UInt8](repeating: 0, count: 32)
         if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) != errSecSuccess {
             store.importStatus = "无法打开登录窗口"
@@ -1169,8 +1203,6 @@ struct SettingsRootView: View {
             store.importStatus = "无法打开登录窗口"
             return
         }
-        if loginProfileId.isEmpty { loginProfileId = UUID().uuidString.lowercased() }
-        let profileId = loginProfileId
         Task { await openIsolatedLogin(url, profileId: profileId, pollUUID: uuid, pollVerifier: verifier) }
     }
 

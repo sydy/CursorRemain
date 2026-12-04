@@ -2,6 +2,12 @@ import AppKit
 import CursorTokenCore
 import WebKit
 
+enum AgentLoginOutcome {
+    case token(String)
+    case cancelled
+    case failed(String)
+}
+
 @MainActor
 final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDelegate {
     static let shared = PasswordLoginController()
@@ -21,6 +27,9 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
     private var timer: Timer?
     private var deadline = Date()
     private var done = false
+    private var cliSession: CursorAgentLoginSession?
+    private var cliLoadedURL = ""
+    private var lastMessage = ""
 
     func run(
         email: String,
@@ -31,6 +40,8 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
         pollVerifier: String = ""
     ) async -> String? {
         if continuation != nil { return nil }
+        cliSession?.stop()
+        cliSession = nil
         let ident = CursorPasswordLogin.validProfileId(profileId)
         let resolved = ident.isEmpty ? UUID().uuidString.lowercased() : ident
         if self.profileId != resolved {
@@ -48,6 +59,7 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
         done = false
         MenubarActivation.promoteForWindow()
         showWindow()
+        window?.title = "登录 Cursor 账号"
         deadline = Date().addingTimeInterval(TimeInterval(CursorPasswordLogin.timeoutSeconds))
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.tick() }
@@ -56,6 +68,56 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
         web?.load(URLRequest(url: target))
         setStatus(password.isEmpty ? "请在此账号的独立环境中完成登录…" : "正在自动填写，验证码请在窗口里完成…")
         return await withCheckedContinuation { continuation = $0 }
+    }
+
+    /// 方法一：让官方 CLI 生成授权链接，本工具的内置 WebView 完成登录。
+    /// Cursor 桌面端与 CLI 共用同一套 PKCE + 轮询，链接由官方铸造，
+    /// 完成后 CLI 把会话写进钥匙串，这里读出来交给上层写回客户端。
+    func runAgentCLI(profileId: String) async -> AgentLoginOutcome {
+        if continuation != nil { return .cancelled }
+        guard let binary = CursorAgentCLI.binaryPath() else {
+            return .failed("没有找到 cursor-agent CLI，请先安装 Cursor 命令行工具")
+        }
+        cliSession?.stop()
+        cliSession = nil
+        let ident = CursorPasswordLogin.validProfileId(profileId)
+        let resolved = ident.isEmpty ? UUID().uuidString.lowercased() : ident
+        if self.profileId != resolved {
+            window?.orderOut(nil)
+            window = nil
+            web = nil
+        }
+        self.profileId = resolved
+        email = ""
+        password = ""
+        pollUUID = ""
+        pollVerifier = ""
+        polling = false
+        cliLoadedURL = ""
+        lastMessage = ""
+        done = false
+        MenubarActivation.promoteForWindow()
+        showWindow()
+        window?.title = "登录 Cursor 账号（官方授权）"
+        deadline = Date().addingTimeInterval(CursorAgentCLI.defaultTimeout)
+        let session = CursorAgentLoginSession(binary: binary)
+        cliSession = session
+        session.onChange = { [weak self] in
+            Task { @MainActor in await self?.cliTick() }
+        }
+        setStatus("正在向 Cursor 申请授权链接…")
+        // 先挂上 continuation 再起进程，避免 CLI 秒退时 finish 找不到等待方而卡死窗口。
+        let token = await withCheckedContinuation { cont in
+            continuation = cont
+            session.start()
+            timer?.invalidate()
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                Task { @MainActor in await self?.cliTick() }
+            }
+        }
+        if let token, !token.isEmpty { return .token(token) }
+        if lastMessage.contains("取消") { return .cancelled }
+        return .failed(lastMessage.isEmpty ? "官方授权未完成" : lastMessage)
     }
 
     private func showWindow() {
@@ -139,6 +201,49 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
         await pollLogin()
     }
 
+    private func cliTick() async {
+        if done { return }
+        if Date() >= deadline {
+            finish(nil, "等待授权超时，请重试。")
+            return
+        }
+        guard let session = cliSession else { return }
+        if let link = session.link, link.url != cliLoadedURL {
+            cliLoadedURL = link.url
+            guard let target = Self.allowedLoginURL(link.url) else {
+                finish(nil, "官方返回的授权链接异常")
+                return
+            }
+            web?.load(URLRequest(url: target))
+            let code = link.matchingCode
+            setStatus(code.isEmpty ? "请在窗口里完成登录，完成后会自动保存" : "请在窗口里完成登录，核对码 \(code)")
+        }
+        if let code = session.exitCode {
+            handleCLIExit(code: code, session: session)
+        }
+    }
+
+    private func handleCLIExit(code: Int32, session: CursorAgentLoginSession) {
+        guard !done else { return }
+        if code != 0 || session.link == nil {
+            let text = CursorAgentCLI.stripANSI(session.output)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let tail = text.isEmpty ? "" : String(text.suffix(140)).replacingOccurrences(of: "\n", with: " ")
+            finish(nil, tail.isEmpty ? "官方授权未完成" : "官方授权未完成：\(tail)")
+            return
+        }
+        let token = CursorAgentCLI.keychainToken()
+        if token.isEmpty {
+            finish(nil, "授权成功但没读到会话，请重试")
+            return
+        }
+        guard CursorAuth.canWrite(token) else {
+            finish(nil, "读到的是网页会话，不能写进客户端")
+            return
+        }
+        finish(token, "已授权")
+    }
+
     private func pollLogin() async {
         if done || polling || pollUUID.isEmpty || pollVerifier.isEmpty || Date() < nextPoll { return }
         polling = true
@@ -150,7 +255,7 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
     }
 
     private func inject() async {
-        guard !done, let web, !password.isEmpty else { return }
+        guard !done, cliSession == nil, let web, !password.isEmpty else { return }
         let script = CursorPasswordLogin.autofillScript(email: email, password: password)
         if let state = try? await web.evaluateJavaScript(script) as? String, state == "need-user" {
             setStatus("请在窗口里完成验证码或邮箱验证码…")
@@ -158,7 +263,8 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
     }
 
     private func capture() async {
-        guard !done, let store = web?.configuration.websiteDataStore.httpCookieStore else { return }
+        // 官方授权模式下只认 CLI 换回来的会话，网页 Cookie 是 type=web，写进客户端会掉登录。
+        guard !done, cliSession == nil, let store = web?.configuration.websiteDataStore.httpCookieStore else { return }
         let cookies: [HTTPCookie] = await withCheckedContinuation { cont in
             store.getAllCookies { cont.resume(returning: $0) }
         }
@@ -179,8 +285,11 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
     private func finish(_ token: String?, _ message: String) {
         if done { return }
         done = true
+        lastMessage = message
         timer?.invalidate()
         timer = nil
+        cliSession?.stop()
+        cliSession = nil
         setStatus(message)
         window?.orderOut(nil)
         MenubarActivation.restoreNow(excluding: window)
