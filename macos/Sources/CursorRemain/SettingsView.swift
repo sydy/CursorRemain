@@ -917,6 +917,11 @@ struct SettingsRootView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button("让 Cursor 使用此账号") { Task { await loginToCursor() } }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(Color.accentColor)
+                    .disabled(store.config.activeAccount == nil || importing)
                 Button("重命名") { rename() }
                     .buttonStyle(.plain)
                     .font(.caption)
