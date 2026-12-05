@@ -42,13 +42,20 @@ public enum CursorSafeStorage {
 
     /// 用指定密码解密（钥匙串密码由调用方给），便于单测与离线排查。
     static func decrypt(_ value: String, password: String) -> String? {
+        decryptDetailed(value, password: password).text
+    }
+
+    /// 解密并给出失败原因，出问题时报给用户/日志，不用靠猜。
+    static func decryptDetailed(_ value: String, password: String) -> (text: String?, reason: String) {
         #if canImport(CommonCrypto)
-        guard let cipher = cipherBytes(value), !password.isEmpty else { return nil }
-        guard let key = deriveKey(password) else { return nil }
-        guard let plain = aesCBCDecrypt(cipher, key: key) else { return nil }
-        return String(data: plain, encoding: .utf8)
+        guard !password.isEmpty else { return (nil, "缺少钥匙串密码") }
+        guard let cipher = cipherBytes(value) else { return (nil, "密文格式不认识") }
+        guard let key = deriveKey(password) else { return (nil, "派生密钥失败") }
+        guard let plain = aesCBCDecrypt(cipher, key: key) else { return (nil, "AES 解密失败") }
+        guard let text = String(data: plain, encoding: .utf8) else { return (nil, "解密结果不是文本") }
+        return (text, "")
         #else
-        return nil
+        return (nil, "当前环境没有 CommonCrypto")
         #endif
     }
 

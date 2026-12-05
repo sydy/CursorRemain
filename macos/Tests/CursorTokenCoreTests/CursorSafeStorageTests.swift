@@ -5,12 +5,14 @@ final class CursorSafeStorageTests: XCTestCase {
     // openssl 对照向量：明文 hello-cursor-token，密码 cursor-test-password，
     // key = PBKDF2-HMAC-SHA1("saltysalt", 1003 轮, 16 字节)，IV = 16 个 0x20。
     private let password = "cursor-test-password"
-    private let vector = "LNDBzqblu9gI+ssQPsnzprJQ5WnCEdQQMVc3V/Ijba4="
+    // base64 前三位是 Chromium 的版本串 v10，后面才是密文
+    private let vector = "djEwLNDBzqblu9gI+ssQPsnzprJQ5WnCEdQQMVc3V/Ijba4="
 
     func testDecryptsChromiumV10Blob() {
         let stored = CursorSafeStorage.valuePrefix + vector
         XCTAssertTrue(CursorSafeStorage.isEncrypted(stored))
-        XCTAssertEqual(CursorSafeStorage.decrypt(stored, password: password), "hello-cursor-token")
+        let detailed = CursorSafeStorage.decryptDetailed(stored, password: password)
+        XCTAssertEqual(detailed.text, "hello-cursor-token", "失败原因: \(detailed.reason)")
     }
 
     func testWrongPasswordFails() {
