@@ -44,6 +44,10 @@ public sealed class Account
     /// <summary>True when the on-disk <c>enc:v1:</c> blob could not be decrypted. <see cref="Token"/> is empty; <see cref="StoredToken"/> keeps the blob so a save cannot clobber it.</summary>
     public bool TokenDecryptFailed { get; set; }
     public string StoredToken { get; set; } = "";
+    /// <summary>网页会话（cursor.com Cookie 里的 WorkosCursorSessionToken），查额度/明细用，和写回客户端的 <see cref="Token"/> 分开存。</summary>
+    public string WebToken { get; set; } = "";
+    /// <summary>最近一次刷新被判 401。界面要显式提示，而不是继续显示上次的百分比。</summary>
+    public bool AuthFailed { get; set; }
     public double ActualCny { get; set; }
     public string Channel { get; set; } = "";
     public string BillingCycleStart { get; set; } = "";
@@ -226,7 +230,7 @@ public sealed class AppConfig
         return true;
     }
 
-    public (Account acc, bool created) UpsertAccount(string rawToken, string? label = null, string? membershipType = null, double? remaining = null, string? error = null, string? email = null, string? password = null, bool activate = true)
+    public (Account acc, bool created) UpsertAccount(string rawToken, string? label = null, string? membershipType = null, double? remaining = null, string? error = null, string? email = null, string? password = null, string? webToken = null, bool activate = true)
     {
         string token;
         try { token = Token.Normalize(rawToken); }
@@ -274,8 +278,18 @@ public sealed class AppConfig
             }
             existing.Label = newLabel;
         }
+        if (webToken is not null)
+        {
+            var web = webToken.Trim();
+            if (web.Length > 0) existing.WebToken = web;
+        }
         if (membershipType is not null) existing.MembershipType = membershipType.Trim();
-        if (remaining is not null) { existing.LastRemaining = Numbers.Round2(remaining.Value); existing.LastError = ""; }
+        if (remaining is not null)
+        {
+            existing.LastRemaining = Numbers.Round2(remaining.Value);
+            existing.LastError = "";
+            existing.AuthFailed = false;
+        }
         if (error is not null) existing.LastError = error;
         if (identityChanged || string.IsNullOrWhiteSpace(existing.SyncUpdatedAt))
         {
@@ -442,7 +456,7 @@ public sealed class AppConfig
         return skip;
     }
 
-    public void ApplySnapshot(string accountId, string? membershipType = null, double? remaining = null, string? error = null, string? updatedAt = null, string? billingCycleStart = null, string? billingCycleEnd = null)
+    public void ApplySnapshot(string accountId, string? membershipType = null, double? remaining = null, string? error = null, string? updatedAt = null, string? billingCycleStart = null, string? billingCycleEnd = null, bool? authFailed = null)
     {
         var acc = Accounts.FirstOrDefault(a => a.Id == accountId);
         if (acc is null) return;
@@ -454,6 +468,13 @@ public sealed class AppConfig
         if (remaining is not null) acc.LastRemaining = Numbers.Round2(remaining.Value);
         if (error is not null) acc.LastError = error;
         else if (remaining is not null) acc.LastError = "";
+        if (authFailed is not null)
+        {
+            acc.AuthFailed = authFailed.Value;
+            // 失效时清掉上次剩余百分比，别在界面上留个假的 100%。
+            if (authFailed.Value) acc.LastRemaining = null;
+        }
+        else if (remaining is not null) acc.AuthFailed = false;
         if (updatedAt is not null) acc.UpdatedAt = updatedAt;
         if (billingCycleStart is not null) acc.BillingCycleStart = billingCycleStart.Trim();
         if (billingCycleEnd is not null) acc.BillingCycleEnd = billingCycleEnd.Trim();
@@ -970,6 +991,11 @@ public static class ConfigStore
         }
         acc.Label = Str(raw, "label").Trim();
         acc.Email = CursorPasswordLogin.SanitizeEmail(Str(raw, "email"));
+        var storedWeb = Str(raw, "web_token");
+        if (storedWeb.Length == 0) storedWeb = Str(raw, "webToken");
+        if (storedWeb.Length > 0 && TokenProtector.TryUnprotect(storedWeb, out var webRaw))
+            acc.WebToken = webRaw.Trim();
+        acc.AuthFailed = Bool(raw, "auth_failed", Bool(raw, "authFailed", false));
         var storedPassword = Str(raw, "password");
         if (storedPassword.Length > 0)
         {
@@ -1129,6 +1155,8 @@ public static class ConfigStore
             ["report_start_date"] = a.ReportStartDate,
             ["report_end_date"] = a.ReportEndDate,
             ["avatar_url"] = a.AvatarUrl ?? "",
+            ["auth_failed"] = a.AuthFailed,
+            ["web_token"] = string.IsNullOrWhiteSpace(a.WebToken) ? null : TokenProtector.Protect(a.WebToken),
         }).ToList(),
         active_account_id = cfg.ActiveAccountId,
         active_account_updated_at = cfg.ActiveAccountUpdatedAt,

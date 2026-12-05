@@ -36,7 +36,8 @@ sealed partial class TrayContext
         }
     }
 
-    sealed record RefreshTarget(string Id, string Token, string Provider, bool TokenDecryptFailed);
+    /// <summary>FallbackToken: 首选凭证 401 时的备用凭证（网页会话失效就退回 session token，反之亦然）。</summary>
+    sealed record RefreshTarget(string Id, string Token, string Provider, bool TokenDecryptFailed, string FallbackToken = "");
     sealed record RefreshOutcome(string Id, string Provider, UsageSnapshot? Snap, string? Error, bool AuthError, string Stamp);
 
     /// <summary>Doubao refreshes the quota about every 5 minutes; manual refresh ignores this.</summary>
@@ -55,7 +56,13 @@ sealed partial class TrayContext
         var generation = Interlocked.Increment(ref _refreshGeneration);
         var forced = _refreshNow;
         var allTargets = _config.Accounts
-            .Select(a => new RefreshTarget(a.Id, a.Token, a.Provider, a.TokenDecryptFailed))
+            .Select(a =>
+            {
+                // Cursor 账号优先用网页会话查额度：客户端重新登录会轮换 session token，
+                // 网页 Cookie 还能继续用，不会因为一次重新登录就把明细打空。
+                var hasWeb = a.Provider == AccountProvider.Cursor && !string.IsNullOrWhiteSpace(a.WebToken);
+                return new RefreshTarget(a.Id, hasWeb ? a.WebToken : a.Token, a.Provider, a.TokenDecryptFailed, hasWeb ? a.Token : "");
+            })
             .ToList();
         if (allTargets.Count == 0)
         {
@@ -150,14 +157,14 @@ sealed partial class TrayContext
                     if (o.Snap is { } snap)
                     {
                         AccountValidity.ApplyEndOverride(snap, acc);
-                        live.ApplySnapshot(o.Id, snap.MembershipType, snap.RemainingPercent, "", o.Stamp, snap.BillingCycleStart, AccountValidity.StoredCycleEnd(snap));
+                        live.ApplySnapshot(o.Id, snap.MembershipType, snap.RemainingPercent, "", o.Stamp, snap.BillingCycleStart, AccountValidity.StoredCycleEnd(snap), authFailed: false);
                         acc.AuthErrorNotified = false;
                         foreach (var n in AlertLogic.Evaluate(live, acc, snap))
                             notices.Add((n.Title, n.Body, false));
                     }
                     else if (o.Error is not null)
                     {
-                        live.ApplySnapshot(o.Id, error: o.Error, updatedAt: o.Stamp);
+                        live.ApplySnapshot(o.Id, error: o.Error, updatedAt: o.Stamp, authFailed: o.AuthError ? true : (bool?)null);
                         if (o.AuthError && !acc.AuthErrorNotified)
                         {
                             acc.AuthErrorNotified = true;
@@ -286,20 +293,29 @@ sealed partial class TrayContext
                 return new RefreshOutcome(acc.Id, acc.Provider, null, "刷新失败：" + ex.Message, false, stamp);
             }
         }
-        try
+        var candidates = new List<string> { acc.Token };
+        if (!string.IsNullOrWhiteSpace(acc.FallbackToken) && acc.FallbackToken != acc.Token)
+            candidates.Add(acc.FallbackToken);
+        CursorApiException? lastError = null;
+        foreach (var candidate in candidates)
         {
-            var snap = await _client.FetchUsageSummary(acc.Token, 20);
-            UsageHistory.Append(snap.RemainingPercent, snap.AutoPercentUsed, snap.ApiPercentUsed, accountId: acc.Id);
-            return new RefreshOutcome(acc.Id, acc.Provider, snap, null, false, stamp);
+            try
+            {
+                var snap = await _client.FetchUsageSummary(candidate, 20);
+                UsageHistory.Append(snap.RemainingPercent, snap.AutoPercentUsed, snap.ApiPercentUsed, accountId: acc.Id);
+                return new RefreshOutcome(acc.Id, acc.Provider, snap, null, false, stamp);
+            }
+            catch (CursorApiException err)
+            {
+                lastError = err;
+                if (!err.IsAuthError) break;
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write(ex);
+                return new RefreshOutcome(acc.Id, acc.Provider, null, "刷新失败：" + ex.Message, false, stamp);
+            }
         }
-        catch (CursorApiException err)
-        {
-            return new RefreshOutcome(acc.Id, acc.Provider, null, err.Message, err.IsAuthError, stamp);
-        }
-        catch (Exception ex)
-        {
-            CrashLog.Write(ex);
-            return new RefreshOutcome(acc.Id, acc.Provider, null, "刷新失败：" + ex.Message, false, stamp);
-        }
+        return new RefreshOutcome(acc.Id, acc.Provider, null, lastError?.Message ?? "刷新失败", lastError?.IsAuthError ?? false, stamp);
     }
 }

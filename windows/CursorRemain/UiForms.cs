@@ -1292,7 +1292,9 @@ sealed class SettingsForm : Form
     {
         var active = a.IsDoubao ? a.Id == _cfg.ActiveDoubaoAccountId : a.Id == _cfg.ActiveAccountId;
         var failed = !string.IsNullOrEmpty(a.LastError);
-        var (status, tone) = active ? ("使用中", RowTone.Accent) : failed ? ("异常", RowTone.Danger) : ("待用", RowTone.Muted);
+        var (status, tone) = a.AuthFailed
+            ? ("Token 失效", RowTone.Danger)
+            : active ? ("使用中", RowTone.Accent) : failed ? ("异常", RowTone.Danger) : ("待用", RowTone.Muted);
         var kind = a.IsDoubao ? "豆包" : a.IsTemporary ? "临时" : "长期";
         var percent = a.LastRemaining is { } remaining
             ? (int?)Math.Clamp((int)Math.Round(remaining), 0, 100)
@@ -1697,12 +1699,14 @@ sealed class SettingsForm : Form
             try
             {
                 var snap = await new CursorClient().FetchUsageSummary(token);
-                var (acc, _) = _cfg.UpsertAccount(token, membershipType: snap.MembershipType, remaining: snap.RemainingPercent, activate: true);
+                // 网页登录拿到的是 type=web 会话，本身就是查额度用的凭证，直接双存。
+                var web = Token.JwtType(token) == "web" ? token : null;
+                var (acc, _) = _cfg.UpsertAccount(token, membershipType: snap.MembershipType, remaining: snap.RemainingPercent, webToken: web, activate: true);
                 _cfg.SetActiveAccount(acc.Id);
             }
             catch
             {
-                var (acc, _) = _cfg.UpsertAccount(token, activate: true);
+                var (acc, _) = _cfg.UpsertAccount(token, webToken: Token.JwtType(token) == "web" ? token : null, activate: true);
                 _cfg.SetActiveAccount(acc.Id);
             }
             NotifySaved();
@@ -1784,7 +1788,12 @@ sealed class SettingsForm : Form
     void ApplyImport(ImportResult result)
     {
         _status.Text = result.Message;
-        _cfg.UpsertAccount(result.Token, membershipType: result.MembershipType, remaining: result.RemainingPercent, activate: true);
+        _cfg.UpsertAccount(
+            result.Token,
+            membershipType: result.MembershipType,
+            remaining: result.RemainingPercent,
+            webToken: Token.JwtType(result.Token) == "web" ? result.Token : null,
+            activate: true);
         _token.Text = "";
         Persist(false);
     }
