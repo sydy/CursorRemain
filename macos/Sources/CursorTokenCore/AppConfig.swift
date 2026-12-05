@@ -154,6 +154,11 @@ public struct Account: Equatable, Sendable, Codable {
     public var lowQuotaNotified: Bool
     public var tokenDecryptFailed: Bool
     public var storedToken: String
+    /// 拉额度/明细用的网页会话（cursor.com Cookie 里的 WorkosCursorSessionToken）。
+    /// 与 `token`（写回客户端用的 session）分开存：客户端重新登录会轮换 session，网页会话还能继续查明细。
+    public var webToken: String
+    /// 最近一次刷新被判定为 token 失效（401），界面要显式提示，而不是继续显示上次的百分比。
+    public var authFailed: Bool
     public var actualCny: Double
     public var channel: String
     public var billingCycleStart: String
@@ -188,6 +193,8 @@ public struct Account: Equatable, Sendable, Codable {
         lowQuotaNotified: Bool = false,
         tokenDecryptFailed: Bool = false,
         storedToken: String = "",
+        webToken: String = "",
+        authFailed: Bool = false,
         actualCny: Double = 0,
         channel: String = "",
         billingCycleStart: String = "",
@@ -222,6 +229,8 @@ public struct Account: Equatable, Sendable, Codable {
         self.lowQuotaNotified = lowQuotaNotified
         self.tokenDecryptFailed = tokenDecryptFailed
         self.storedToken = storedToken
+        self.webToken = webToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.authFailed = authFailed
         self.actualCny = UsageEvents.clampActualCny(actualCny)
         self.channel = UsageEvents.sanitizeChannel(channel)
         self.billingCycleStart = billingCycleStart.trimmingCharacters(in: .whitespaces)
@@ -273,7 +282,9 @@ public struct Account: Equatable, Sendable, Codable {
             parts.append(String(format: "剩余 %.0f%%", remaining))
         }
         let err = lastError.trimmingCharacters(in: .whitespaces)
-        if !err.isEmpty, lastRemaining == nil {
+        if authFailed {
+            parts.append("Token 失效")
+        } else if !err.isEmpty, lastRemaining == nil {
             parts.append("已失效")
         }
         var text = parts.joined(separator: " · ")
@@ -486,6 +497,7 @@ public struct AppConfig: Equatable, Sendable {
         error: String? = nil,
         email: String? = nil,
         password: String? = nil,
+        webToken: String? = nil,
         activate: Bool = true
     ) throws -> (Account, Bool) {
         let token = (try? Token.normalize(rawToken)) ?? rawToken.trimmingCharacters(in: .whitespaces)
@@ -520,10 +532,15 @@ public struct AppConfig: Equatable, Sendable {
                 }
                 accounts[idx].label = newLabel
             }
+            if let webToken {
+                let web = webToken.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !web.isEmpty { accounts[idx].webToken = web }
+            }
             if let membershipType { accounts[idx].membershipType = membershipType.trimmingCharacters(in: .whitespaces) }
             if let remaining {
                 accounts[idx].lastRemaining = round2(remaining)
                 accounts[idx].lastError = ""
+                accounts[idx].authFailed = false
             }
             if let error { accounts[idx].lastError = error }
             if identityChanged || accounts[idx].syncUpdatedAt.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -539,6 +556,7 @@ public struct AppConfig: Equatable, Sendable {
             return (accounts[idx], false)
         }
         var acc = Account(id: accountId, token: token)
+        if let webToken { acc.webToken = webToken }
         if accounts.isEmpty { copyLegacyFlags(into: &acc) }
         if let email {
             acc.email = CursorPasswordLogin.sanitizeEmail(email)
@@ -694,7 +712,8 @@ public struct AppConfig: Equatable, Sendable {
         error: String? = nil,
         updatedAt: String? = nil,
         billingCycleStart: String? = nil,
-        billingCycleEnd: String? = nil
+        billingCycleEnd: String? = nil,
+        authFailed: Bool? = nil
     ) {
         guard let idx = accounts.firstIndex(where: { $0.id == accountId }) else { return }
         let prevRemaining = accounts[idx].lastRemaining
@@ -707,6 +726,13 @@ public struct AppConfig: Equatable, Sendable {
             accounts[idx].lastError = error
         } else if remaining != nil {
             accounts[idx].lastError = ""
+        }
+        if let authFailed {
+            accounts[idx].authFailed = authFailed
+            // token 失效时清掉上次剩余百分比，避免界面上继续显示「100% 待用」。
+            if authFailed { accounts[idx].lastRemaining = nil }
+        } else if remaining != nil {
+            accounts[idx].authFailed = false
         }
         if let updatedAt { accounts[idx].updatedAt = updatedAt }
         if let billingCycleStart { accounts[idx].billingCycleStart = billingCycleStart.trimmingCharacters(in: .whitespaces) }
@@ -1088,6 +1114,13 @@ public enum ConfigStore {
         }
         acc.label = (raw["label"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         acc.email = CursorPasswordLogin.sanitizeEmail(raw["email"] as? String)
+        let storedWeb = (raw["web_token"] as? String ?? raw["webToken"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !storedWeb.isEmpty {
+            let unpackedWeb = TokenProtector.tryUnprotect(storedWeb)
+            acc.webToken = unpackedWeb.ok ? unpackedWeb.value : ""
+        }
+        acc.authFailed = boolValue(raw["auth_failed"] ?? raw["authFailed"])
         let storedPassword = (raw["password"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !storedPassword.isEmpty {
             let unpackedPass = TokenProtector.tryUnprotect(storedPassword)
@@ -1263,6 +1296,12 @@ public enum ConfigStore {
                 d["report_start_date"] = acc.reportStartDate
                 d["report_end_date"] = acc.reportEndDate
                 d["avatar_url"] = acc.avatarURL
+                d["auth_failed"] = acc.authFailed
+                if acc.webToken.isEmpty {
+                    d.removeValue(forKey: "web_token")
+                } else if let sealed = try? TokenProtector.protect(acc.webToken) {
+                    d["web_token"] = sealed
+                }
                 return d
             },
             "active_account_id": cfg.activeAccountId,

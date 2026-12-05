@@ -262,6 +262,16 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
         }
     }
 
+    /// 官方 CLI 授权成功后，把窗口里 cursor.com 的网页会话单独取出来（给「拉明细」用）。
+    func captureWebCookie() async -> String {
+        guard let store = web?.configuration.websiteDataStore.httpCookieStore else { return "" }
+        let cookies: [HTTPCookie] = await withCheckedContinuation { cont in
+            store.getAllCookies { cont.resume(returning: $0) }
+        }
+        let pairs = cookies.map { ($0.name, $0.value) }
+        return CursorPasswordLogin.tokenFromCookies(pairs) ?? ""
+    }
+
     private func capture() async {
         // 官方授权模式下只认 CLI 换回来的会话，网页 Cookie 是 type=web，写进客户端会掉登录。
         guard !done, cliSession == nil, let store = web?.configuration.websiteDataStore.httpCookieStore else { return }

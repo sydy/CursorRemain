@@ -1181,7 +1181,10 @@ struct SettingsRootView: View {
             let email = CursorAgentCLI.configEmail()
             LoginProfileStore.bind(email: email, token: token, profileId: profileId)
             loginProfileId = ""
-            _ = await storeImportedToken(token)
+            // 顺手把窗口里的网页会话也留下来：session token 会被客户端重新登录轮换，
+            // 网页会话还能继续查额度与明细。
+            let web = await PasswordLoginController.shared.captureWebCookie()
+            _ = await storeImportedToken(token, webToken: web)
         case .cancelled:
             loginProfileId = ""
             store.importStatus = "已取消授权"
@@ -1233,10 +1236,13 @@ struct SettingsRootView: View {
         _ = await storeImportedToken(token)
     }
 
-    func storeImportedToken(_ token: String) async {
+    func storeImportedToken(_ token: String, webToken: String? = nil) async {
         if importing { return }
         importing = true
         defer { importing = false }
+        // 网页登录拿到的是 type=web 会话，本身就是查额度用的凭证，直接双存。
+        let web = (webToken ?? "").trimmingCharacters(in: .whitespaces)
+        let resolvedWeb = web.isEmpty ? (Token.jwtType(token) == "web" ? token : "") : web
         do {
             let snap = try await store.client.fetchUsageSummary(sessionToken: token)
             var cfg = store.config
@@ -1244,6 +1250,7 @@ struct SettingsRootView: View {
                 token: token,
                 membershipType: snap.membershipType,
                 remaining: snap.remainingPercent,
+                webToken: resolvedWeb.isEmpty ? nil : resolvedWeb,
                 activate: true
             )
             store.applyConfig(cfg, refresh: true)
@@ -1252,7 +1259,11 @@ struct SettingsRootView: View {
         } catch {
             do {
                 var cfg = store.config
-                let (acc, _) = try cfg.upsertAccount(token: token, activate: true)
+                let (acc, _) = try cfg.upsertAccount(
+                    token: token,
+                    webToken: resolvedWeb.isEmpty ? nil : resolvedWeb,
+                    activate: true
+                )
                 store.applyConfig(cfg, refresh: true)
                 store.switchAccount(acc.id)
                 store.importStatus = "已添加账号"
@@ -1763,6 +1774,7 @@ struct SettingsRootView: View {
                     token: result.token,
                     membershipType: result.membershipType,
                     remaining: result.remainingPercent,
+                    webToken: Token.jwtType(result.token) == "web" ? result.token : nil,
                     activate: true
                 )
                 store.applyConfig(cfg, refresh: true)
@@ -2181,8 +2193,9 @@ private struct AccountStatusCell: View {
     let active: Bool
 
     var body: some View {
-        let tone: Color = active ? Color.accentColor : (account.lastError.isEmpty ? Color.secondary : Color.red)
-        let text = active ? "使用中" : (account.lastError.isEmpty ? "待用" : "异常")
+        let failed = account.authFailed
+        let tone: Color = failed ? Color.red : (active ? Color.accentColor : (account.lastError.isEmpty ? Color.secondary : Color.red))
+        let text = failed ? "Token 失效" : (active ? "使用中" : (account.lastError.isEmpty ? "待用" : "异常"))
         HStack(spacing: 4) {
             Circle().fill(tone).frame(width: 5, height: 5)
             Text(text)

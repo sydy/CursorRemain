@@ -102,6 +102,15 @@ public enum SessionImporter {
     }
 
     public static func readCursorAccessToken(dbPath: URL) -> String? {
+        guard let value = readCursorRawValue(dbPath: dbPath) else { return nil }
+        // 新版 Cursor 会把 token 用 Chromium safeStorage 加密（cursor-safe-storage:v1:），
+        // 解不开就跳过，别把密文当成 token 导进来。
+        guard let plain = CursorSafeStorage.plaintext(value), !plain.isEmpty else { return nil }
+        return plain
+    }
+
+    /// 原样读出 Cursor 存的 accessToken（可能是密文），用来判断“读不到是因为加密”。
+    public static func readCursorRawValue(dbPath: URL) -> String? {
         guard FileManager.default.fileExists(atPath: dbPath.path) else { return nil }
         #if canImport(SQLite3)
         var db: OpaquePointer?
@@ -122,6 +131,16 @@ public enum SessionImporter {
         }
         #endif
         return nil
+    }
+
+    /// Cursor 的 token 是否处于加密形态（此时需要允许访问钥匙串才能导入）。
+    public static func hasEncryptedCursorToken(paths: [URL]? = nil) -> Bool {
+        for path in paths ?? cursorStateDBPaths() {
+            if let raw = readCursorRawValue(dbPath: path), CursorSafeStorage.isEncrypted(raw) {
+                return true
+            }
+        }
+        return false
     }
 
     public static func safeNormalize(_ raw: String) -> String? {
@@ -472,6 +491,12 @@ public enum SessionImporter {
         let prefer = preferBrowsers ?? defaultPreferBrowsers()
         var candidates = findSessionCandidates(onlyBrowsers: onlyBrowsers, cursorPaths: cursorPaths, firefoxRoots: firefoxRoots)
         if candidates.isEmpty {
+            if hasEncryptedCursorToken(paths: cursorPaths) {
+                return ImportResult(
+                    ok: false,
+                    message: "Cursor 的 Token 已加密，需要允许访问钥匙串「Cursor Safe Storage」后再导入一次。"
+                )
+            }
             return ImportResult(ok: false, message: "没有读到 Cursor 里的登录。请先在 Cursor 登录，或粘贴 Token。")
         }
         let order = Dictionary(uniqueKeysWithValues: prefer.enumerated().map { ($1, $0) })

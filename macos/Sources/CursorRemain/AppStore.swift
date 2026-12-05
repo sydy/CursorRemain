@@ -428,8 +428,18 @@ final class AppStore: ObservableObject {
         refreshGeneration += 1
         let generation = refreshGeneration
         let forced = refreshNow
-        let targets = config.accounts.map {
-            RefreshTarget(id: $0.id, token: $0.token, provider: $0.provider, decryptFailed: $0.tokenDecryptFailed)
+        let targets = config.accounts.map { acc in
+            // Cursor 账号优先用网页会话查额度：客户端重新登录会轮换 session token，
+            // 网页 Cookie 还能继续用，不会因为一次重新登录就把明细打空。
+            let hasWeb = acc.isCursor && !acc.webToken.isEmpty
+            let usageToken = hasWeb ? acc.webToken : acc.token
+            return RefreshTarget(
+                id: acc.id,
+                token: usageToken,
+                fallbackToken: hasWeb ? acc.token : "",
+                provider: acc.provider,
+                decryptFailed: acc.tokenDecryptFailed
+            )
         }
         if targets.isEmpty {
             usage = nil
@@ -496,7 +506,8 @@ final class AppStore: ObservableObject {
                         error: "",
                         updatedAt: o.stamp,
                         billingCycleStart: adjusted.billingCycleStart,
-                        billingCycleEnd: AccountValidity.storedCycleEnd(adjusted)
+                        billingCycleEnd: AccountValidity.storedCycleEnd(adjusted),
+                        authFailed: false
                     )
                     live.accounts[idx].authErrorNotified = false
                     var account = live.accounts[idx]
@@ -507,7 +518,7 @@ final class AppStore: ObservableObject {
                         outcomes[oi].snap = adjusted
                     }
                 } else if let err = o.error {
-                    live.applySnapshot(to: o.id, error: err, updatedAt: o.stamp)
+                    live.applySnapshot(to: o.id, error: err, updatedAt: o.stamp, authFailed: o.authError ? true : nil)
                     if o.authError, !live.accounts[idx].authErrorNotified {
                         live.accounts[idx].authErrorNotified = true
                         if live.notifyEnabled {
@@ -702,6 +713,8 @@ final class AppStore: ObservableObject {
     private struct RefreshTarget: Sendable {
         var id: String
         var token: String
+        /// 首选凭证失败（401）时的备用凭证：网页会话失效就退回 session token，反之亦然。
+        var fallbackToken: String = ""
         var provider: String
         var decryptFailed: Bool
     }
@@ -734,14 +747,23 @@ final class AppStore: ObservableObject {
                 return Outcome(id: account.id, provider: account.provider, snap: nil, error: "刷新失败：\(error.localizedDescription)", authError: false, stamp: stamp)
             }
         }
-        do {
-            let snap = try await client.fetchUsageSummary(sessionToken: account.token, timeout: 20)
-            return Outcome(id: account.id, provider: account.provider, snap: snap, error: nil, authError: false, stamp: stamp)
-        } catch let err as CursorAPIError {
-            return Outcome(id: account.id, provider: account.provider, snap: nil, error: err.message, authError: err.isAuthError, stamp: stamp)
-        } catch {
-            return Outcome(id: account.id, provider: account.provider, snap: nil, error: "刷新失败：\(error.localizedDescription)", authError: false, stamp: stamp)
+        var candidates = [account.token]
+        if !account.fallbackToken.isEmpty, account.fallbackToken != account.token {
+            candidates.append(account.fallbackToken)
         }
+        var lastError = CursorAPIError("刷新失败")
+        for candidate in candidates {
+            do {
+                let snap = try await client.fetchUsageSummary(sessionToken: candidate, timeout: 20)
+                return Outcome(id: account.id, provider: account.provider, snap: snap, error: nil, authError: false, stamp: stamp)
+            } catch let err as CursorAPIError {
+                lastError = err
+                if !err.isAuthError { break }
+            } catch {
+                return Outcome(id: account.id, provider: account.provider, snap: nil, error: "刷新失败：\(error.localizedDescription)", authError: false, stamp: stamp)
+            }
+        }
+        return Outcome(id: account.id, provider: account.provider, snap: nil, error: lastError.message, authError: lastError.isAuthError, stamp: stamp)
     }
 
     func notify(_ title: String, _ body: String) {
