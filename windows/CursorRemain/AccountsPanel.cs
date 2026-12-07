@@ -534,11 +534,14 @@ sealed class AccountEditorPanel : Panel
     readonly Label _note;
     Rectangle _link1 = Rectangle.Empty;
     Rectangle _link2 = Rectangle.Empty;
+    Rectangle _link0 = Rectangle.Empty;
     int _linkHover;
     string _caption = "编辑";
     string _name = "";
     string _link1Text = "重命名";
     string _link2Text = "删除账号";
+    string _link0Text = "重新登录";
+    bool _showRelogin;
     bool _doubao;
     bool _laying;
     string? _lastKey;
@@ -614,7 +617,7 @@ sealed class AccountEditorPanel : Panel
 
     public void SetAccount(Account? account, bool doubao)
     {
-        var key = $"{account?.Id}:{doubao}:{account?.Label}";
+        var key = $"{account?.Id}:{doubao}:{account?.Label}:{account?.AuthFailed}";
         if (key == _lastKey) return;
         _lastKey = key;
         _doubao = doubao;
@@ -623,6 +626,8 @@ sealed class AccountEditorPanel : Panel
         _name = account?.DisplayLabel ?? "";
         _link1Text = doubao ? "重新登录" : "重命名";
         _link2Text = doubao ? "删除豆包账号" : "删除账号";
+        // Cursor 账号 token 失效时单给一个强调色的「重新登录」：豆包本来就有 link1，Cursor 原来只有重命名。
+        _showRelogin = !doubao && account is { AuthFailed: true };
         _fields.Visible = !doubao;
         _note.Visible = doubao;
         _startRow.Visible = _temporary && !doubao;
@@ -669,7 +674,7 @@ sealed class AccountEditorPanel : Panel
     {
         // 一次刷新里往往会连着排好几次（SetContent、SetAccount、SetTemporary、ResumeLayout），
         // 只要宽度和内容没变就直接吐上次算好的高度，别再把 5 条字段行重新量一遍。
-        var key = $"{width}|{_fields.Visible}|{_startRow.Visible}|{_durationRow.Visible}|{_endRow.Visible}|{_doubao}|{_caption}|{_name}|{_link1Text}|{_link2Text}|{Dpi}";
+        var key = $"{width}|{_fields.Visible}|{_startRow.Visible}|{_durationRow.Visible}|{_endRow.Visible}|{_doubao}|{_caption}|{_name}|{_link1Text}|{_link2Text}|{_showRelogin}|{Dpi}";
         if (key == _arrangeKey) return _arrangeHeight;
 
         var left = PadX;
@@ -679,6 +684,7 @@ sealed class AccountEditorPanel : Panel
         var font = AccountFonts.Link;
         _link2 = LinkBounds(_link2Text, left + inner, y, font);
         _link1 = LinkBounds(_link1Text, _link2.Left - S(16), y, font);
+        _link0 = _showRelogin ? LinkBounds(_link0Text, _link1.Left - S(16), y, font) : Rectangle.Empty;
         var headH = Math.Max(S(18), _link2.Height);
         y += headH + S(8);
 
@@ -781,15 +787,28 @@ sealed class AccountEditorPanel : Panel
         ? UiChrome.ColorOf(UiChrome.Tone.Danger)
         : UiChrome.ColorOf(UiChrome.Tone.Secondary);
 
+    /// <summary>所有链接文字的包围盒（整块重绘悬停态用）。</summary>
+    Rectangle LinksBounds()
+    {
+        var box = Rectangle.Empty;
+        foreach (var r in new[] { _link0, _link1, _link2 })
+        {
+            if (r.IsEmpty) continue;
+            box = box.IsEmpty ? r : Rectangle.Union(box, r);
+        }
+        return box;
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        var hover = _link1.Contains(e.Location) ? 1 : _link2.Contains(e.Location) ? 2 : 0;
+        var hover = _link0.Contains(e.Location) ? 3 : _link1.Contains(e.Location) ? 1 : _link2.Contains(e.Location) ? 2 : 0;
         Cursor = hover == 0 ? Cursors.Default : Cursors.Hand;
         if (hover != _linkHover)
         {
             _linkHover = hover;
-            Invalidate(new Rectangle(Math.Min(_link1.Left, _link2.Left) - 2, _link1.Top - 2, Math.Max(_link1.Width, _link2.Width) + 4, _link1.Height + 4));
+            var links = LinksBounds();
+            if (!links.IsEmpty) Invalidate(Rectangle.Inflate(links, 2, 2));
         }
     }
 
@@ -804,6 +823,11 @@ sealed class AccountEditorPanel : Panel
     {
         base.OnMouseUp(e);
         if (e.Button != MouseButtons.Left) return;
+        if (_link0.Contains(e.Location))
+        {
+            ReloginClicked?.Invoke(this, EventArgs.Empty);
+            return;
+        }
         if (_link1.Contains(e.Location))
         {
             if (_doubao) ReloginClicked?.Invoke(this, EventArgs.Empty);
@@ -862,6 +886,13 @@ sealed class AccountEditorPanel : Panel
         var c2 = LinkColor(2);
         if (_linkHover == 1) c1 = AccountPaint.Mix(c1, text, 0.5);
         if (_linkHover == 2) c2 = AccountPaint.Mix(c2, text, 0.45);
+        if (!_link0.IsEmpty)
+        {
+            // 失效账号的救急入口，用强调色，别混在灰色操作里。
+            var c0 = UiChrome.ColorOf(UiChrome.Tone.Accent);
+            if (_linkHover == 3) c0 = AccountPaint.Mix(c0, text, 0.35);
+            TextRenderer.DrawText(g, _link0Text, font, _link0, c0, RowTextFlags);
+        }
         if (!_link1.IsEmpty)
             TextRenderer.DrawText(g, _link1Text, font, _link1, c1, RowTextFlags);
         if (!_link2.IsEmpty)

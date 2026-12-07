@@ -308,6 +308,21 @@ public sealed class AppConfig
     }
 
     /// <summary>
+    /// 把网页会话写进已有 Cursor 账号：它只用来查额度和明细，原来的 session token 继续留给客户端写回。
+    /// Token 失效的账号重新登录后走这里，不用先删账号再加回来。
+    /// </summary>
+    public bool SetWebToken(string accountId, string webToken)
+    {
+        var acc = Accounts.FirstOrDefault(a => a.Id == accountId && a.IsCursor);
+        var web = (webToken ?? "").Trim();
+        if (acc is null || web.Length == 0) return false;
+        acc.WebToken = web;
+        acc.AuthFailed = false;
+        acc.LastError = "";
+        return true;
+    }
+
+    /// <summary>
     /// Adds or updates a Doubao account. The Cookie goes into <c>Token</c> directly,
     /// bypassing <c>Token.Normalize</c>. <paramref name="existingId"/> lets a re-login
     /// reuse the previous entry even when no stable user id is available.
