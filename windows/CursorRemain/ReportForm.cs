@@ -54,6 +54,33 @@ sealed class ReportForm : Form
     readonly UsageChartPanel _chart = new();
     readonly DataGridView _models = MakeGrid();
     readonly DataGridView _grid = MakeGrid();
+    /// <summary>明细分页：几千条一次性铺进表格既难找又拖滚动，按页切。</summary>
+    readonly Panel _pageBar = new()
+    {
+        Dock = DockStyle.Fill,
+        Height = 36,
+        MinimumSize = new Size(0, 36),
+        Margin = new Padding(0, 4, 0, 0),
+        Padding = Padding.Empty,
+    };
+    readonly Label _pageSizeLabel = new()
+    {
+        AutoSize = false,
+        Text = "每页",
+        ForeColor = Color.DimGray,
+        TextAlign = ContentAlignment.MiddleLeft,
+        Margin = new Padding(0, 0, 6, 0),
+    };
+    readonly ComboBox _pageSize = new FlatCombo();
+    readonly Label _pageInfo = new()
+    {
+        AutoSize = true,
+        ForeColor = Color.DimGray,
+        TextAlign = ContentAlignment.MiddleLeft,
+        Margin = new Padding(14, 7, 10, 0),
+    };
+    readonly Button _prevPage = UiChrome.Button("上一页");
+    readonly Button _nextPage = UiChrome.Button("下一页");
     readonly Button _syncBtn = UiChrome.Button("同步", UiButtonKind.Primary);
     readonly Button _exportBtn = UiChrome.Button("导出 CSV");
     readonly WrapBar _filterBar = new()
@@ -97,6 +124,9 @@ sealed class ReportForm : Form
     static readonly int[] DetailMinWidths = [110, 90, 100, 56, 140, 64, 72, 72, 48];
     List<UsageEvent> _all = [];
     IReadOnlyList<UsageEvent> _detailEvents = [];
+    /// <summary>当前页要渲染的事件；明细表只认这一份。</summary>
+    IReadOnlyList<UsageEvent> _pageEvents = [];
+    int _pageIndex;
     IReadOnlyList<ReportAccount> _accounts = [];
     Dictionary<string, string> _labelById = new(StringComparer.Ordinal);
     bool _syncing;
@@ -164,6 +194,26 @@ sealed class ReportForm : Form
         foreach (DataGridViewColumn col in _grid.Columns)
             col.SortMode = DataGridViewColumnSortMode.NotSortable;
 
+        _pageSize.Items.AddRange(["50", "100", "200", "500", "全部"]);
+        _pageSize.SelectedIndex = 0;
+        _nextPage.Margin = new Padding(0, 0, 0, 4);
+        var pagePack = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight,
+            Dock = DockStyle.Right,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty,
+        };
+        pagePack.Controls.Add(_pageSizeLabel);
+        pagePack.Controls.Add(_pageSize);
+        pagePack.Controls.Add(_pageInfo);
+        pagePack.Controls.Add(_prevPage);
+        pagePack.Controls.Add(_nextPage);
+        _pageBar.Controls.Add(pagePack);
+
         _scopeTag = FilterTag("范围", _scope);
         _filterBar.Controls.Add(FilterTag("开始日期", _startDate, first: true));
         _filterBar.Controls.Add(FilterTag("结束日期", _endDate));
@@ -215,11 +265,13 @@ sealed class ReportForm : Form
         modelWrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         modelWrap.Controls.Add(UiChrome.Heading("按模型"), 0, 0);
         modelWrap.Controls.Add(_models, 0, 1);
-        var detailsWrap = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        var detailsWrap = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
         detailsWrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         detailsWrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        detailsWrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         detailsWrap.Controls.Add(_detailsLabel, 0, 0);
         detailsWrap.Controls.Add(_grid, 0, 1);
+        detailsWrap.Controls.Add(_pageBar, 0, 2);
         _split.Panel1.Padding = new Padding(0, 8, 0, 0);
         _split.Panel2.Padding = new Padding(0, 4, 0, 0);
         _split.Panel1.Controls.Add(modelWrap);
@@ -266,6 +318,9 @@ sealed class ReportForm : Form
         _endDate.ValueChanged += (_, _) => OnDateChanged();
         _syncBtn.Click += (_, _) => _ = SyncAsync(true);
         _exportBtn.Click += (_, _) => ExportCsv();
+        _pageSize.SelectedIndexChanged += (_, _) => OnPageSizeChanged();
+        _prevPage.Click += (_, _) => GoPage(_pageIndex - 1);
+        _nextPage.Click += (_, _) => GoPage(_pageIndex + 1);
         Shown += (_, _) => _ = SyncAsync(false);
         ResumeLayout(false);
         UiChrome.Apply(this);
@@ -310,6 +365,12 @@ sealed class ReportForm : Form
             cap.Width = TextRenderer.MeasureText(cap.Text, Font).Width + 4;
         }
         UiChrome.Equalize(dpi, _syncBtn, _exportBtn);
+        _pageBar.Height = UiLayout.ScalePx(FormTone.ButtonMinHeight + 12, dpi);
+        _pageBar.MinimumSize = new Size(0, _pageBar.Height);
+        _pageSize.Width = UiLayout.ScalePx(84, dpi);
+        _pageSizeLabel.Height = fieldH;
+        _pageSizeLabel.Width = TextRenderer.MeasureText(_pageSizeLabel.Text, Font).Width + 4;
+        UiChrome.Equalize(dpi, _prevPage, _nextPage);
         _kpi.ValuePt = wide ? 13f : 12f;
         _kpi.ItemGap = wide ? 40 : 28;
 
@@ -775,6 +836,7 @@ sealed class ReportForm : Form
     async Task RenderAsync()
     {
         var gen = ++_renderGen;
+        _pageIndex = 0;
         var filter = CurrentFilter();
         var all = _all;
         var spend = _state().Spend;
@@ -890,10 +952,7 @@ sealed class ReportForm : Form
             userCol.Visible = _state().IsTeam;
         if (_grid.Columns["account"] is { } accountCol)
             accountCol.Visible = _accounts.Count > 1;
-        if (_grid.RowCount != _detailEvents.Count)
-            _grid.RowCount = _detailEvents.Count;
-        else
-            _grid.Invalidate();
+        ApplyPaging();
         var empty = StatusText.FormatReportFilterEmpty(_all.Count);
         _detailsLabel.Text = _all.Count == 0 || report.Events.Count > 0 || empty.Length == 0
             ? "明细"
@@ -905,6 +964,60 @@ sealed class ReportForm : Form
         PlaceSplitter();
     }
 
+    /// <summary>「每页」下拉换算成条数；「全部」用一个覆盖整表的跨度。</summary>
+    int PageSize()
+    {
+        return _pageSize.SelectedIndex switch
+        {
+            1 => 100,
+            2 => 200,
+            3 => 500,
+            4 => int.MaxValue,
+            _ => 50,
+        };
+    }
+
+    void OnPageSizeChanged()
+    {
+        if (!_ready) return;
+        _pageIndex = 0;
+        ApplyPaging();
+    }
+
+    void GoPage(int index)
+    {
+        if (!_ready) return;
+        _pageIndex = index;
+        ApplyPaging();
+    }
+
+    /// <summary>把过滤后的明细切成一页，虚拟表只认这页；分页条文案和按钮状态一起刷新。</summary>
+    void ApplyPaging()
+    {
+        var total = _detailEvents.Count;
+        var span = PageSize();
+        if (span == int.MaxValue) span = Math.Max(1, total);
+        var pages = total == 0 ? 1 : (int)((total + (long)span - 1) / span);
+        _pageIndex = Math.Clamp(_pageIndex, 0, pages - 1);
+        var start = _pageIndex * (long)span;
+        var count = total == 0 ? 0 : (int)Math.Min(span, total - start);
+        _pageEvents = count == 0
+            ? Array.Empty<UsageEvent>()
+            : _detailEvents.Skip((int)start).Take(count).ToArray();
+        if (_grid.RowCount != count) _grid.RowCount = count;
+        _grid.ClearSelection();
+        if (count > 0)
+        {
+            try { _grid.FirstDisplayedScrollingRowIndex = 0; }
+            catch (InvalidOperationException) { }
+        }
+        _grid.Invalidate();
+        _pageInfo.Text = $"第 {_pageIndex + 1} / {pages} 页 · 共 {total:N0} 条";
+        _prevPage.Enabled = _pageIndex > 0;
+        _nextPage.Enabled = _pageIndex < pages - 1;
+        _pageSize.Enabled = total > 0;
+    }
+
     void ApplyColumnSizing(int dpi)
     {
         FitFill(_models, dpi, ModelMinWidths, null);
@@ -913,8 +1026,8 @@ sealed class ReportForm : Form
 
     string DetailSample(DataGridViewColumn col, int row)
     {
-        if ((uint)row >= (uint)_detailEvents.Count) return "";
-        var ev = _detailEvents[row];
+        if ((uint)row >= (uint)_pageEvents.Count) return "";
+        var ev = _pageEvents[row];
         return col.Name switch
         {
             "date" => UsageEvents.FormatTime(ev.TimestampMs),
@@ -957,7 +1070,7 @@ sealed class ReportForm : Form
                 ? UiLayout.ScalePx(minDesign[col.Index], dpi)
                 : UiLayout.ScalePx(48, dpi);
             var w = TextRenderer.MeasureText(col.HeaderText, headerFont, Size.Empty, flags).Width;
-            var take = sample is null ? Math.Min(32, grid.Rows.Count) : Math.Min(32, _detailEvents.Count);
+            var take = sample is null ? Math.Min(32, grid.Rows.Count) : Math.Min(32, _pageEvents.Count);
             for (var r = 0; r < take; r++)
             {
                 var text = sample is null
@@ -1020,9 +1133,9 @@ sealed class ReportForm : Form
 
     void OnDetailCellValue(object? sender, DataGridViewCellValueEventArgs e)
     {
-        if ((uint)e.RowIndex >= (uint)_detailEvents.Count) return;
+        if ((uint)e.RowIndex >= (uint)_pageEvents.Count) return;
         if (e.ColumnIndex < 0 || e.ColumnIndex >= _grid.Columns.Count) return;
-        var ev = _detailEvents[e.RowIndex];
+        var ev = _pageEvents[e.RowIndex];
         e.Value = _grid.Columns[e.ColumnIndex].Name switch
         {
             "date" => UsageEvents.FormatTime(ev.TimestampMs),

@@ -25,6 +25,10 @@ final class ReportStore: ObservableObject {
     @Published var cloud = ""
     @Published var chartHourly = false
     @Published var hiddenChartModels: Set<String> = []
+    /// 明细分页（与 Windows 一致）：默认每页 50 条，0 表示「全部」。
+    @Published var pageSize = 50
+    @Published var pageIndex = 0
+    static let pageSizes = [50, 100, 200, 500, 0]
     @Published var status = ""
     @Published var syncing = false
     @Published var events: [UsageEvent] = []
@@ -86,6 +90,7 @@ final class ReportStore: ObservableObject {
             start: normalized.start,
             end: normalized.end
         )
+        pageIndex = 0
     }
 
     var report: UsageReport {
@@ -112,6 +117,44 @@ final class ReportStore: ObservableObject {
         }
     }
 
+    var pageCount: Int {
+        let total = report.events.count
+        guard total > 0 else { return 1 }
+        let span = pageSize > 0 ? pageSize : total
+        return (total + span - 1) / span
+    }
+
+    var safePageIndex: Int { min(max(0, pageIndex), pageCount - 1) }
+
+    var pageInfoText: String {
+        let total = report.events.count
+        return "第 \(safePageIndex + 1) / \(pageCount) 页 · 共 \(ReportStore.countText(total)) 条"
+    }
+
+    /// 明细表只渲染当前页，几千条时不用把整表塞给 Table。
+    var pagedEvents: [UsageEvent] {
+        let rows = report.events
+        guard !rows.isEmpty else { return [] }
+        let span = pageSize > 0 ? pageSize : rows.count
+        let start = safePageIndex * span
+        guard start < rows.count else { return [] }
+        return Array(rows[start..<min(start + span, rows.count)])
+    }
+
+    func goPage(_ index: Int) {
+        pageIndex = min(max(index, 0), pageCount - 1)
+    }
+
+    private static let countFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        return formatter
+    }()
+
+    static func countText(_ value: Int) -> String {
+        countFormatter.string(from: NSNumber(value: value)) ?? "\(value)"
+    }
+
     func loadCache() {
         accountChoices = app.config.cursorAccounts.map { AccountChoice(id: $0.id, label: $0.displayLabel) }
         if !accountFilter.isEmpty && !accountChoices.contains(where: { $0.id == accountFilter }) {
@@ -130,6 +173,7 @@ final class ReportStore: ObservableObject {
         events = merged
         eventLabels = labels
         refreshModelNames()
+        pageIndex = 0
     }
 
     /// 当前要展示/同步的账号：全部，或下拉里挑的那一个。
@@ -303,6 +347,11 @@ struct ReportRootView: View {
         .onChange(of: store.endEnabled) { _ in store.persistDates() }
         .onChange(of: store.startDate) { _ in store.persistDates() }
         .onChange(of: store.endDate) { _ in store.persistDates() }
+        .onChange(of: store.kind) { _ in store.pageIndex = 0 }
+        .onChange(of: store.category) { _ in store.pageIndex = 0 }
+        .onChange(of: store.model) { _ in store.pageIndex = 0 }
+        .onChange(of: store.cloud) { _ in store.pageIndex = 0 }
+        .onChange(of: store.pageSize) { _ in store.pageIndex = 0 }
     }
 
     var weeklyPlan: some View {
@@ -488,7 +537,7 @@ struct ReportRootView: View {
             // 只有一个账号时不必占一列（Windows 也是这么处理的）；条件列要 macOS 14.4，
             // 这里用两套 Table 分支，部署目标仍是 13。
             if store.showAccountColumn {
-                Table(store.report.events) {
+                Table(store.pagedEvents) {
                     TableColumn("日期 (本地时间)") { ev in Text(UsageEvents.formatTime(ev.timestampMs)) }
                     TableColumn("账号") { ev in Text(store.eventLabels[ev.id] ?? "") }
                     TableColumn("用户") { ev in Text(ev.userEmail) }
@@ -500,7 +549,7 @@ struct ReportRootView: View {
                     TableColumn("云端") { ev in Text(ev.isHeadless ? "是" : "否") }
                 }
             } else {
-                Table(store.report.events) {
+                Table(store.pagedEvents) {
                     TableColumn("日期 (本地时间)") { ev in Text(UsageEvents.formatTime(ev.timestampMs)) }
                     TableColumn("用户") { ev in Text(ev.userEmail) }
                     TableColumn("类型") { ev in Text(UsageEvents.kindLabel(ev.kind)) }
@@ -511,7 +560,34 @@ struct ReportRootView: View {
                     TableColumn("云端") { ev in Text(ev.isHeadless ? "是" : "否") }
                 }
             }
+            pager
         }
+    }
+
+    var pager: some View {
+        HStack(spacing: 10) {
+            Spacer(minLength: 0)
+            Text("每页")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Picker("每页", selection: $store.pageSize) {
+                ForEach(ReportStore.pageSizes, id: \.self) { size in
+                    Text(size > 0 ? "\(size)" : "全部").tag(size)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(width: 78)
+            Text(store.pageInfoText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            Button("上一页") { store.goPage(store.safePageIndex - 1) }
+                .disabled(store.safePageIndex <= 0)
+            Button("下一页") { store.goPage(store.safePageIndex + 1) }
+                .disabled(store.safePageIndex >= store.pageCount - 1)
+        }
+        .padding(.top, 2)
     }
 }
 
