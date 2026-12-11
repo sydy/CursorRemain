@@ -38,7 +38,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\CursorTokenCore\CursorTokenCore.csproj" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <!-- 运行时也要读同一份 .ico：ExtractAssociatedIcon 取回来的图标在 225% 缩放下任务栏只画得出灰块 -->
     <EmbeddedResource Include="..\..\assets\app_icon.ico" LogicalName="CursorRemain.app_icon.ico" />
   </ItemGroup>
