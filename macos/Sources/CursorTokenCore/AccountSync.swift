@@ -196,10 +196,10 @@ public enum AccountSync {
     public static let nonceLen = 12
     public static let tagLen = 16
     public static let syncUsageHistoryDays = 21
-    public static let syncUsageEventDays = 21
+    public static let syncUsageEventDays = 120
     public static let syncPlaintextBudget = 360_000
-    /// 服务器保存明细（/v1/store）上限 8MB，但弱网下 2MB+ 上传容易超时；上传前裁剪到约 900KB。
-    public static let syncStorePlaintextBudget = 900_000
+    /// 服务器保存明细（/v1/store）上限 8MB，但弱网下 2MB+ 上传容易超时；上传前裁剪到约 4MB（完整覆盖当前月明细）。
+    public static let syncStorePlaintextBudget = 4_000_000
     public static let syncCompressMinBytes = 2048
     public static let settingsFieldKeys = [
         "refresh_interval_minutes",

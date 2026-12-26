@@ -93,10 +93,10 @@ public static class AccountSync
     public const int NonceLen = 12;
     public const int TagLen = 16;
     public const int SyncUsageHistoryDays = 21;
-    public const int SyncUsageEventDays = 21;
+    public const int SyncUsageEventDays = 120;
     public const int SyncPlaintextBudget = 360_000;
-    /// <summary>服务器保存明细（/v1/store）上限 8MB，但弱网下 2MB+ 上传容易超时；上传前裁剪到约 900KB。</summary>
-    public const int SyncStorePlaintextBudget = 900_000;
+    /// <summary>服务器保存明细（/v1/store）上限 8MB，但弱网下 2MB+ 上传容易超时；上传前裁剪到约 4MB（完整覆盖当前月明细）。</summary>
+    public const int SyncStorePlaintextBudget = 4_000_000;
     public const int SyncCompressMinBytes = 2048;
     public static readonly string[] SettingsFieldKeys =
     [
