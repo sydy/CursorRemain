@@ -17,7 +17,7 @@
   const CURSOR_SORT_KEYS = new Set(["date", "account", "user", "kind", "model", "tokens", "cost", "cny", "cloud"]);
   const DOUBAO_SORT_KEYS = new Set(["date", "account", "type", "model", "title", "source", "cost"]);
   const CURSOR_TREND_KEYS = new Set(["cny", "tokens", "count"]);
-  const DOUBAO_TREND_KEYS = new Set(["points", "count"]);
+  const DOUBAO_TREND_KEYS = new Set(["points", "tokens", "count"]);
   const CURSOR_KIND_LABELS = { included: "套餐内", free: "免费", on_demand: "按需" };
   const CURSOR_CATEGORY_LABELS = { first_party: "First-party", api: "API", grok_bot: "Grok Bot" };
   const CURSOR_CLOUD_LABELS = { local: "本机", cloud: "云端 Agent" };
@@ -191,6 +191,7 @@
     doubaoFilterBadge: $("#doubao-filter-badge"),
     doubaoKpi: $("#doubao-kpi"),
     doubaoMeta: $("#doubao-meta-line"),
+    doubaoEstimateNote: $("#doubao-estimate-note"),
     doubaoTrendSummary: $("#doubao-trend-summary"),
     doubaoTrendHint: $("#doubao-trend-hint"),
     doubaoTrendMetrics: $("#doubao-trend-metrics"),
@@ -1240,7 +1241,7 @@
       return;
     }
     const parts = state.view === "doubao"
-      ? ["Web 版", "豆包明细来自云同步快照（最多保留约 120 天）· 消耗积分按「消耗」列数值汇总"]
+      ? ["Web 版", "豆包明细来自云同步快照（最多保留约 120 天）· 消耗积分按「消耗」列数值汇总 · Token 为对话积分参考估算"]
       : ["Web 版", "数据来自云同步快照（最多保留约 120 天）"];
     if (fetchedMs) parts.push("拉取于 " + R.formatTime(fetchedMs));
     parts.push("同步与账号管理仍在桌面端");
@@ -1382,6 +1383,16 @@
         formatAvg: (v) => (Math.round(v * 10) / 10).toLocaleString("en-US") + " 次",
         tipExtra: (row) => `消耗 ${R.formatPointsUnit(Number(row.points) || 0)} · 免费 ${Number(row.freeCount) || 0} 次`,
         emptyText: "当前筛选暂无豆包使用记录",
+      };
+    }
+    if (metric === "tokens") {
+      return {
+        metric: "tokens", label: "≈ Token（估）", axisKind: "tokens",
+        value: (row) => Number(row.estimatedTokens) || 0,
+        formatValue: (v) => R.formatTokenCount(v) + " Token",
+        formatAvg: (v) => R.formatTokenCount(v) + " Token",
+        tipExtra: (row) => `对话 ${Number(row.chatCount) || 0} 次（免费 ${Number(row.chatFreeCount) || 0} 次）· 对话积分 ${R.formatPoints(Number(row.chatPoints) || 0)}`,
+        emptyText: "当前筛选暂无对话积分可折算（图片/视频不参与 Token 估算）",
       };
     }
     return {
@@ -1872,9 +1883,9 @@
         : "点模型名可筛选明细";
     }
     el.doubaoModelsHead.innerHTML =
-      '<tr><th>模型</th><th class="num">消耗积分</th><th class="num">次数</th><th class="num">免费次数</th><th class="num">节省积分</th><th class="num">占比</th></tr>';
+      '<tr><th>模型</th><th class="num">消耗积分</th><th class="num" title="仅对话模型按参考口径估算">≈ Token（估）</th><th class="num">次数</th><th class="num">免费次数</th><th class="num">节省积分</th><th class="num">占比</th></tr>';
     if (!report.models.length) {
-      el.doubaoModelsBody.innerHTML = '<tr><td colspan="6" class="empty-row">当前筛选没有豆包消耗</td></tr>';
+      el.doubaoModelsBody.innerHTML = '<tr><td colspan="7" class="empty-row">当前筛选没有豆包消耗</td></tr>';
       return;
     }
     el.doubaoModelsBody.innerHTML = report.models.map((row) => {
@@ -1884,6 +1895,7 @@
         "<tr>" +
         `<td><button type="button" class="model-link${active}" data-model="${escapeHtml(row.name)}">${escapeHtml(row.name)}</button></td>` +
         `<td class="num">${row.points > 0 ? escapeHtml(R.formatPoints(row.points)) : "—"}</td>` +
+        `<td class="num" title="${row.estimatedTokens > 0 ? "按对话积分参考估算" : "图片/视频或零积分不参与 Token 估算"}">${row.estimatedTokens > 0 ? escapeHtml(R.formatTokenCount(row.estimatedTokens)) : "—"}</td>` +
         `<td class="num">${row.count}</td>` +
         `<td class="num">${row.freeCount > 0 ? row.freeCount : "—"}</td>` +
         `<td class="num">${row.savedPoints > 0 ? escapeHtml(R.formatPoints(row.savedPoints)) : "—"}</td>` +
@@ -1913,18 +1925,29 @@
     const counts = report.counts;
     const paidCount = records.filter((rec) => Number(rec.points) > 0).length;
 
+    const est = report.tokenEstimate || R.DOUBAO_TOKEN_ESTIMATE;
+    const tokensPerPointText = Math.round(Number(est.tokensPerPoint) || 0).toLocaleString("en-US");
     const cells = [
       ["消耗积分", R.formatPoints(report.totalPoints), `${paidCount} 次计费`],
+      ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), `仅对话 · ${tokensPerPointText} Token/积分`],
       ["节省积分", R.formatPoints(report.savedPoints), `免费 ${report.freeCount} 次`],
-      ["使用记录", report.eventCount.toLocaleString("en-US"), ""],
       ["对话", counts.chat.toLocaleString("en-US"), ""],
       ["图片生成", counts.image.toLocaleString("en-US"), ""],
       ["视频生成", counts.video.toLocaleString("en-US"), ""],
     ];
     renderKpiCells(el.doubaoKpi, cells);
+    if (el.doubaoEstimateNote) {
+      const blended = Number(est.blendedCnyPerMillion || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+      const ratio = Math.round((Number(est.inputShare) || 0) * 100);
+      el.doubaoEstimateNote.textContent =
+        `≈ Token 为参考估算，不是真实 Token 用量：按标准套餐 ${est.planPoints.toLocaleString("en-US")} 积分 ≈ ¥${est.planCny}、` +
+        `${est.model} 输入 ¥${est.inputCnyPerMillion} / 输出 ¥${est.outputCnyPerMillion}（每百万 Token，输入:输出 = ${est.inputOutputRatio}，混合 ¥${blended}/百万）折算；` +
+        `仅对话计入（输入占 ${ratio}%），图片、视频及免费记录不计入。`;
+    }
 
     const metaParts = [];
     metaParts.push(`模型 ${report.modelsCount} 个`);
+    metaParts.push(`使用记录 ${report.eventCount.toLocaleString("en-US")} 条`);
     if (report.sources.length) metaParts.push(report.sources.map((row) => `${row.name} ${row.count}`).join(" · "));
     if (report.latestMs) metaParts.push(`最近记录 ${R.formatTime(report.latestMs)}`);
     if (state.doubaoRecords.length) metaParts.push(`本地缓存 ${state.doubaoRecords.length.toLocaleString("en-US")} 条（保留约 120 天）`);
@@ -2003,7 +2026,7 @@
     const cur = state.doubaoCurrent;
     if (!cur || !cur.records.length) return;
     const includeAccount = state.doubaoAccounts.length > 1;
-    const header = ["时间(本地时间)", "类型", "模型", "内容", "额度来源", "额度来源编码", "消耗", "消耗积分", "节省积分", "原价", "折扣"];
+    const header = ["时间(本地时间)", "类型", "模型", "内容", "额度来源", "额度来源编码", "消耗", "消耗积分", "估算Token", "节省积分", "原价", "折扣"];
     if (includeAccount) header.unshift("账号");
     const lines = [header.map(doubaoCsvCell).join(",")];
     for (const rec of cur.records) {
@@ -2016,6 +2039,7 @@
         rec.source_code,
         rec.cost_text,
         (Number(rec.points) || 0).toFixed(2),
+        rec.kind === "chat" && Number(rec.points) > 0 ? String(R.estimateDoubaoChatTokens(rec.points)) : "",
         (Number(rec.saved_points) || 0).toFixed(2),
         rec.original_cost_text,
         rec.discount_text,

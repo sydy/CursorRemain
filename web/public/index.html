@@ -273,6 +273,7 @@
 
         <section class="kpi-grid doubao-kpi-grid" id="doubao-kpi" aria-label="豆包使用汇总"></section>
         <div class="meta-line" id="doubao-meta-line"></div>
+        <p class="estimate-note" id="doubao-estimate-note"></p>
 
         <section class="card trend-card" aria-label="豆包每日使用走势">
           <div class="card-head trend-head">
@@ -284,6 +285,7 @@
               <span id="doubao-trend-hint" class="hint">点柱条筛选当日</span>
               <div class="segmented" id="doubao-trend-metrics" role="group" aria-label="豆包走势指标">
                 <button type="button" class="seg-btn active" data-metric="points" aria-pressed="true">消耗积分</button>
+                <button type="button" class="seg-btn" data-metric="tokens" aria-pressed="false">Token（估）</button>
                 <button type="button" class="seg-btn" data-metric="count" aria-pressed="false">使用次数</button>
               </div>
             </div>

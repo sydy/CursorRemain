@@ -79,6 +79,42 @@
 
   /* ---------- 豆包消耗积分与日报聚合 ---------- */
 
+  /*
+   * 豆包 Token 参考估算口径（不是官方真实 Token 用量）：
+   * - 标准套餐参考价：9,000 积分/月 ≈ ¥68，即 ¥68/9000 每积分；
+   * - 参考模型 Doubao-Seed-2.2-turbo：输入 ¥3/百万 Token、输出 ¥15/百万 Token；
+   * - 按输入:输出 = 4:1 混合估算，混合单价 = (4×3 + 1×15) / 5 = ¥5.4/百万 Token；
+   * - 仅「对话」记录参与估算，图片生成、视频生成不折算 Token。
+   */
+  const DOUBAO_TOKEN_ESTIMATE = (() => {
+    const planPoints = 9000;
+    const planCny = 68;
+    const inputCnyPerMillion = 3;
+    const outputCnyPerMillion = 15;
+    const inputShare = 0.8;
+    const blendedCnyPerMillion = Math.round((inputShare * inputCnyPerMillion + (1 - inputShare) * outputCnyPerMillion) * 1_000_000) / 1_000_000;
+    const cnyPerPoint = planCny / planPoints;
+    return {
+      model: "Doubao-Seed-2.2-turbo",
+      planPoints,
+      planCny,
+      inputCnyPerMillion,
+      outputCnyPerMillion,
+      inputShare,
+      inputOutputRatio: "4:1",
+      blendedCnyPerMillion,
+      cnyPerPoint,
+      tokensPerPoint: (cnyPerPoint / blendedCnyPerMillion) * 1_000_000,
+      note: "参考估算，非真实 Token 用量",
+    };
+  })();
+
+  function estimateDoubaoChatTokens(points) {
+    const n = Number(points);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.round(n * DOUBAO_TOKEN_ESTIMATE.tokensPerPoint);
+  }
+
   /* 豆包明细的 cost_text 可能是 "29.09"、"12 积分" 这样的数值文本，也可能是 "免费" */
   function parsePointsValue(value) {
     if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : 0;
@@ -138,6 +174,7 @@
     const modelMap = new Map();
     const sourceMap = new Map();
     let totalPoints = 0;
+    let chatPoints = 0;
     let savedPoints = 0;
     let freeCount = 0;
     let latestMs = 0;
@@ -146,25 +183,33 @@
       const rec = list[i] || {};
       const info = doubaoCost(rec);
       const kind = normalizeDoubaoKind(rec.kind, rec.model);
+      const isChat = kind === "chat";
       const ts = Number(rec.timestamp_ms) || 0;
       const model = rec.model && String(rec.model).trim() ? String(rec.model).trim() : "—";
       const source = String(rec.source_name || "").trim() || String(rec.source_code || "").trim() || "未知来源";
       totalPoints += info.consumed;
+      if (isChat) chatPoints += info.consumed;
       savedPoints += info.saved;
       if (info.free) freeCount++;
       if (ts > latestMs) latestMs = ts;
       counts[kind] += 1;
 
       const day = eventDate(ts);
-      const drow = dailyMap.get(day) || { date: day, points: 0, count: 0, freeCount: 0, savedPoints: 0 };
+      const drow = dailyMap.get(day) || { date: day, points: 0, chatPoints: 0, count: 0, chatCount: 0, freeCount: 0, chatFreeCount: 0, savedPoints: 0 };
       drow.points += info.consumed;
+      if (isChat) {
+        drow.chatPoints += info.consumed;
+        drow.chatCount += 1;
+        if (info.free) drow.chatFreeCount += 1;
+      }
       drow.count += 1;
       if (info.free) drow.freeCount += 1;
       drow.savedPoints += info.saved;
       dailyMap.set(day, drow);
 
-      const mrow = modelMap.get(model) || { name: model, points: 0, count: 0, freeCount: 0, savedPoints: 0 };
+      const mrow = modelMap.get(model) || { name: model, points: 0, chatPoints: 0, count: 0, freeCount: 0, savedPoints: 0 };
       mrow.points += info.consumed;
+      if (isChat) mrow.chatPoints += info.consumed;
       mrow.count += 1;
       if (info.free) mrow.freeCount += 1;
       mrow.savedPoints += info.saved;
@@ -180,12 +225,19 @@
 
     const models = Array.from(modelMap.values())
       .sort((a, b) => b.points - a.points || b.count - a.count || a.name.localeCompare(b.name, "zh-CN"))
-      .map((row) => Object.assign({}, row, { share: totalPoints > 0 ? row.points / totalPoints : 0 }));
+      .map((row) => Object.assign({}, row, {
+        estimatedTokens: estimateDoubaoChatTokens(row.chatPoints),
+        share: totalPoints > 0 ? row.points / totalPoints : 0,
+      }));
     const sources = Array.from(sourceMap.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh-CN"));
-    const daily = Array.from(dailyMap.values()).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    const daily = Array.from(dailyMap.values())
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+      .map((row) => Object.assign({}, row, { estimatedTokens: estimateDoubaoChatTokens(row.chatPoints) }));
     return {
       eventCount: list.length,
       totalPoints,
+      chatPoints,
+      estimatedTokens: estimateDoubaoChatTokens(chatPoints),
       savedPoints,
       freeCount,
       counts,
@@ -194,6 +246,7 @@
       daily,
       latestMs,
       modelsCount: models.length,
+      tokenEstimate: DOUBAO_TOKEN_ESTIMATE,
     };
   }
 
@@ -663,6 +716,8 @@
     doubaoCost,
     formatPoints,
     formatPointsUnit,
+    DOUBAO_TOKEN_ESTIMATE,
+    estimateDoubaoChatTokens,
     normalizeDoubaoKind,
     buildDoubaoReport,
     fillDailySeries,

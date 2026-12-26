@@ -1,7 +1,7 @@
 # Cursor 余量 · 用量明细 Web 版
 
 把桌面端「用量报表」里的**查看明细**搬到 Web 页面里管理：Cursor 与豆包两个页签、筛选条件持久化、KPI、模型汇总、每日使用走势、明细表和导出 CSV。
-只读，Cursor 计算口径与 Rust `core`（`build_report` / `cny_by_id` / `usage_events_csv_full`）对齐；豆包按明细的 `cost_text` 汇总消耗积分，免费记录按原价统计节省积分。同步与账号管理仍在桌面端。
+只读，Cursor 计算口径与 Rust `core`（`build_report` / `cny_by_id` / `usage_events_csv_full`）对齐；豆包按明细的 `cost_text` 汇总消耗积分，免费记录按原价统计节省积分；另按统一参考口径估算豆包对话 Token 用量（见下文，非真实 Token 数据）。同步与账号管理仍在桌面端。
 
 线上地址：<https://remain.harker.cn>（独立二级域名，不与其它服务共用）
 
@@ -55,6 +55,7 @@ python3 server.py --host 127.0.0.1 --port 18090 --sync-url http://127.0.0.1:8010
 - 实付分摊总额 ¥14.034507716049387（Rust）vs ¥14.034507716049383（JS），仅浮点末位差异；
 - CSV 表头 `日期(本地时间),用户,类型,模型,Token,费用,实付,折扣,云端Agent`（多账号时前缀 `账号,`），UTF-8 BOM + CRLF；
 - 日期按固定东八区展示；`free` 实付显示 `—`、明细费用显示 `免费`，模型表实付/折扣 `<= 0` 显示 `—`。
+- 豆包「≈ Token 用量（估）」为参考估算，不是真实 Token 数据：按标准套餐 `9,000 积分 ≈ ¥68` 折算单积分价值，再按参考模型 `Doubao-Seed-2.2-turbo`（输入 ¥3/百万 Token、输出 ¥15/百万 Token，输入:输出 = 4:1）的混合单价 `¥5.4/百万 Token` 折算，约 `1,399 Token/积分`；仅「对话」记录计入，图片生成、视频生成、免费记录不计入。该指标会出现在豆包 KPI、模型表、每日走势的「Token（估）」指标和导出 CSV 的「估算Token」列。
 
 ## 服务器部署（remain.harker.cn）
 
