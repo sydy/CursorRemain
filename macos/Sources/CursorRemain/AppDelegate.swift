@@ -95,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store.openSettings()
         case .report:
             store.openReport()
+        case .webReport:
+            store.openWebReport()
         }
     }
 
@@ -105,5 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             userInfo: [InstanceIpc.actionKey: action.rawValue],
             deliverImmediately: true
         )
+        // 留出一点时间让已运行实例的 main runloop 收到通知，避免本进程立刻退出把通知丢掉。
+        Thread.sleep(forTimeInterval: 0.2)
     }
 }

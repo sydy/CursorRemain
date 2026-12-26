@@ -4,8 +4,12 @@
 
   const R = window.CRReport;
   const $ = (sel) => document.querySelector(sel);
+  // 桌面端（WKWebView / WebView2）会注入 window.CRDesktop；线上浏览器模式没有这个对象
+  const bridge = window.CRDesktop && window.CRDesktop.isDesktop ? window.CRDesktop : null;
+  const DESKTOP = Boolean(bridge);
 
   const el = {
+    loadingView: $("#loading-view"),
     loginView: $("#login-view"),
     appView: $("#app-view"),
     loginForm: $("#login-form"),
@@ -14,8 +18,10 @@
     loginError: $("#login-error"),
     loginBtn: $("#login-btn"),
 
+    brandSub: $("#brand-sub"),
     syncStamp: $("#sync-stamp"),
     userEmail: $("#user-email"),
+    syncBtn: $("#sync-btn"),
     logoutBtn: $("#logout-btn"),
     banner: $("#banner"),
 
@@ -64,6 +70,9 @@
     sort: { key: "date", dir: "desc" },
     modelNames: [],
     current: null,
+    desktop: false,
+    syncing: false,
+    exportingCount: 0,
   };
 
   /* ---------- 小工具 ---------- */
@@ -120,7 +129,14 @@
     el.loginError.textContent = "";
   }
 
+  function showLoading() {
+    if (el.loadingView) el.loadingView.classList.remove("hidden");
+    el.loginView.classList.add("hidden");
+    el.appView.classList.add("hidden");
+  }
+
   function showLogin() {
+    if (el.loadingView) el.loadingView.classList.add("hidden");
     el.appView.classList.add("hidden");
     el.loginView.classList.remove("hidden");
     setTimeout(() => { try { el.loginEmail.focus(); } catch (err) { /* ignore */ } }, 30);
@@ -166,8 +182,10 @@
 
   /* ---------- 数据装载 ---------- */
 
-  function enterApp(snap) {
+  function enterApp(snap, preserveView) {
+    const keepView = Boolean(preserveView && state.snap);
     state.snap = snap;
+    state.desktop = Boolean(snap.desktop);
     state.accounts = (snap.accounts || []).filter((acc) => acc && acc.id);
     state.activeAccountId = snap.active_account_id || (state.accounts[0] && state.accounts[0].id) || "";
 
@@ -189,26 +207,43 @@
       '<option value="all">全部账号</option>' +
       state.accounts.map((acc) => `<option value="${escapeHtml(acc.id)}">${escapeHtml(acc.label || acc.id)}</option>`).join("");
 
-    el.logoutBtn.classList.toggle("hidden", snap.storage === "local");
-    el.userEmail.textContent = snap.storage === "local" ? "本地演示" : snap.email || "";
-    // 手机端默认收起筛选，先看 KPI 与明细；桌面端默认展开
-    el.filterBox.open = !(window.matchMedia && window.matchMedia("(max-width: 760px)").matches);
+    el.logoutBtn.classList.toggle("hidden", state.desktop || snap.storage === "local");
+    el.syncBtn.classList.toggle("hidden", !state.desktop);
+    el.userEmail.textContent = state.desktop
+      ? snap.email || "桌面端"
+      : snap.storage === "local"
+        ? "本地演示"
+        : snap.email || "";
 
-    resetFiltersToUi();
+    if (keepView) {
+      // 同步完推送新快照时保留筛选/排序/搜索，只校验选项是否还有效
+      if (state.filters.account !== "all" && !state.accounts.some((acc) => acc.id === state.filters.account)) {
+        state.filters.account = "all";
+      }
+      el.fAccount.value = state.filters.account;
+      rebuildModelOptions();
+    } else {
+      // 手机端默认收起筛选，先看 KPI 与明细；桌面端默认展开
+      el.filterBox.open = !(window.matchMedia && window.matchMedia("(max-width: 760px)").matches);
+      resetFiltersToUi();
+    }
 
     // 顶部提示
     let banner = "";
     if (snap.storage === "envelope") {
       banner = "当前云同步是端到端加密信封模式，服务器读不到明细。请到桌面端设置里把「服务器保存明细」打开后再刷新。";
     } else if (!state.accounts.length) {
-      banner = "云端还没有账号数据，先在桌面端完成一次云同步。";
+      banner = "还没有可查看的 Cursor 账号，先在桌面端添加账号。";
     } else if (!state.allEvents.length) {
-      banner = "云端快照里还没有用量明细，先在桌面端「设置 → 云同步」同步一次。";
+      banner = state.desktop
+        ? "本机还没有用量明细，点右上角「同步」拉取一次。"
+        : "云端快照里还没有用量明细，先在桌面端「设置 → 云同步」同步一次。";
     }
     el.banner.textContent = banner;
     el.banner.classList.toggle("hidden", !banner);
 
     renderHeader();
+    if (el.loadingView) el.loadingView.classList.add("hidden");
     el.loginView.classList.add("hidden");
     el.appView.classList.remove("hidden");
     render();
@@ -365,6 +400,11 @@
     if (!snap) return;
     const updatedMs = R.parseIsoMs(snap.updated_at);
     const fetchedMs = R.parseIsoMs(snap.fetched_at);
+    if (state.desktop) {
+      el.syncStamp.textContent = fetchedMs ? "本机数据 · " + R.formatTime(fetchedMs) : "本机数据";
+      el.footNote.textContent = "桌面端内嵌视图 · 数据来自本机明细缓存（保留 120 天）· 用量图与账号对比在「用量报表」窗口";
+      return;
+    }
     if (snap.storage === "local") {
       el.syncStamp.textContent = fetchedMs ? "本地数据 · " + R.formatTime(fetchedMs) : "本地数据";
     } else {
@@ -513,16 +553,49 @@
     const label = selected ? selected.label || selected.id : "all";
     const day = R.eventDate(Date.now()).replace(/-/g, "");
     const csv = R.eventsToCsv(cur.events, cur.report.usdCnyRate, includeAccount);
+    const filename = R.exportFilename(label, day);
+    if (bridge) {
+      state.exportingCount = cur.events.length;
+      bridge.send({ type: "export_csv", filename, content: csv });
+      return;
+    }
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = R.exportFilename(label, day);
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     toast(`已导出 ${cur.events.length.toLocaleString("en-US")} 条明细`);
+  }
+
+  /* ---------- 桌面端桥接（原生注入 window.CRDesktop） ---------- */
+
+  function onDesktopSnapshot(snapshot) {
+    if (!snapshot || typeof snapshot !== "object") return;
+    enterApp(snapshot, Boolean(state.snap));
+  }
+
+  function onDesktopSyncState(syncing) {
+    state.syncing = Boolean(syncing);
+    if (!el.syncBtn) return;
+    el.syncBtn.disabled = state.syncing;
+    el.syncBtn.textContent = state.syncing ? "同步中…" : "同步";
+  }
+
+  function onDesktopNotify(message) {
+    if (message) toast(String(message));
+  }
+
+  function onDesktopExportResult(ok, message) {
+    if (ok) {
+      toast(`已导出 ${Number(state.exportingCount || 0).toLocaleString("en-US")} 条明细`);
+    } else {
+      toast(message ? String(message) : "已取消导出");
+    }
+    state.exportingCount = 0;
   }
 
   /* ---------- 事件绑定 ---------- */
@@ -603,12 +676,33 @@
     });
 
     el.exportBtn.addEventListener("click", exportCsv);
+
+    if (el.syncBtn) {
+      el.syncBtn.addEventListener("click", () => {
+        if (!bridge || state.syncing) return;
+        onDesktopSyncState(true);
+        bridge.send({ type: "sync" });
+      });
+    }
   }
 
   /* ---------- 启动 ---------- */
 
   async function boot() {
     bindEvents();
+    if (DESKTOP) {
+      if (el.brandSub) el.brandSub.textContent = "Cursor 余量 · 桌面端";
+      showLoading();
+      window.CRWeb = {
+        setSnapshot: onDesktopSnapshot,
+        setSyncState: onDesktopSyncState,
+        notify: onDesktopNotify,
+        exportResult: onDesktopExportResult,
+      };
+      bridge.send({ type: "ready" });
+      return;
+    }
+    showLoading();
     try {
       const snap = await api("/api/snapshot");
       enterApp(snap);

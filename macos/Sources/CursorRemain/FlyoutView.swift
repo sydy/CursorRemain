@@ -555,6 +555,10 @@ struct FlyoutView: View {
                 FlyoutWindowController.shared.close()
                 store.openReport()
             }
+            toolButton("明细", "list.bullet.rectangle") {
+                FlyoutWindowController.shared.close()
+                store.openWebReport()
+            }
             toolButton("对比", "tablecells") {
                 FlyoutWindowController.shared.close()
                 store.openCompare()

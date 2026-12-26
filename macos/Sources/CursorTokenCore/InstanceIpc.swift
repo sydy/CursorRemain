@@ -9,12 +9,14 @@ public enum InstanceIpc {
     public enum Action: String, Equatable, Sendable {
         case settings
         case report
+        case webReport
     }
 
     public static func launchAction(from arguments: [String]) -> Action? {
         func has(_ flag: String) -> Bool {
             arguments.contains { $0.compare(flag, options: .caseInsensitive) == .orderedSame }
         }
+        if has("--web-report") { return .webReport }
         if has("--report") { return .report }
         if has("--settings") { return .settings }
         return nil

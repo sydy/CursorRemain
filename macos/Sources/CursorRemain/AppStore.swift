@@ -116,6 +116,11 @@ final class AppStore: ObservableObject {
         CompareWindowController.shared.show(app: self)
     }
 
+    func openWebReport() {
+        FlyoutWindowController.shared.close()
+        WebReportWindowController.shared.show(app: self)
+    }
+
     func persistReportRange(accountId: String, start: String, end: String) {
         config = ConfigStore.update(from: settingsDirectory) { live in
             _ = live.setReportRange(accountId, start: start, end: end)
@@ -157,6 +162,7 @@ final class AppStore: ObservableObject {
         enqueueReconcile(refresh: false)
         CompareWindowController.shared.reloadIfVisible()
         ReportWindowController.shared.reloadIfVisible()
+        WebReportWindowController.shared.reloadIfVisible()
         objectWillChange.send()
     }
 
@@ -183,6 +189,7 @@ final class AppStore: ObservableObject {
         FlyoutWindowController.shared.applyAppearance(config.colorMode)
         ReportWindowController.shared.applyAppearance(config.colorMode)
         CompareWindowController.shared.applyAppearance(config.colorMode)
+        WebReportWindowController.shared.applyAppearance(config.colorMode)
     }
 
     func copySummary() {

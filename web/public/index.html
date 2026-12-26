@@ -10,6 +10,24 @@
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
+  <!-- 加载态（桌面端等待快照或线上首屏加载时显示） -->
+  <div id="loading-view" class="login-wrap">
+    <div class="card login-card loading-card">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="20" height="20" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+            <circle cx="20" cy="20" r="12" stroke-dasharray="58 76"></circle>
+          </svg>
+        </div>
+        <div>
+          <h1>Cursor 余量</h1>
+          <div class="sub">用量明细</div>
+        </div>
+      </div>
+      <p class="loading-text">正在载入用量明细…</p>
+    </div>
+  </div>
+
   <!-- 登录页（线上模式未登录时显示） -->
   <div id="login-view" class="login-wrap hidden">
     <form id="login-form" class="card login-card" autocomplete="on">
@@ -48,12 +66,13 @@
         </div>
         <div>
           <h1>用量明细</h1>
-          <div class="sub">Cursor 余量 · Web 原型</div>
+          <div class="sub" id="brand-sub">Cursor 余量 · Web 原型</div>
         </div>
       </div>
       <div class="top-right">
         <span id="sync-stamp" class="stamp"></span>
         <span id="user-email" class="email"></span>
+        <button id="sync-btn" class="btn small hidden" type="button">同步</button>
         <button id="logout-btn" class="btn ghost small hidden" type="button">退出</button>
       </div>
     </header>
