@@ -96,6 +96,19 @@
     return cents > 0 ? formatUsdCents(cents) : "—";
   }
 
+  /* Cursor 会记录一些 0 Token、0 费用、无任何 token 明细的空事件，不产生消耗，展示时隐藏 */
+  function isZeroUsageEvent(ev) {
+    if (!ev) return false;
+    const total = Number(ev.tokens) || 0;
+    const parts =
+      (Number(ev.input_tokens) || 0) +
+      (Number(ev.output_tokens) || 0) +
+      (Number(ev.cache_read_tokens) || 0) +
+      (Number(ev.cache_write_tokens) || 0);
+    if (total > 0 || parts > 0) return false;
+    return costCents(ev) <= 0;
+  }
+
   function formatCsvCost(ev) {
     const cents = costCents(ev);
     const kind = String(ev.kind || "");
@@ -315,9 +328,9 @@
     const toMs = endStartMs === null ? null : endStartMs + MS_DAY;
     const fromMs = startMs;
 
-    const split = cnyById(events, spend, allocation, nowMs);
+    const split = cnyById(events.filter((ev) => !isZeroUsageEvent(ev)), spend, allocation, nowMs);
     const rate = split.rate;
-    const selected = [];
+    const matched = [];
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
       if (kind && String(ev.kind || "").toLowerCase() !== kind) continue;
@@ -331,7 +344,13 @@
       const ts = Number(ev.timestamp_ms) || 0;
       if (fromMs !== null && ts < fromMs) continue;
       if (toMs !== null && ts >= toMs) continue;
-      selected.push(ev);
+      matched.push(ev);
+    }
+    const selected = [];
+    let hiddenZeroCount = 0;
+    for (let i = 0; i < matched.length; i++) {
+      if (isZeroUsageEvent(matched[i])) hiddenZeroCount++;
+      else selected.push(matched[i]);
     }
     selected.sort((a, b) => (Number(b.timestamp_ms) || 0) - (Number(a.timestamp_ms) || 0));
 
@@ -390,6 +409,7 @@
 
     return {
       eventCount: outEvents.length,
+      hiddenZeroCount,
       totalTokens,
       totalCents,
       hasCost,
@@ -492,6 +512,7 @@
     formatDiscount,
     formatDetailCost,
     formatCsvCost,
+    isZeroUsageEvent,
     formatTime,
     eventDate,
     dateStartMs,

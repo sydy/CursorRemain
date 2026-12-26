@@ -704,7 +704,10 @@
       "</tr>";
 
     el.detailCount.textContent = `共 ${report.eventCount.toLocaleString("en-US")} 条`;
-    el.detailHint.textContent = activeFilterCount() > 0 ? "已按条件筛选" : "点表头可排序";
+    let detailHint = activeFilterCount() > 0 ? "已按条件筛选" : "点表头可排序";
+    const hiddenZero = Number(report.hiddenZeroCount) || 0;
+    if (hiddenZero > 0) detailHint += ` · 已隐藏 ${hiddenZero.toLocaleString("en-US")} 条零消耗记录`;
+    el.detailHint.textContent = detailHint;
     el.exportBtn.disabled = events.length === 0;
 
     if (!events.length) {
