@@ -113,6 +113,7 @@
     loadingView: $("#loading-view"),
     loginView: $("#login-view"),
     appView: $("#app-view"),
+    themeSwitch: $("#theme-switch"),
     loginForm: $("#login-form"),
     loginEmail: $("#login-email"),
     loginPassword: $("#login-password"),
@@ -1490,6 +1491,32 @@
     state.exportingCount = 0;
   }
 
+  /* ---------- 主题切换 ---------- */
+
+  function syncThemeSwitch() {
+    if (!el.themeSwitch || !window.CRTheme) return;
+    const pref = window.CRTheme.get();
+    el.themeSwitch.querySelectorAll("[data-theme-choice]").forEach((btn) => {
+      const active = btn.getAttribute("data-theme-choice") === pref;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+  }
+
+  function initThemeSwitch() {
+    if (!window.CRTheme) return;
+    syncThemeSwitch();
+    window.addEventListener("cr:themechange", syncThemeSwitch);
+    if (!el.themeSwitch) return;
+    el.themeSwitch.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-theme-choice]");
+      if (!btn) return;
+      const choice = btn.getAttribute("data-theme-choice");
+      if (choice !== "light" && choice !== "dark" && choice !== "auto") return;
+      window.CRTheme.set(choice);
+    });
+  }
+
   /* ---------- 事件绑定 ---------- */
 
   function bindEvents() {
@@ -1703,6 +1730,7 @@
   /* ---------- 启动 ---------- */
 
   async function boot() {
+    initThemeSwitch();
     bindEvents();
     if (DESKTOP) {
       if (el.brandSub) el.brandSub.textContent = "Cursor 余量 · 桌面端";

@@ -11,7 +11,8 @@
 web/
 ├── public/
 │   ├── index.html     页面骨架（登录页 + 主视图）
-│   ├── style.css      亮/暗色与响应式样式
+│   ├── theme.js       主题初始化：默认亮色，支持暗色与跟随系统
+│   ├── style.css      亮/暗色模板与响应式样式
 │   ├── report.js      纯函数：报表聚合 / 人民币分摊 / 格式化 / CSV（浏览器与 Node 共用）
 │   └── app.js         页面逻辑：登录、筛选、排序、模型下钻、导出
 ├── server.py          服务端（Python 标准库，无第三方依赖）
@@ -43,6 +44,7 @@ python3 server.py --host 127.0.0.1 --port 18090 --sync-url http://127.0.0.1:8010
 - 也接受 `Authorization: Bearer <token>`（用于接口排查与自动测试）。
 - 云同步快照随桌面端同步（客户端最多上传近 120 天明细），因此 Web 上能看到的时间范围以快照为准。
 - 筛选条件、搜索、排序、当前页签和走势指标保存在浏览器 `localStorage`（文件/受限环境下用 `window.name` 兜底）；首次打开与点「重置」默认东八区当前自然月。
+- 页签栏右侧可切换外观模板：默认「亮色」，可切换「暗色」或「自动（跟随系统）」；选择保存在 `localStorage` 的 `cursorremain.theme.v1`，加载样式前由 `theme.js` 写入 `data-theme`，首屏不闪烁。
 
 ### 与桌面端口径对齐
 
