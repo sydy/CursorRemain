@@ -60,4 +60,28 @@ public class WebTokenTests
             try { Directory.Delete(dir, true); } catch { }
         }
     }
+
+    /// <summary>重新登录把新网页会话写进已有账号：只换 WebToken，session token 保留，失效标记要清掉。</summary>
+    [Fact]
+    public void SetWebTokenReusesExistingAccount()
+    {
+        var session = Jwt("auth0|user_01RELOGIN", "session");
+        var oldWeb = Jwt("auth0|user_01RELOGIN", "web");
+        var newWeb = Jwt("auth0|user_01RELOGIN", "web2");
+        var cfg = new AppConfig();
+        var (acc, _) = cfg.UpsertAccount(session, webToken: oldWeb);
+        cfg.ApplySnapshot(acc.Id, error: "Token 已过期或无效", authFailed: true);
+
+        Assert.True(cfg.SetWebToken(acc.Id, newWeb));
+        var same = Assert.Single(cfg.Accounts);
+        Assert.Equal(acc.Id, same.Id);
+        Assert.Equal(newWeb, same.WebToken);
+        Assert.Equal(Token.Normalize(session), same.Token);   // 写回客户端用的 session 不能被顶掉
+        Assert.False(same.AuthFailed);
+        Assert.Equal("", same.LastError);
+
+        Assert.False(cfg.SetWebToken("auth0|user_missing", newWeb));
+        Assert.False(cfg.SetWebToken(acc.Id, "  "));
+        Assert.Single(cfg.Accounts);
+    }
 }

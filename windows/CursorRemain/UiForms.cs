@@ -261,7 +261,13 @@ sealed class SettingsForm : Form
         _accountEditor = new AccountEditorPanel(_kindRow, _channelRow, _actualCnyRow, _startRow, _durationRow, _endAtRow);
         _accountEditor.RenameClicked += (_, _) => RenameSelected();
         _accountEditor.DeleteClicked += (_, _) => DeleteSelected();
-        _accountEditor.ReloginClicked += (_, _) => ReloginDoubao();
+        _accountEditor.ReloginClicked += (_, _) =>
+        {
+            // 豆包走自己的 Cookie 登录；Cursor 账号（token 失效时才有这个入口）重新拿网页会话。
+            var selected = _selectedId.Length == 0 ? null : _cfg.Accounts.FirstOrDefault(a => a.Id == _selectedId);
+            if (selected is { IsDoubao: true }) ReloginDoubao();
+            else ReloginCursorAccount();
+        };
         _accountHeading.Margin = Padding.Empty;
         _accountMeta.Margin = new Padding(10, 5, 0, 0);
         _accountHeader = new AccountHeaderRow(_accountHeading, _accountMeta, _accountCheck, _addToggle);
@@ -1195,6 +1201,35 @@ sealed class SettingsForm : Form
         NotifySaved();
     }
 
+    /// <summary>Cursor 账号 token 失效后的重新登录：优先把新的网页会话写回这个账号，额度与明细立刻恢复。</summary>
+    void ReloginCursorAccount()
+    {
+        var acc = _selectedId.Length == 0 ? null : _cfg.Accounts.FirstOrDefault(a => a.Id == _selectedId);
+        if (acc is null || !acc.IsCursor)
+        {
+            MessageBox.Show(this, "请先在列表里选中要重新登录的 Cursor 账号。", "重新登录");
+            return;
+        }
+        LoginCursorAccount(acc.Id, acc.DisplayLabel);
+    }
+
+    void LoginCursorAccount(string targetId, string label)
+    {
+        if (_importing) return;
+        var uuid = Guid.NewGuid().ToString("D");
+        var verifier = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var url = CursorPasswordLogin.LoginDeepUrl(uuid, verifier);
+        if (url.Length == 0)
+        {
+            _status.Text = "无法打开登录窗口";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_loginProfileId)) _loginProfileId = Guid.NewGuid().ToString("D");
+        _status.Text = $"在弹窗里登录「{label}」，完成后会自动更新这个账号";
+        _ = OpenIsolatedLogin(url, uuid, verifier, targetId);
+    }
+
     void ReloginDoubao()
     {
         var acc = DoubaoTarget();
@@ -1669,7 +1704,7 @@ sealed class SettingsForm : Form
         _ = OpenIsolatedLogin(url, uuid, verifier);
     }
 
-    async Task OpenIsolatedLogin(string url, string uuid, string verifier)
+    async Task OpenIsolatedLogin(string url, string uuid, string verifier, string? targetId = null)
     {
         if (_importing) return;
         _importing = true;
@@ -1685,28 +1720,79 @@ sealed class SettingsForm : Form
             _loginProfileId = "";
             LoginProfileStore.Bind("", dlg.Token, profileId);
             _importing = false;
-            await StoreImportedToken(dlg.Token);
+            await StoreImportedToken(dlg.Token, targetId);
         }
         finally { _importing = false; }
     }
 
-    async Task StoreImportedToken(string token)
+    async Task StoreImportedToken(string token, string? targetId = null)
     {
         if (_importing) return;
         _importing = true;
         try
         {
+            // 网页登录拿到的是 type=web 会话：它只用来查额度和明细，不能顶掉写回客户端的 session token。
+            var web = Token.JwtType(token) == "web" ? token : null;
+            if (!string.IsNullOrEmpty(targetId))
+            {
+                var target = _cfg.Accounts.FirstOrDefault(a => a.Id == targetId && a.IsCursor);
+                var tokenAccountId = Token.SafeAccountId(token);
+                if (target is not null && tokenAccountId.Length > 0 && tokenAccountId != target.Id)
+                {
+                    var keep = MessageBox.Show(this,
+                        $"登录的是另一个账号（{tokenAccountId}），不是「{target.DisplayLabel}」。\r\n\r\n要把它作为新账号添加吗？",
+                        "重新登录", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (keep != DialogResult.Yes)
+                    {
+                        if (!IsDisposed) _status.Text = "已取消，账号没变";
+                        return;
+                    }
+                    target = null;
+                }
+                if (target is not null)
+                {
+                    if (web is not null)
+                    {
+                        _cfg.SetWebToken(target.Id, web);
+                        try
+                        {
+                            var fresh = await new CursorClient().FetchUsageSummary(web);
+                            _cfg.ApplySnapshot(target.Id, fresh.MembershipType, fresh.RemainingPercent, "",
+                                AccountSync.NowIso(), authFailed: false);
+                        }
+                        catch
+                        {
+                            // 拉不到也先把会话留下，下一轮定时刷新再试。
+                        }
+                        NotifySaved();
+                        Persist(false);
+                        if (!IsDisposed)
+                        {
+                            FillAccountRows();
+                            _status.Text = $"已更新「{target.DisplayLabel}」的登录，额度与明细即可恢复";
+                        }
+                        return;
+                    }
+                    _cfg.UpsertAccount(token, activate: false);
+                    NotifySaved();
+                    Persist(false);
+                    if (!IsDisposed)
+                    {
+                        FillAccountRows();
+                        _status.Text = $"已更新「{target.DisplayLabel}」的 Token";
+                    }
+                    return;
+                }
+            }
             try
             {
                 var snap = await new CursorClient().FetchUsageSummary(token);
-                // 网页登录拿到的是 type=web 会话，本身就是查额度用的凭证，直接双存。
-                var web = Token.JwtType(token) == "web" ? token : null;
                 var (acc, _) = _cfg.UpsertAccount(token, membershipType: snap.MembershipType, remaining: snap.RemainingPercent, webToken: web, activate: true);
                 _cfg.SetActiveAccount(acc.Id);
             }
             catch
             {
-                var (acc, _) = _cfg.UpsertAccount(token, webToken: Token.JwtType(token) == "web" ? token : null, activate: true);
+                var (acc, _) = _cfg.UpsertAccount(token, webToken: web, activate: true);
                 _cfg.SetActiveAccount(acc.Id);
             }
             NotifySaved();
