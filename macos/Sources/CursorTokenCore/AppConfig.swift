@@ -97,6 +97,13 @@ public enum AppPaths {
         return root.appendingPathComponent("usage_history.\(Token.safeAccountId(aid)).jsonl")
     }
 
+    public static func doubaoUsagePath(accountId: String?, in directory: URL? = nil) -> URL {
+        let root = directory ?? configDirectory()
+        var aid = Token.safeAccountId((accountId ?? "").trimmingCharacters(in: .whitespaces))
+        if aid.isEmpty { aid = "account" }
+        return root.appendingPathComponent("doubao_usage.\(aid).json")
+    }
+
     public static func usageEventsPath(accountId: String?, teamScope: Bool, in directory: URL? = nil) -> URL {
         let root = directory ?? configDirectory()
         var aid = Token.safeAccountId((accountId ?? "").trimmingCharacters(in: .whitespaces))

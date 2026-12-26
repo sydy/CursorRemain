@@ -871,3 +871,93 @@ fn csv_prepends_account_column_when_events_carry_labels() {
     let mut plain_lines = plain.trim_start_matches('\u{feff}').lines();
     assert_eq!(plain_lines.next().unwrap(), cursor_core::events::CSV_HEADER);
 }
+
+#[test]
+fn doubao_usage_timeline_parses_records_and_errors() {
+    for case in fixture("doubao_usage_cases.json").as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let category = case["category"].as_i64().unwrap_or(3);
+        let got = cursor_core::doubao::parse_usage_timeline(&case["payload"], category);
+        match name {
+            "chat_and_image_entries" => {
+                assert_eq!(got["ok"].as_bool(), Some(true), "{name}");
+                assert_eq!(got["has_more"].as_bool(), Some(true), "{name}");
+                assert_eq!(got["next_cursor"].as_str(), Some("v4.next-page"), "{name}");
+                let entries = got["entries"].as_array().unwrap();
+                assert_eq!(entries.len(), 2, "entry_type != 1 且没有 usage 的分隔项应被忽略");
+                let chat = &entries[0];
+                assert_eq!(chat["model"].as_str(), Some("DeepSeek V4.1 Flash"));
+                assert_eq!(chat["title"].as_str(), Some("帮我把 这段文字 润色一下"));
+                assert_eq!(chat["kind"].as_str(), Some("chat"));
+                assert_eq!(chat["source_name"].as_str(), Some("豆包订阅"));
+                assert_eq!(chat["cost_text"].as_str(), Some("免费"));
+                assert_eq!(chat["discount_text"].as_str(), Some("小额免费"));
+                assert_eq!(chat["category"].as_i64(), Some(7));
+                let image = &entries[1];
+                assert_eq!(image["model"].as_str(), Some("Seedream 5.5"));
+                assert_eq!(image["kind"].as_str(), Some("image"));
+                assert_eq!(image["source_code"].as_str(), Some("doubao_activity_reward_quota"));
+                assert_eq!(image["source_name"].as_str(), Some("活动赠送"));
+                assert_eq!(image["cost_text"].as_str(), Some("28.07"));
+            }
+            "login_expired" => {
+                assert_eq!(got["ok"].as_bool(), Some(false), "{name}");
+                assert_eq!(got["auth_error"].as_bool(), Some(true), "{name}");
+                assert_eq!(got["code"].as_i64(), Some(710012001), "{name}");
+            }
+            "empty_entries" => {
+                assert_eq!(got["ok"].as_bool(), Some(true), "{name}");
+                assert!(got["entries"].as_array().unwrap().is_empty());
+            }
+            "invalid_payload" => {
+                assert_eq!(got["ok"].as_bool(), Some(false), "{name}");
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn doubao_usage_merge_dedupes_and_prunes() {
+    let old = serde_json::json!({
+        "id": "a", "timestamp_ms": 1000i64, "model": "Seedream 5.5", "title": "旧标题", "kind": "image",
+        "source_code": "s", "source_name": "活动赠送", "cost_text": "1", "category": 7
+    });
+    let incoming = serde_json::json!({
+        "id": "a", "timestamp_ms": 1000i64, "model": "Seedream 5.5", "title": "新标题", "kind": "image",
+        "source_code": "s", "source_name": "活动赠送", "cost_text": "1", "category": 7
+    });
+    let mut expired = old.clone();
+    expired["id"] = serde_json::json!("b");
+    expired["timestamp_ms"] = serde_json::json!(999i64);
+    let mut fresh = old.clone();
+    fresh["id"] = serde_json::json!("c");
+    fresh["timestamp_ms"] = serde_json::json!(2000i64);
+    let merged = cursor_core::doubao::merge_usage_records(&[old, expired], &[incoming, fresh], 1000, 10);
+    assert_eq!(merged.len(), 2);
+    assert_eq!(merged[0]["id"].as_str(), Some("c"));
+    assert_eq!(merged[1]["id"].as_str(), Some("a"));
+    assert_eq!(merged[1]["title"].as_str(), Some("旧标题"), "同一 id 保留已有记录，空字段才由新记录补齐");
+}
+
+#[test]
+fn doubao_usage_snapshot_merge_keeps_records_from_both_sides() {
+    let record = |id: &str, ts: i64| serde_json::json!({
+        "id": id, "timestamp_ms": ts, "model": "Seedream 5.5", "title": "测试图片", "kind": "image",
+        "source_code": "doubao_activity_reward_quota", "source_name": "活动赠送", "cost_text": "2.5", "category": 7
+    });
+    let local = serde_json::json!({
+        "doubao_usage": [{"account_id": "doubao_1", "label": "我的豆包", "records": [record("r2", 2000)]}]
+    });
+    let remote = serde_json::json!({
+        "doubao_usage": [{"account_id": "doubao_1", "label": "", "records": [record("r1", 1000)]}]
+    });
+    let merged = cursor_core::sync::merge_snapshots(&local, &remote);
+    let rows = merged["doubao_usage"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["label"].as_str(), Some("我的豆包"));
+    let records = rows[0]["records"].as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["id"].as_str(), Some("r2"));
+    assert_eq!(records[1]["id"].as_str(), Some("r1"));
+}

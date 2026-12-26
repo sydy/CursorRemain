@@ -168,10 +168,11 @@ final class ReportStore: ObservableObject {
         hiddenChartModels = []
     }
 
-    func sync() async {
+    func sync(forceDoubao: Bool = false) async {
         if syncing { return }
         if isWeeklyPlan {
             status = ""
+            await app.refreshDoubaoUsageNow(force: forceDoubao)
             return
         }
         let targets = selectedAccounts
@@ -180,6 +181,7 @@ final class ReportStore: ObservableObject {
         }
         if targets.isEmpty || tokens.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) {
             loadCache()
+            await app.refreshDoubaoUsageNow(force: forceDoubao)
             status = StatusText.formatReportSyncResult(count: events.count, fetched: 0, stamp: "", hasToken: false)
             return
         }
@@ -221,6 +223,7 @@ final class ReportStore: ObservableObject {
         }
         loadCache()
         if let firstError, fetched == 0 {
+            await app.refreshDoubaoUsageNow(force: forceDoubao)
             status = StatusText.formatReportSyncError(firstError)
             return
         }
@@ -231,6 +234,7 @@ final class ReportStore: ObservableObject {
             f.dateFormat = "HH:mm:ss"
             return f.string(from: Date())
         }()
+        await app.refreshDoubaoUsageNow(force: forceDoubao)
         status = StatusText.formatReportSyncResult(
             count: events.count,
             fetched: fetched,

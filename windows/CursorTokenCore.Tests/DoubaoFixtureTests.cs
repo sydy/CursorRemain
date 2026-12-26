@@ -181,4 +181,134 @@ public class DoubaoFixtureTests
         Assert.Empty(cfg.DoubaoAccounts);
         Assert.False(cfg.DeletedAccounts.Any(d => d.Id == acc.Id));
     }
+
+    [Fact]
+    public void UsageTimelineCases()
+    {
+        foreach (var cse in Load("doubao_usage_cases.json").EnumerateArray())
+        {
+            var name = Text(cse, "name");
+            var category = (int)Num(cse, "category");
+            var parsed = RustCore.Call("parse_doubao_usage_timeline", new
+            {
+                payload = cse.GetProperty("payload").Clone(),
+                category,
+            });
+            if (name == "chat_and_image_entries")
+            {
+                Assert.True(Flag(parsed, "ok"), name);
+                Assert.True(Flag(parsed, "has_more"), name);
+                Assert.Equal("v4.next-page", Text(parsed, "next_cursor"));
+                var entries = parsed.GetProperty("entries").EnumerateArray().ToList();
+                Assert.Equal(2, entries.Count);
+                var chat = entries[0];
+                Assert.Equal("D1#chat-1", Text(chat, "id"));
+                Assert.Equal("chat", Text(chat, "kind"));
+                Assert.Equal("帮我把 这段文字 润色一下", Text(chat, "title"));
+                Assert.Equal("豆包订阅", Text(chat, "source_name"));
+                Assert.Equal("task_order_free", Text(chat, "source_code"));
+                Assert.Equal("免费", Text(chat, "cost_text"));
+                var image = entries[1];
+                Assert.Equal("image", Text(image, "kind"));
+                Assert.Equal("Seedream 5.5", Text(image, "model"));
+                Assert.Equal(7, (int)Num(image, "category"));
+                Assert.Equal("活动赠送", Text(image, "source_name"));
+                Assert.Equal("28.07", Text(image, "cost_text"));
+            }
+            else if (name == "login_expired")
+            {
+                Assert.False(Flag(parsed, "ok"), name);
+                Assert.True(Flag(parsed, "auth_error"), name);
+            }
+            else if (name == "empty_entries")
+            {
+                Assert.True(Flag(parsed, "ok"), name);
+                Assert.Empty(parsed.GetProperty("entries").EnumerateArray());
+            }
+            else
+            {
+                Assert.False(Flag(parsed, "ok"), name);
+            }
+        }
+    }
+
+    [Fact]
+    public void UsageDetailsSupportsSyncEnvelopeAndMerge()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cremain-doubao-usage-" + Guid.NewGuid().ToString("N"));
+        var dir2 = Path.Combine(Path.GetTempPath(), "cremain-doubao-usage-b-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var cfg = new AppConfig();
+            var (acc, _) = cfg.UpsertDoubaoAccount("sessionid=abc123; uid_tt=87654321", membershipType: "高级", remaining: 80);
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var incoming = new List<DoubaoUsageRecord>
+            {
+                new() { Id = "img-1", TimestampMs = now - 60_000, Model = "Seedream 5.5", Title = "生成一张蓝色图标",
+                    Kind = "image", SourceCode = "activity", SourceName = "活动赠送", CostText = "28.07", Category = 7 },
+                new() { Id = "chat-1", TimestampMs = now - 120_000, Model = "DeepSeek V4.1 Flash", Title = "润色文字",
+                    Kind = "chat", SourceCode = "task_order_free", SourceName = "豆包订阅", CostText = "0.5",
+                    OriginalCostText = "12.95", DiscountText = "小额免费", Category = 3 },
+            };
+            Assert.True(DoubaoUsageStore.MergeIntoFile(incoming, acc.Id, dir, now));
+            Assert.Equal(2, DoubaoUsageStore.Load(acc.Id, dir).Count);
+            // 重复合并不改变文件与返回值。
+            Assert.False(DoubaoUsageStore.MergeIntoFile(incoming, acc.Id, dir, now));
+
+            var snap = AccountSync.SnapshotFromConfig(cfg, dir);
+            Assert.Empty(snap.Accounts);
+            Assert.NotNull(snap.DoubaoUsage);
+            Assert.Single(snap.DoubaoUsage!);
+            Assert.Equal(2, snap.DoubaoUsage![0].Records.Count);
+            Assert.Equal(2, AccountSync.UsageRecordCount(snap));
+            Assert.Contains("doubao_usage", AccountSync.CanonicalJson(snap), StringComparison.Ordinal);
+            Assert.False(string.IsNullOrEmpty(AccountSync.SnapshotIdentity(snap)));
+
+            var envelope = AccountSync.EncryptEnvelope(snap, "a-very-long-sync-passphrase-123");
+            Assert.Equal(AccountSync.FormatV2, envelope["format"]);
+            using var envDoc = JsonDocument.Parse(JsonSerializer.Serialize(envelope));
+            var remote = AccountSync.DecryptEnvelope(envDoc.RootElement, "a-very-long-sync-passphrase-123");
+            Assert.Single(remote.DoubaoUsage!);
+            Assert.Equal("Seedream 5.5", remote.DoubaoUsage![0].Records.Single(r => r.Id == "img-1").Model);
+            Assert.Equal("image", remote.DoubaoUsage![0].Records.Single(r => r.Id == "img-1").Kind);
+
+            var merged = AccountSync.MergeSnapshots(snap, remote);
+            Assert.Single(merged.DoubaoUsage!);
+            Assert.Equal(2, merged.DoubaoUsage![0].Records.Count);
+
+            var cfg2 = new AppConfig();
+            var (_, _) = cfg2.UpsertDoubaoAccount("sessionid=abc123; uid_tt=87654321", membershipType: "高级", remaining: 80);
+            Assert.True(AccountSync.ApplySnapshotToConfig(cfg2, remote, dir2));
+            Assert.Equal(2, DoubaoUsageStore.Load(acc.Id, dir2).Count);
+        }
+        finally
+        {
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            try { if (Directory.Exists(dir2)) Directory.Delete(dir2, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void UsageDetailsTrimDropsOldestAndKeepsNewest()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var records = Enumerable.Range(0, 30).Select(i => new DoubaoUsageRecord
+        {
+            Id = $"r{i}",
+            TimestampMs = now - i * 60_000,
+            Model = "Seedream 5.5",
+            Title = "生成图片 " + i,
+            Kind = "image",
+            SourceName = "活动赠送",
+            CostText = "28.07",
+            Category = 7,
+        }).ToList();
+        var snap = new SyncSnapshot { DoubaoUsage = [new SyncDoubaoUsage { AccountId = "doubao_test", Label = "测试", Records = records }] };
+        var trimmed = AccountSync.TrimSnapshotForUpload(snap, budget: 3000);
+        Assert.NotNull(trimmed.DoubaoUsage);
+        var kept = trimmed.DoubaoUsage!.Sum(r => r.Records.Count);
+        Assert.InRange(kept, 1, 29);
+        Assert.Contains(trimmed.DoubaoUsage![0].Records, r => r.Id == "r0");
+        Assert.DoesNotContain(trimmed.DoubaoUsage![0].Records, r => r.Id == "r29");
+    }
 }

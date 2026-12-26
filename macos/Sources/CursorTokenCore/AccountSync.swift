@@ -133,6 +133,7 @@ public struct SyncSnapshot: Equatable, Sendable {
     public var deleted: [DeletedAccount]
     public var settings: SyncSettings?
     public var usage: [SyncUsage]?
+    public var doubaoUsage: [SyncDoubaoUsage]?
     public init(
         version: Int = 1,
         updatedAt: String = "",
@@ -142,7 +143,8 @@ public struct SyncSnapshot: Equatable, Sendable {
         accounts: [SyncAccount] = [],
         deleted: [DeletedAccount] = [],
         settings: SyncSettings? = nil,
-        usage: [SyncUsage]? = nil
+        usage: [SyncUsage]? = nil,
+        doubaoUsage: [SyncDoubaoUsage]? = nil
     ) {
         self.version = version
         self.updatedAt = updatedAt
@@ -153,6 +155,7 @@ public struct SyncSnapshot: Equatable, Sendable {
         self.deleted = deleted
         self.settings = settings
         self.usage = usage
+        self.doubaoUsage = doubaoUsage
     }
 }
 
@@ -195,6 +198,8 @@ public enum AccountSync {
     public static let syncUsageHistoryDays = 21
     public static let syncUsageEventDays = 21
     public static let syncPlaintextBudget = 360_000
+    /// 服务器保存明细（/v1/store）上限 8MB，但弱网下 2MB+ 上传容易超时；上传前裁剪到约 900KB。
+    public static let syncStorePlaintextBudget = 900_000
     public static let syncCompressMinBytes = 2048
     public static let settingsFieldKeys = [
         "refresh_interval_minutes",
@@ -475,7 +480,13 @@ public enum AccountSync {
     static func usageIdentity(_ usage: [SyncUsage]?) -> String {
         guard let usage else { return "" }
         return usage.sorted { $0.accountId < $1.accountId }.map { row in
-            let hist = row.history.sorted { $0.ts < $1.ts }.map { "\($0.ts):\($0.remaining):\($0.auto ?? -1):\($0.api ?? -1)" }.joined(separator: ",")
+            let hist = row.history.sorted { $0.ts < $1.ts }.map { p in
+                let ts = Int64((p.ts * 100).rounded())
+                let rem = Int64((p.remaining * 10000).rounded())
+                let auto = p.auto.map { String(Int64(($0 * 10000).rounded())) } ?? "-1"
+                let api = p.api.map { String(Int64(($0 * 10000).rounded())) } ?? "-1"
+                return "\(ts):\(rem):\(auto):\(api)"
+            }.joined(separator: ",")
             let events = row.events.map(\.id).sorted().joined(separator: ",")
             let team = row.teamEvents.map(\.id).sorted().joined(separator: ",")
             return "\(row.accountId)\n\(hist)\n\(events)\n\(team)"
@@ -596,7 +607,7 @@ public enum AccountSync {
         return "\(settings.refreshIntervalMinutes)\n\(settings.alertThresholds.map(String.init).joined(separator: ","))\n\(settings.notifyEnabled)\n\(settings.notifyExhaustionRisk)\n\(settings.trayDisplayMode)\n\(settings.monthlyPlanUsd)\n\(settings.usdCnyRate)"
     }
 
-    public static func snapshotFromConfig(_ cfg: AppConfig) -> SyncSnapshot {
+    public static func snapshotFromConfig(_ cfg: AppConfig, directory: URL? = nil) -> SyncSnapshot {
         var accounts: [SyncAccount] = []
         for acc in cfg.accounts {
             // 豆包账号本期不参与云同步：旧客户端不认识 provider，会把 Cookie
@@ -606,6 +617,7 @@ public enum AccountSync {
             if row.id.isEmpty || row.token.isEmpty { continue }
             accounts.append(row)
         }
+        let doubaoRows = DoubaoUsageStore.rows(config: cfg, directory: directory)
         return SyncSnapshot(
             updatedAt: cfg.syncLastAt,
             deviceId: cfg.syncDeviceId,
@@ -614,7 +626,8 @@ public enum AccountSync {
             accounts: accounts,
             deleted: sanitizeDeleted(cfg.deletedAccounts),
             settings: snapshotSettings(cfg),
-            usage: snapshotUsageFromFiles(accounts.map(\.id))
+            usage: snapshotUsageFromFiles(accounts.map(\.id), directory: directory),
+            doubaoUsage: doubaoRows.isEmpty ? nil : doubaoRows
         )
     }
 
@@ -623,7 +636,7 @@ public enum AccountSync {
             "\($0.id)\n\($0.label)\n\($0.email)\n\($0.password)\n\($0.token)\n\($0.membershipType)\n\($0.accountKind)\n\($0.tempStartAt)\n\($0.tempValidDays)\n\($0.tempValidHours)\n\($0.actualCny)\n\($0.channel)\n\($0.syncUpdatedAt)\n\($0.labelUpdatedAt)\n\($0.lastRemaining ?? -1)\n\($0.lastError)\n\($0.usageUpdatedAt)\n\($0.billingCycleStart)\n\($0.billingCycleEnd)"
         }.joined(separator: "|")
         let deleted = snap.deleted.sorted { $0.id < $1.id }.map { "\($0.id)\n\($0.deletedAt)" }.joined(separator: "|")
-        return "\(snap.activeAccountId)\n\(accounts)\n\(deleted)\n\(settingsIdentity(snap.settings))\n\(usageIdentity(snap.usage))"
+        return "\(snap.activeAccountId)\n\(accounts)\n\(deleted)\n\(settingsIdentity(snap.settings))\n\(usageIdentity(snap.usage))\n\(DoubaoUsageStore.identity(snap.doubaoUsage))"
     }
 
     public static func mergeSnapshots(_ local: SyncSnapshot, _ remote: SyncSnapshot) -> SyncSnapshot {
@@ -669,6 +682,13 @@ public enum AccountSync {
                     "team_events": row.teamEvents.map(eventPayload),
                 ]
             } as Any,
+            "doubao_usage": snap.doubaoUsage?.map { row in
+                [
+                    "account_id": row.accountId,
+                    "label": row.label,
+                    "records": row.records.map(\.dict),
+                ]
+            } as Any,
         ]
     }
 
@@ -704,7 +724,7 @@ public enum AccountSync {
     }
 
     @discardableResult
-    public static func applySnapshotToConfig(_ cfg: inout AppConfig, _ snap: SyncSnapshot) -> Bool {
+    public static func applySnapshotToConfig(_ cfg: inout AppConfig, _ snap: SyncSnapshot, directory: URL? = nil) -> Bool {
         let before = cfg.accounts.map { "\($0.id)\n\($0.token)\n\($0.label)\n\($0.labelUpdatedAt)\n\($0.email)\n\($0.password)\n\($0.membershipType)\n\($0.accountKind)\n\($0.tempStartAt)\n\($0.tempValidDays)\n\($0.tempValidHours)\n\($0.actualCny)\n\($0.channel)\n\($0.syncUpdatedAt)\n\($0.lastRemaining ?? -1)\n\($0.usageUpdatedAt)\n\($0.billingCycleStart)\n\($0.billingCycleEnd)" }.joined(separator: "|")
         let beforeSettings = settingsIdentity(snapshotSettings(cfg))
         var existing: [String: Account] = [:]
@@ -759,10 +779,12 @@ public enum AccountSync {
         else { cfg.activeAccountId = merged.first?.id ?? "" }
         applySettings(&cfg, snap.settings)
         cfg.activeAccountUpdatedAt = snap.activeAccountUpdatedAt
-        let usageChanged = applyUsageToFiles(snap.usage, keepIds: ids)
+        let usageChanged = applyUsageToFiles(snap.usage, keepIds: ids, directory: directory)
+        let doubaoIds = Set(cfg.accounts.filter(\.isDoubao).map(\.id))
+        let doubaoChanged = DoubaoUsageStore.applyToFiles(snap.doubaoUsage, knownIds: doubaoIds, directory: directory)
         cfg.syncLegacyFields()
         let after = cfg.accounts.map { "\($0.id)\n\($0.token)\n\($0.label)\n\($0.labelUpdatedAt)\n\($0.email)\n\($0.password)\n\($0.membershipType)\n\($0.accountKind)\n\($0.tempStartAt)\n\($0.tempValidDays)\n\($0.tempValidHours)\n\($0.actualCny)\n\($0.channel)\n\($0.syncUpdatedAt)\n\($0.lastRemaining ?? -1)\n\($0.usageUpdatedAt)\n\($0.billingCycleStart)\n\($0.billingCycleEnd)" }.joined(separator: "|")
-        return before != after || beforeSettings != settingsIdentity(snapshotSettings(cfg)) || usageChanged
+        return before != after || beforeSettings != settingsIdentity(snapshotSettings(cfg)) || usageChanged || doubaoChanged
     }
 
     /// Fold a finished sync back onto the config the user has open.
@@ -934,8 +956,22 @@ public enum AccountSync {
             }.joined(separator: ",")
             usage = ",\"usage\":[\(packed)]"
         }
+        var doubaoUsage = ""
+        if let rows = snap.doubaoUsage, !rows.isEmpty {
+            let packed = rows.sorted { $0.accountId < $1.accountId }.map { row -> String in
+                let records = row.records.sorted {
+                    $0.timestampMs != $1.timestampMs ? $0.timestampMs > $1.timestampMs : $0.id < $1.id
+                }.map { canonicalDoubaoRecord($0, q: q) }.joined(separator: ",")
+                return "{\"account_id\":\(q(row.accountId)),\"label\":\(q(row.label)),\"records\":[\(records)]}"
+            }.joined(separator: ",")
+            doubaoUsage = ",\"doubao_usage\":[\(packed)]"
+        }
         let activeAt = snap.activeAccountUpdatedAt.isEmpty ? "" : ",\"active_account_updated_at\":\(q(snap.activeAccountUpdatedAt))"
-        return "{\"accounts\":[\(accounts)],\"active_account_id\":\(q(snap.activeAccountId))\(activeAt),\"deleted\":[\(deleted)],\"device_id\":\(q(snap.deviceId))\(settings),\"updated_at\":\(q(snap.updatedAt))\(usage),\"version\":\(snap.version)}"
+        return "{\"accounts\":[\(accounts)],\"active_account_id\":\(q(snap.activeAccountId))\(activeAt),\"deleted\":[\(deleted)],\"device_id\":\(q(snap.deviceId))\(doubaoUsage)\(settings),\"updated_at\":\(q(snap.updatedAt))\(usage),\"version\":\(snap.version)}"
+    }
+
+    static func canonicalDoubaoRecord(_ r: DoubaoUsageRecord, q: (String) -> String) -> String {
+        "{\"category\":\(r.category),\"cost_text\":\(q(r.costText)),\"discount_text\":\(q(r.discountText)),\"id\":\(q(r.id)),\"kind\":\(q(r.kind)),\"model\":\(q(r.model)),\"original_cost_text\":\(q(r.originalCostText)),\"source_code\":\(q(r.sourceCode)),\"source_name\":\(q(r.sourceName)),\"timestamp_ms\":\(r.timestampMs),\"title\":\(q(r.title))}"
     }
 
     static func canonicalEvent(_ ev: UsageEvent, q: (String) -> String) -> String {
@@ -945,8 +981,9 @@ public enum AccountSync {
     }
 
     public static func usageRecordCount(_ snap: SyncSnapshot) -> Int {
-        guard let usage = snap.usage else { return 0 }
-        return usage.reduce(0) { $0 + $1.history.count + $1.events.count + $1.teamEvents.count }
+        let cursor = (snap.usage ?? []).reduce(0) { $0 + $1.history.count + $1.events.count + $1.teamEvents.count }
+        let doubao = (snap.doubaoUsage ?? []).reduce(0) { $0 + $1.records.count }
+        return cursor + doubao
     }
 
     public static func formatTrimNote(_ dropped: Int) -> String {
@@ -967,24 +1004,89 @@ public enum AccountSync {
     }
 
     public static func trimSnapshotForUpload(_ snap: SyncSnapshot, budget: Int = syncPlaintextBudget) -> SyncSnapshot {
-        guard let usage = snap.usage else { return snap }
-        let items = collectUsageTrimItems(usage)
         var clone = snap
-        clone.usage = rebuildUsage(items, keepNewest: items.count)
-        if canonicalJSON(clone).utf8.count <= budget { return clone }
-        var lo = 0
-        var hi = items.count
-        while lo < hi {
-            let mid = lo + (hi - lo + 1) / 2
-            clone = snap
-            clone.usage = rebuildUsage(items, keepNewest: mid)
-            if canonicalJSON(clone).utf8.count <= budget { lo = mid }
-            else { hi = mid - 1 }
+        // 先给豆包明细预留最多 40% 预算，避免 Cursor 事件把预算吃光后豆包记录被全部裁掉。
+        if let rows = snap.doubaoUsage, !rows.isEmpty {
+            let doubaoCap = max(0, budget * 2 / 5)
+            var probe = snap
+            probe.usage = nil
+            probe.doubaoUsage = rows
+            if canonicalJSON(probe).utf8.count > doubaoCap {
+                let all = collectDoubaoTrimItems(rows)
+                var lo = 0
+                var hi = all.count
+                while lo < hi {
+                    let mid = lo + (hi - lo + 1) / 2
+                    var test = snap
+                    test.usage = nil
+                    test.doubaoUsage = rebuildDoubaoRows(all, keepNewest: mid)
+                    if canonicalJSON(test).utf8.count <= doubaoCap { lo = mid }
+                    else { hi = mid - 1 }
+                }
+                clone.doubaoUsage = rebuildDoubaoRows(all, keepNewest: lo)
+            } else {
+                clone.doubaoUsage = rows
+            }
         }
-        clone = snap
-        clone.usage = rebuildUsage(items, keepNewest: lo)
-        if canonicalJSON(clone).utf8.count > budget { clone.usage = [] }
+        if let usage = snap.usage {
+            let items = collectUsageTrimItems(usage)
+            clone.usage = rebuildUsage(items, keepNewest: items.count)
+            if canonicalJSON(clone).utf8.count > budget {
+                var lo = 0
+                var hi = items.count
+                while lo < hi {
+                    let mid = lo + (hi - lo + 1) / 2
+                    var probe = clone
+                    probe.usage = rebuildUsage(items, keepNewest: mid)
+                    if canonicalJSON(probe).utf8.count <= budget { lo = mid }
+                    else { hi = mid - 1 }
+                }
+                clone.usage = rebuildUsage(items, keepNewest: lo)
+                if canonicalJSON(clone).utf8.count > budget { clone.usage = [] }
+            }
+        }
+        if canonicalJSON(clone).utf8.count > budget {
+            clone.doubaoUsage = []
+            clone.usage = []
+        }
         return clone
+    }
+
+    struct DoubaoTrimItem {
+        var accountId: String
+        var label: String
+        var record: DoubaoUsageRecord
+    }
+
+    static func collectDoubaoTrimItems(_ rows: [SyncDoubaoUsage]) -> [DoubaoTrimItem] {
+        var items: [DoubaoTrimItem] = []
+        for row in rows {
+            for rec in row.records {
+                items.append(DoubaoTrimItem(accountId: row.accountId, label: row.label, record: rec))
+            }
+        }
+        return items.sorted {
+            if $0.record.timestampMs != $1.record.timestampMs { return $0.record.timestampMs < $1.record.timestampMs }
+            if $0.accountId != $1.accountId { return $0.accountId < $1.accountId }
+            return $0.record.id < $1.record.id
+        }
+    }
+
+    static func rebuildDoubaoRows(_ items: [DoubaoTrimItem], keepNewest: Int) -> [SyncDoubaoUsage] {
+        let start = max(0, items.count - max(0, keepNewest))
+        if start >= items.count { return [] }
+        var grouped: [String: SyncDoubaoUsage] = [:]
+        for item in items[start...] {
+            var row = grouped[item.accountId] ?? SyncDoubaoUsage(accountId: item.accountId, label: item.label, records: [])
+            if row.label.isEmpty { row.label = item.label }
+            row.records.append(item.record)
+            grouped[item.accountId] = row
+        }
+        return grouped.values.sorted { $0.accountId < $1.accountId }.map { row in
+            var copy = row
+            copy.records.sort { $0.timestampMs != $1.timestampMs ? $0.timestampMs > $1.timestampMs : $0.id < $1.id }
+            return copy
+        }
     }
 
     struct UsageTrimItem {
@@ -1068,7 +1170,7 @@ public enum AccountSync {
         let sealed = try AES.GCM.seal(raw, using: key, nonce: AES.GCM.Nonce(data: nonceB))
         let blob = sealed.ciphertext + sealed.tag
         var envelope: [String: Any] = [
-            "format": toSeal.settings == nil && (toSeal.usage == nil || toSeal.usage?.isEmpty == true) ? format : formatV2,
+            "format": toSeal.settings == nil && (toSeal.usage == nil || toSeal.usage?.isEmpty == true) && (toSeal.doubaoUsage == nil || toSeal.doubaoUsage?.isEmpty == true) ? format : formatV2,
             "kdf": kdf,
             "iterations": iterations,
             "salt": saltB.base64EncodedString(),
@@ -1175,6 +1277,14 @@ public enum AccountSync {
                 usdCnyRate: num(rawSettings["usd_cny_rate"]) ?? UsageEvents.defaultUsdCnyRate,
                 fieldUpdatedAt: fields
             )
+        }
+        if let rawDoubao = raw["doubao_usage"] as? [[String: Any]] {
+            snap.doubaoUsage = rawDoubao.compactMap { row -> SyncDoubaoUsage? in
+                let aid = str(row["account_id"]).trimmingCharacters(in: .whitespaces)
+                if aid.isEmpty { return nil }
+                let records = (row["records"] as? [[String: Any]] ?? []).compactMap(DoubaoUsageRecord.init(dict:))
+                return SyncDoubaoUsage(accountId: aid, label: str(row["label"]), records: records)
+            }
         }
         if let rawUsage = raw["usage"] as? [[String: Any]] {
             snap.usage = rawUsage.compactMap { item in

@@ -47,6 +47,7 @@ final class AppStore: ObservableObject {
     private var lastCloudNotify = ""
     /// 豆包额度官方约 5 分钟更新一次：每个账号至少隔 5 分钟再拉，手动刷新不受限。
     private var doubaoNextFetch: [String: Date] = [:]
+    private var doubaoDetailsNextFetch: [String: Date] = [:]
     /// 真实用户名只拉一次；失败后不跟着每轮额度刷新反复拉整页 HTML。
     private var doubaoNameTried: Set<String> = []
 
@@ -234,6 +235,7 @@ final class AppStore: ObservableObject {
         doubaoError = nil
         doubaoUpdatedAt = nil
         doubaoNextRefreshAt = nil
+        doubaoDetailsNextFetch.removeValue(forKey: id)
         applyConfig(cfg, refresh: false)
     }
 
@@ -440,12 +442,16 @@ final class AppStore: ObservableObject {
             // 网页 Cookie 还能继续用，不会因为一次重新登录就把明细打空。
             let hasWeb = acc.isCursor && !acc.webToken.isEmpty
             let usageToken = hasWeb ? acc.webToken : acc.token
+            let detailsDue = acc.provider == AccountProvider.doubao
+                && (forced || Self.doubaoDetailsAllowed(doubaoDetailsNextFetch[acc.id]))
             return RefreshTarget(
                 id: acc.id,
                 token: usageToken,
                 fallbackToken: hasWeb ? acc.token : "",
                 provider: acc.provider,
-                decryptFailed: acc.tokenDecryptFailed
+                decryptFailed: acc.tokenDecryptFailed,
+                includeDoubaoUsage: detailsDue,
+                configDirectory: settingsDirectory
             )
         }
         if targets.isEmpty {
@@ -493,6 +499,10 @@ final class AppStore: ObservableObject {
         }
         for o in outcomes where o.provider == AccountProvider.doubao {
             doubaoNextFetch[o.id] = Self.nextDoubaoFetch(config.refreshIntervalMinutes)
+            if o.doubaoUsageAttempted {
+                let nextDelay: TimeInterval = o.doubaoUsageError == nil ? 1800 : 300
+                doubaoDetailsNextFetch[o.id] = Date().addingTimeInterval(nextDelay)
+            }
         }
 
         var notices: [(String, String)] = []
@@ -566,9 +576,39 @@ final class AppStore: ObservableObject {
         enqueueReconcile(refresh: false)
     }
 
+    /// 手动触发（或打开明细窗口时）刷新豆包使用明细，并按需同步到云端。
+    func refreshDoubaoUsageNow(force: Bool = false) async {
+        let accounts = config.doubaoAccounts.filter { !$0.token.trimmingCharacters(in: .whitespaces).isEmpty }
+        let due = accounts.filter { force || Self.doubaoDetailsAllowed(doubaoDetailsNextFetch[$0.id]) }
+        guard !due.isEmpty else {
+            if config.syncEnabled { _ = await reconcileAccounts() }
+            return
+        }
+        let client = doubaoClient
+        let dir = settingsDirectory
+        for acc in due {
+            let result = await client.fetchUsageDetails(
+                cookie: acc.token,
+                accountId: acc.id,
+                directory: dir,
+                timeout: 20
+            )
+            doubaoDetailsNextFetch[acc.id] = Date().addingTimeInterval(result.error == nil ? 1800 : 300)
+            if let err = result.error {
+                AppLog.log("豆包使用明细同步失败（\(acc.id)）: \(err)")
+            }
+        }
+        if config.syncEnabled { _ = await reconcileAccounts() }
+    }
+
     private static func nextDoubaoFetch(_ refreshMinutes: Int) -> Date {
         let seconds = max(DoubaoCredentials.maxFetchIntervalSeconds, TimeInterval(max(1, refreshMinutes) * 60))
         return Date().addingTimeInterval(seconds)
+    }
+
+    private static func doubaoDetailsAllowed(_ next: Date?) -> Bool {
+        guard let next else { return true }
+        return Date() >= next
     }
 
     private static func doubaoFetchAllowed(_ next: Date?) -> Bool {
@@ -633,6 +673,8 @@ final class AppStore: ObservableObject {
         doubaoUpdatedAt = nil
         doubaoNextRefreshAt = nil
         doubaoNameTried.removeAll()
+        if let existingId { doubaoDetailsNextFetch.removeValue(forKey: existingId) }
+        doubaoDetailsNextFetch.removeAll()
         applyConfig(cfg, refresh: true)
         refreshDoubaoIdentity(accountId: existingId ?? cfg.activeDoubaoAccountId, force: true)
         return ""
@@ -724,6 +766,8 @@ final class AppStore: ObservableObject {
         var fallbackToken: String = ""
         var provider: String
         var decryptFailed: Bool
+        var includeDoubaoUsage: Bool = false
+        var configDirectory: URL? = nil
     }
 
     private struct Outcome: @unchecked Sendable {
@@ -733,6 +777,11 @@ final class AppStore: ObservableObject {
         var error: String?
         var authError: Bool
         var stamp: String
+        var doubaoUsageAttempted: Bool = false
+        var doubaoUsageFetched: Int = 0
+        var doubaoUsageStored: Int = 0
+        var doubaoUsageError: String? = nil
+        var doubaoUsageAuthError: Bool = false
     }
 
     nonisolated private static func fetchOne(client: CursorClient, doubaoClient: DoubaoClient, account: RefreshTarget) async -> Outcome {
@@ -747,7 +796,38 @@ final class AppStore: ObservableObject {
         if account.provider == AccountProvider.doubao {
             do {
                 let snap = try await doubaoClient.fetchQuota(cookie: account.token, timeout: 20)
-                return Outcome(id: account.id, provider: account.provider, snap: snap, error: nil, authError: false, stamp: stamp)
+                var fetched = 0
+                var stored = 0
+                var detailError: String? = nil
+                var detailAuthError = false
+                if account.includeDoubaoUsage {
+                    let detail = await doubaoClient.fetchUsageDetails(
+                        cookie: account.token,
+                        accountId: account.id,
+                        directory: account.configDirectory,
+                        timeout: 20
+                    )
+                    fetched = detail.fetched
+                    stored = detail.stored
+                    detailError = detail.error
+                    detailAuthError = detail.authError
+                    if let detailError {
+                        AppLog.log("豆包使用明细同步失败（\(account.id)）: \(detailError)")
+                    }
+                }
+                return Outcome(
+                    id: account.id,
+                    provider: account.provider,
+                    snap: snap,
+                    error: nil,
+                    authError: false,
+                    stamp: stamp,
+                    doubaoUsageAttempted: account.includeDoubaoUsage,
+                    doubaoUsageFetched: fetched,
+                    doubaoUsageStored: stored,
+                    doubaoUsageError: detailError,
+                    doubaoUsageAuthError: detailAuthError
+                )
             } catch let err as CursorAPIError {
                 return Outcome(id: account.id, provider: account.provider, snap: nil, error: err.message, authError: err.isAuthError, stamp: stamp)
             } catch {

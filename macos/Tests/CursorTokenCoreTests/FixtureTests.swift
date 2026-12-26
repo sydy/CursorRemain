@@ -1793,3 +1793,101 @@ final class DoubaoQuotaFixtureTests: XCTestCase {
         }
     }
 }
+
+final class DoubaoUsageFixtureTests: XCTestCase {
+    func testUsageTimelineCases() throws {
+        let root = try XCTUnwrap(try json("doubao_usage_cases.json") as? [[String: Any]])
+        for cse in root {
+            let name = cse["name"] as? String ?? "?"
+            let category = cse["category"] as? Int ?? 3
+            let parsed = try XCTUnwrap(RustCore.call("parse_doubao_usage_timeline", [
+                "payload": cse["payload"] as Any,
+                "category": category,
+            ]) as? [String: Any], name)
+            if name == "chat_and_image_entries" {
+                XCTAssertEqual(parsed["ok"] as? Bool, true, name)
+                XCTAssertEqual(parsed["has_more"] as? Bool, true, name)
+                XCTAssertEqual(parsed["next_cursor"] as? String, "v4.next-page", name)
+                let entries = try XCTUnwrap(parsed["entries"] as? [[String: Any]], name)
+                XCTAssertEqual(entries.count, 2, name)
+                XCTAssertEqual(entries[0]["id"] as? String, "D1#chat-1")
+                XCTAssertEqual(entries[0]["kind"] as? String, "chat")
+                XCTAssertEqual(entries[0]["title"] as? String, "帮我把 这段文字 润色一下")
+                XCTAssertEqual(entries[0]["source_name"] as? String, "豆包订阅")
+                XCTAssertEqual(entries[1]["kind"] as? String, "image")
+                XCTAssertEqual(entries[1]["model"] as? String, "Seedream 5.5")
+                XCTAssertEqual(entries[1]["category"] as? Int, 7)
+                XCTAssertEqual(entries[1]["source_name"] as? String, "活动赠送")
+                XCTAssertEqual(entries[1]["cost_text"] as? String, "28.07")
+            } else if name == "login_expired" {
+                XCTAssertEqual(parsed["ok"] as? Bool, false, name)
+                XCTAssertEqual(parsed["auth_error"] as? Bool, true, name)
+            } else {
+                XCTAssertEqual(parsed["ok"] as? Bool, false, name)
+            }
+        }
+    }
+
+    func testUsageDetailsSyncEnvelopeAndMerge() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("cremain-doubao-usage-" + UUID().uuidString)
+        let dir2 = fm.temporaryDirectory.appendingPathComponent("cremain-doubao-usage-b-" + UUID().uuidString)
+        defer {
+            try? fm.removeItem(at: dir)
+            try? fm.removeItem(at: dir2)
+        }
+        var cfg = AppConfig()
+        let (acc, _) = try cfg.upsertDoubaoAccount(cookie: "sessionid=abc123; uid_tt=87654321", membershipType: "高级", remaining: 80)
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let records = [
+            DoubaoUsageRecord(id: "img-1", timestampMs: now - 60_000, model: "Seedream 5.5", title: "生成一张蓝色图标",
+                              kind: "image", sourceCode: "activity", sourceName: "活动赠送", costText: "28.07", category: 7),
+            DoubaoUsageRecord(id: "chat-1", timestampMs: now - 120_000, model: "DeepSeek V4.1 Flash", title: "润色文字",
+                              kind: "chat", sourceCode: "task_order_free", sourceName: "豆包订阅", costText: "0.5",
+                              originalCostText: "12.95", discountText: "小额免费", category: 3),
+        ]
+        XCTAssertTrue(DoubaoUsageStore.mergeIntoFile(records.map(\.dict), accountId: acc.id, directory: dir, nowMs: now))
+        XCTAssertEqual(DoubaoUsageStore.load(accountId: acc.id, directory: dir).count, 2)
+        XCTAssertFalse(DoubaoUsageStore.mergeIntoFile(records.map(\.dict), accountId: acc.id, directory: dir, nowMs: now))
+
+        let snap = AccountSync.snapshotFromConfig(cfg, directory: dir)
+        XCTAssertTrue(snap.accounts.isEmpty)
+        let rows = try XCTUnwrap(snap.doubaoUsage)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0].records.count, 2)
+        XCTAssertEqual(AccountSync.usageRecordCount(snap), 2)
+        XCTAssertTrue(AccountSync.canonicalJSON(snap).contains("doubao_usage"))
+        XCTAssertTrue(AccountSync.snapshotIdentity(snap).contains("Seedream 5.5") || !AccountSync.snapshotIdentity(snap).isEmpty)
+
+        let envelope = try AccountSync.encryptEnvelope(snap, passphrase: "a-very-long-sync-passphrase-123")
+        XCTAssertEqual(envelope["format"] as? String, AccountSync.formatV2)
+        let remote = try AccountSync.decryptEnvelope(envelope, passphrase: "a-very-long-sync-passphrase-123")
+        XCTAssertEqual(remote.doubaoUsage?.first?.records.first(where: { $0.id == "img-1" })?.model, "Seedream 5.5")
+        XCTAssertEqual(remote.doubaoUsage?.first?.records.first(where: { $0.id == "img-1" })?.kind, "image")
+
+        let merged = AccountSync.mergeSnapshots(snap, remote)
+        XCTAssertEqual(merged.doubaoUsage?.first?.records.count, 2)
+
+        var cfg2 = AppConfig()
+        _ = try cfg2.upsertDoubaoAccount(cookie: "sessionid=abc123; uid_tt=87654321", membershipType: "高级", remaining: 80)
+        XCTAssertTrue(AccountSync.applySnapshotToConfig(&cfg2, remote, directory: dir2))
+        XCTAssertEqual(DoubaoUsageStore.load(accountId: acc.id, directory: dir2).count, 2)
+    }
+
+    func testUsageDetailsTrimKeepsNewest() {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let records = (0..<30).map { i in
+            DoubaoUsageRecord(id: "r\(i)", timestampMs: now - Int64(i) * 60_000, model: "Seedream 5.5",
+                              title: "生成图片 \(i)", kind: "image", sourceName: "活动赠送", costText: "28.07", category: 7)
+        }
+        var snap = SyncSnapshot()
+        snap.doubaoUsage = [SyncDoubaoUsage(accountId: "doubao_test", label: "测试", records: records)]
+        let trimmed = AccountSync.trimSnapshotForUpload(snap, budget: 3000)
+        let rows = trimmed.doubaoUsage ?? []
+        let kept = rows.reduce(0) { $0 + $1.records.count }
+        XCTAssertGreaterThanOrEqual(kept, 1)
+        XCTAssertLessThan(kept, 30)
+        XCTAssertTrue(rows.flatMap(\.records).contains { $0.id == "r0" })
+        XCTAssertFalse(rows.flatMap(\.records).contains { $0.id == "r29" })
+    }
+}

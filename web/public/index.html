@@ -78,105 +78,182 @@
     </header>
 
     <main>
+      <nav class="view-tabs" role="tablist" aria-label="数据视图">
+        <button id="tab-cursor" class="view-tab active" type="button" role="tab" aria-selected="true" data-view="cursor">Cursor 用量</button>
+        <button id="tab-doubao" class="view-tab" type="button" role="tab" aria-selected="false" data-view="doubao">豆包使用明细 <span id="doubao-tab-count" class="tab-count"></span></button>
+      </nav>
+
       <div id="banner" class="banner hidden" role="status"></div>
 
-      <section class="card filters" aria-label="筛选条件">
-        <details id="filter-box" class="filter-box" open>
-          <summary class="filter-summary">
-            <span class="filter-title">筛选条件</span>
-            <span id="filter-badge" class="filter-badge">全部明细</span>
-            <span class="filter-chevron" aria-hidden="true">▾</span>
-          </summary>
-          <div class="filter-grid">
-            <div class="field">
-              <label for="f-start">开始日期</label>
-              <input id="f-start" type="date">
+      <div id="cursor-view" class="view-section">
+        <section class="card filters" aria-label="筛选条件">
+          <details id="filter-box" class="filter-box" open>
+            <summary class="filter-summary">
+              <span class="filter-title">筛选条件</span>
+              <span id="filter-badge" class="filter-badge">全部明细</span>
+              <span class="filter-chevron" aria-hidden="true">▾</span>
+            </summary>
+            <div class="filter-grid">
+              <div class="field">
+                <label for="f-start">开始日期</label>
+                <input id="f-start" type="date">
+              </div>
+              <div class="field">
+                <label for="f-end">结束日期</label>
+                <input id="f-end" type="date">
+              </div>
+              <div class="field" id="field-account">
+                <label for="f-account">账号</label>
+                <select id="f-account"></select>
+              </div>
+              <div class="field">
+                <label for="f-kind">类型</label>
+                <select id="f-kind">
+                  <option value="">全部类型</option>
+                  <option value="included">套餐内</option>
+                  <option value="free">免费</option>
+                  <option value="on_demand">按需</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="f-category">额度</label>
+                <select id="f-category">
+                  <option value="">全部额度</option>
+                  <option value="first_party">First-party</option>
+                  <option value="api">API</option>
+                  <option value="grok_bot">Grok Bot</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="f-model">模型</label>
+                <select id="f-model"><option value="">全部模型</option></select>
+              </div>
+              <div class="field">
+                <label for="f-cloud">来源</label>
+                <select id="f-cloud">
+                  <option value="">全部来源</option>
+                  <option value="local">本机</option>
+                  <option value="cloud">云端 Agent</option>
+                </select>
+              </div>
+              <div class="field grow">
+                <label for="f-search">搜索</label>
+                <input id="f-search" type="search" placeholder="模型 / 用户…" autocomplete="off">
+              </div>
+              <div class="field reset-field">
+                <label aria-hidden="true">&nbsp;</label>
+                <button id="f-reset" class="btn ghost" type="button">重置</button>
+              </div>
             </div>
-            <div class="field">
-              <label for="f-end">结束日期</label>
-              <input id="f-end" type="date">
-            </div>
-            <div class="field" id="field-account">
-              <label for="f-account">账号</label>
-              <select id="f-account"></select>
-            </div>
-            <div class="field">
-              <label for="f-kind">类型</label>
-              <select id="f-kind">
-                <option value="">全部类型</option>
-                <option value="included">套餐内</option>
-                <option value="free">免费</option>
-                <option value="on_demand">按需</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="f-category">额度</label>
-              <select id="f-category">
-                <option value="">全部额度</option>
-                <option value="first_party">First-party</option>
-                <option value="api">API</option>
-                <option value="grok_bot">Grok Bot</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="f-model">模型</label>
-              <select id="f-model"><option value="">全部模型</option></select>
-            </div>
-            <div class="field">
-              <label for="f-cloud">来源</label>
-              <select id="f-cloud">
-                <option value="">全部来源</option>
-                <option value="local">本机</option>
-                <option value="cloud">云端 Agent</option>
-              </select>
-            </div>
-            <div class="field grow">
-              <label for="f-search">搜索</label>
-              <input id="f-search" type="search" placeholder="模型 / 用户…" autocomplete="off">
-            </div>
-            <div class="field reset-field">
-              <label aria-hidden="true">&nbsp;</label>
-              <button id="f-reset" class="btn ghost" type="button">重置</button>
+          </details>
+        </section>
+
+        <section class="kpi-grid" id="kpi" aria-label="汇总指标"></section>
+        <div class="meta-line" id="meta-line"></div>
+
+        <section class="card models-card">
+          <div class="card-head">
+            <h2>模型消耗</h2>
+            <span id="models-hint" class="hint">点模型名可筛选明细</span>
+          </div>
+          <div class="table-wrap short">
+            <table class="simple-table" id="models-table">
+              <thead id="models-head"></thead>
+              <tbody id="models-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card details-card">
+          <div class="card-head details-head">
+            <h2>明细 <span id="detail-count" class="count"></span></h2>
+            <div class="detail-actions">
+              <span id="detail-hint" class="hint"></span>
+              <button id="export-btn" class="btn primary" type="button">导出 CSV</button>
             </div>
           </div>
-        </details>
-      </section>
-
-      <section class="kpi-grid" id="kpi" aria-label="汇总指标"></section>
-      <div class="meta-line" id="meta-line"></div>
-
-      <section class="card models-card">
-        <div class="card-head">
-          <h2>模型消耗</h2>
-          <span id="models-hint" class="hint">点模型名可筛选明细</span>
-        </div>
-        <div class="table-wrap short">
-          <table class="simple-table" id="models-table">
-            <thead id="models-head"></thead>
-            <tbody id="models-body"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="card details-card">
-        <div class="card-head details-head">
-          <h2>明细 <span id="detail-count" class="count"></span></h2>
-          <div class="detail-actions">
-            <span id="detail-hint" class="hint"></span>
-            <button id="export-btn" class="btn primary" type="button">导出 CSV</button>
+          <div class="detail-scroll" id="detail-scroll">
+            <table class="detail-table" id="detail-table">
+              <thead id="detail-head"></thead>
+              <tbody id="detail-body"></tbody>
+            </table>
+            <div id="empty-state" class="empty hidden">
+              <p id="empty-text">当前筛选没有匹配的明细</p>
+              <button id="empty-reset" class="btn ghost" type="button">清空筛选</button>
+            </div>
           </div>
-        </div>
-        <div class="detail-scroll" id="detail-scroll">
-          <table class="detail-table" id="detail-table">
-            <thead id="detail-head"></thead>
-            <tbody id="detail-body"></tbody>
-          </table>
-          <div id="empty-state" class="empty hidden">
-            <p id="empty-text">当前筛选没有匹配的明细</p>
-            <button id="empty-reset" class="btn ghost" type="button">清空筛选</button>
+        </section>
+      </div>
+
+      <div id="doubao-view" class="view-section hidden">
+        <section class="card filters" aria-label="豆包明细筛选条件">
+          <details id="doubao-filter-box" class="filter-box" open>
+            <summary class="filter-summary">
+              <span class="filter-title">筛选条件</span>
+              <span id="doubao-filter-badge" class="filter-badge">全部明细</span>
+              <span class="filter-chevron" aria-hidden="true">▾</span>
+            </summary>
+            <div class="filter-grid">
+              <div class="field">
+                <label for="d-start">开始日期</label>
+                <input id="d-start" type="date">
+              </div>
+              <div class="field">
+                <label for="d-end">结束日期</label>
+                <input id="d-end" type="date">
+              </div>
+              <div class="field" id="doubao-field-account">
+                <label for="d-account">豆包账号</label>
+                <select id="d-account"><option value="all">全部账号</option></select>
+              </div>
+              <div class="field">
+                <label for="d-type">类型</label>
+                <select id="d-type">
+                  <option value="">全部类型</option>
+                  <option value="image">图片生成</option>
+                  <option value="video">视频生成</option>
+                  <option value="chat">对话</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="d-model">模型</label>
+                <select id="d-model"><option value="">全部模型</option></select>
+              </div>
+              <div class="field grow">
+                <label for="d-search">搜索</label>
+                <input id="d-search" type="search" placeholder="内容 / 模型 / 额度来源…" autocomplete="off">
+              </div>
+              <div class="field reset-field">
+                <label aria-hidden="true">&nbsp;</label>
+                <button id="d-reset" class="btn ghost" type="button">重置</button>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <section class="kpi-grid" id="doubao-kpi" aria-label="豆包使用汇总"></section>
+        <div class="meta-line" id="doubao-meta-line"></div>
+
+        <section class="card details-card">
+          <div class="card-head details-head">
+            <h2>豆包使用明细 <span id="doubao-detail-count" class="count"></span></h2>
+            <div class="detail-actions">
+              <span id="doubao-detail-hint" class="hint"></span>
+              <button id="doubao-export-btn" class="btn primary" type="button">导出 CSV</button>
+            </div>
           </div>
-        </div>
-      </section>
+          <div class="detail-scroll" id="doubao-detail-scroll">
+            <table class="detail-table doubao-table" id="doubao-detail-table">
+              <thead id="doubao-detail-head"></thead>
+              <tbody id="doubao-detail-body"></tbody>
+            </table>
+            <div id="doubao-empty-state" class="empty hidden">
+              <p id="doubao-empty-text">当前筛选没有匹配的豆包明细</p>
+              <button id="doubao-empty-reset" class="btn ghost" type="button">清空筛选</button>
+            </div>
+          </div>
+        </section>
+      </div>
 
       <footer class="foot" id="foot-note"></footer>
     </main>

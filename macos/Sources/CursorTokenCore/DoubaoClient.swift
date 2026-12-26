@@ -15,6 +15,9 @@ public struct DoubaoIdentity: Equatable, Sendable {
 
 public struct DoubaoClient: Sendable {
     public static let quotaURL = "https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/"
+    public static let usageTimelineURL = "https://www.doubao.com/alice/commerce/usage/timeline/"
+    public static let usageAid = "497858"
+    public static let usagePageSize = 50
     public static let profileURL = "https://www.doubao.com/chat/"
     public static let requestBody: [String: Any] = ["product_line": "membership"]
     static let browserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"

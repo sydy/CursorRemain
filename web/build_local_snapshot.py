@@ -21,6 +21,19 @@ import sys
 import time
 from datetime import datetime, timezone
 
+DOUBAO_USAGE_FIELDS = (
+    "id",
+    "timestamp_ms",
+    "model",
+    "title",
+    "kind",
+    "source_code",
+    "source_name",
+    "cost_text",
+    "original_cost_text",
+    "discount_text",
+    "category",
+)
 EVENT_FIELDS = (
     "id",
     "timestamp_ms",
@@ -80,16 +93,48 @@ def load_jsonl(path: str) -> list[dict]:
     return rows
 
 
+def load_doubao_usage(data_dir: str, acc_id: str) -> list[dict]:
+    path = os.path.join(data_dir, f"doubao_usage.{acc_id}.json")
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            rows = json.load(fh)
+    except Exception:
+        return []
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        rec = {k: row.get(k) for k in DOUBAO_USAGE_FIELDS if k in row}
+        if rec.get("id") and rec.get("timestamp_ms"):
+            out.append(rec)
+    return out
+
+
 def build_snapshot(data_dir: str) -> dict:
     with open(os.path.join(data_dir, "config.json"), "r", encoding="utf-8") as fh:
         config = json.load(fh)
     accounts = []
     usage = []
+    doubao_usage = []
     for acc in config.get("accounts") or []:
         if not isinstance(acc, dict):
             continue
         acc_id = str(acc.get("id") or "")
-        # 只取 Cursor 账号；豆包账号（doubao_...）没有逐条请求明细
+        if acc_id.startswith("doubao_"):
+            records = load_doubao_usage(data_dir, acc_id)
+            if records:
+                doubao_usage.append(
+                    {
+                        "account_id": acc_id,
+                        "label": acc.get("label") or acc_id,
+                        "records": records,
+                    }
+                )
+            continue
         if not acc_id.startswith("user_"):
             continue
         accounts.append({k: acc.get(k) for k in ACCOUNT_FIELDS if k in acc})
@@ -113,6 +158,7 @@ def build_snapshot(data_dir: str) -> dict:
         "accounts": accounts,
         "settings": settings,
         "usage": usage,
+        "doubao_usage": doubao_usage,
         "email": "本地演示",
         "storage": "local",
     }
@@ -128,7 +174,8 @@ def main():
     with open(args.out, "w", encoding="utf-8") as fh:
         json.dump(snap, fh, ensure_ascii=False, separators=(",", ":"))
     total = sum(len(u["events"]) for u in snap["usage"])
-    print(f"wrote {args.out}: {len(snap['accounts'])} accounts, {total} events, {os.path.getsize(args.out) / 1024:.0f} KB")
+    doubao_total = sum(len(u["records"]) for u in snap.get("doubao_usage", []))
+    print(f"wrote {args.out}: {len(snap['accounts'])} accounts, {total} events, {doubao_total} doubao records, {os.path.getsize(args.out) / 1024:.0f} KB")
 
 
 if __name__ == "__main__":

@@ -37,13 +37,17 @@ sealed partial class TrayContext
     }
 
     /// <summary>FallbackToken: 首选凭证 401 时的备用凭证（网页会话失效就退回 session token，反之亦然）。</summary>
-    sealed record RefreshTarget(string Id, string Token, string Provider, bool TokenDecryptFailed, string FallbackToken = "");
-    sealed record RefreshOutcome(string Id, string Provider, UsageSnapshot? Snap, string? Error, bool AuthError, string Stamp);
+    sealed record RefreshTarget(string Id, string Token, string Provider, bool TokenDecryptFailed, string FallbackToken = "", bool IncludeDoubaoUsage = false);
+    sealed record RefreshOutcome(string Id, string Provider, UsageSnapshot? Snap, string? Error, bool AuthError, string Stamp,
+        bool DoubaoUsageAttempted = false, bool DoubaoUsageOk = false);
 
     /// <summary>Doubao refreshes the quota about every 5 minutes; manual refresh ignores this.</summary>
     static readonly TimeSpan DoubaoMinInterval = TimeSpan.FromMinutes(5);
+    static readonly TimeSpan DoubaoDetailsInterval = TimeSpan.FromMinutes(30);
+    static readonly TimeSpan DoubaoDetailsRetry = TimeSpan.FromMinutes(5);
     readonly DoubaoClient _doubaoClient = new();
     readonly Dictionary<string, DateTimeOffset> _doubaoNextFetch = new(StringComparer.Ordinal);
+    readonly Dictionary<string, DateTimeOffset> _doubaoDetailsNextFetch = new(StringComparer.Ordinal);
     /// <summary>真实用户名只拉一次；失败后不跟着每轮额度刷新反复拉整页 HTML。</summary>
     readonly HashSet<string> _doubaoNameTried = new(StringComparer.Ordinal);
     UsageSnapshot? _doubaoUsage;
@@ -61,7 +65,9 @@ sealed partial class TrayContext
                 // Cursor 账号优先用网页会话查额度：客户端重新登录会轮换 session token，
                 // 网页 Cookie 还能继续用，不会因为一次重新登录就把明细打空。
                 var hasWeb = a.Provider == AccountProvider.Cursor && !string.IsNullOrWhiteSpace(a.WebToken);
-                return new RefreshTarget(a.Id, hasWeb ? a.WebToken : a.Token, a.Provider, a.TokenDecryptFailed, hasWeb ? a.Token : "");
+                var includeDoubaoUsage = a.Provider == AccountProvider.Doubao
+                    && (forced || DoubaoFetchAllowed(_doubaoDetailsNextFetch, a.Id));
+                return new RefreshTarget(a.Id, hasWeb ? a.WebToken : a.Token, a.Provider, a.TokenDecryptFailed, hasWeb ? a.Token : "", includeDoubaoUsage);
             })
             .ToList();
         if (allTargets.Count == 0)
@@ -112,7 +118,12 @@ sealed partial class TrayContext
             var interval = DoubaoMinInterval > TimeSpan.FromMinutes(Math.Max(1, _config.RefreshIntervalMinutes))
                 ? DoubaoMinInterval
                 : TimeSpan.FromMinutes(Math.Max(1, _config.RefreshIntervalMinutes));
-            foreach (var o in doubaoOutcomes) _doubaoNextFetch[o.Id] = now + interval;
+            foreach (var o in doubaoOutcomes)
+            {
+                _doubaoNextFetch[o.Id] = now + interval;
+                if (o.DoubaoUsageAttempted)
+                    _doubaoDetailsNextFetch[o.Id] = now + (o.DoubaoUsageOk ? DoubaoDetailsInterval : DoubaoDetailsRetry);
+            }
         }
 
         var notices = new List<(string Title, string Body, bool Warn)>();
@@ -195,6 +206,9 @@ sealed partial class TrayContext
         }
 
         _config = cfg;
+        var doubaoIds = cfg.DoubaoAccounts.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var key in _doubaoDetailsNextFetch.Keys.Where(k => !doubaoIds.Contains(k)).ToList())
+            _doubaoDetailsNextFetch.Remove(key);
         var active = outcomes.FirstOrDefault(o => o.Id == cfg.ActiveAccountId && o.Provider != AccountProvider.Doubao);
         if (active is not null) ApplyActiveOutcome(active, generation);
         else if (cfg.CursorAccounts.Count == 0)
@@ -281,7 +295,24 @@ sealed partial class TrayContext
             {
                 var snap = await _doubaoClient.FetchQuota(acc.Token, 20);
                 UsageHistory.Append(snap.RemainingPercent, snap.AutoPercentUsed, snap.ApiPercentUsed, accountId: acc.Id);
-                return new RefreshOutcome(acc.Id, acc.Provider, snap, null, false, stamp);
+                var detailsAttempted = false;
+                var detailsOk = false;
+                if (acc.IncludeDoubaoUsage)
+                {
+                    detailsAttempted = true;
+                    try
+                    {
+                        var details = await _doubaoClient.FetchUsageDetails(acc.Token, acc.Id, 20);
+                        detailsOk = details.Error is null && !details.AuthError;
+                        if (!detailsOk)
+                            CrashLog.Write(new Exception($"豆包使用明细刷新失败（{acc.Id}）：{details.Error ?? "登录状态失效"}"));
+                    }
+                    catch (Exception ex)
+                    {
+                        CrashLog.Write(ex);
+                    }
+                }
+                return new RefreshOutcome(acc.Id, acc.Provider, snap, null, false, stamp, detailsAttempted, detailsOk);
             }
             catch (CursorApiException err)
             {

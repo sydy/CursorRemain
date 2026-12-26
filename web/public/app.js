@@ -57,6 +57,34 @@
 
     footNote: $("#foot-note"),
     toast: $("#toast"),
+
+    tabCursor: $("#tab-cursor"),
+    tabDoubao: $("#tab-doubao"),
+    doubaoTabCount: $("#doubao-tab-count"),
+    cursorView: $("#cursor-view"),
+    doubaoView: $("#doubao-view"),
+
+    dStart: $("#d-start"),
+    dEnd: $("#d-end"),
+    dAccount: $("#d-account"),
+    dType: $("#d-type"),
+    dModel: $("#d-model"),
+    dSearch: $("#d-search"),
+    dReset: $("#d-reset"),
+    doubaoFieldAccount: $("#doubao-field-account"),
+    doubaoFilterBox: $("#doubao-filter-box"),
+    doubaoFilterBadge: $("#doubao-filter-badge"),
+    doubaoKpi: $("#doubao-kpi"),
+    doubaoMeta: $("#doubao-meta-line"),
+    doubaoCount: $("#doubao-detail-count"),
+    doubaoHint: $("#doubao-detail-hint"),
+    doubaoExportBtn: $("#doubao-export-btn"),
+    doubaoHead: $("#doubao-detail-head"),
+    doubaoBody: $("#doubao-detail-body"),
+    doubaoTable: $("#doubao-detail-table"),
+    doubaoEmpty: $("#doubao-empty-state"),
+    doubaoEmptyText: $("#doubao-empty-text"),
+    doubaoEmptyReset: $("#doubao-empty-reset"),
   };
 
   const state = {
@@ -73,6 +101,14 @@
     desktop: false,
     syncing: false,
     exportingCount: 0,
+    view: "cursor",
+    doubaoAccounts: [],
+    doubaoRecords: [],
+    doubaoFilters: { account: "all", startDate: "", endDate: "", type: "", model: "" },
+    doubaoSearch: "",
+    doubaoSort: { key: "date", dir: "desc" },
+    doubaoModelNames: [],
+    doubaoCurrent: { records: [] },
   };
 
   /* ---------- 小工具 ---------- */
@@ -200,6 +236,8 @@
       state.eventsByAccount.set(row.account_id, list);
       for (const ev of list) state.allEvents.push(ev);
     }
+    loadDoubaoData(snap);
+    rebuildDoubaoAccountOptions();
 
     // 账号下拉
     el.fieldAccount.classList.toggle("hidden", state.accounts.length < 2);
@@ -222,31 +260,25 @@
       }
       el.fAccount.value = state.filters.account;
       rebuildModelOptions();
+      rebuildDoubaoAccountOptions();
+      rebuildDoubaoModelOptions();
     } else {
       // 手机端默认收起筛选，先看 KPI 与明细；桌面端默认展开
-      el.filterBox.open = !(window.matchMedia && window.matchMedia("(max-width: 760px)").matches);
+      const collapseFilters = Boolean(window.matchMedia && window.matchMedia("(max-width: 760px)").matches);
+      el.filterBox.open = !collapseFilters;
+      el.doubaoFilterBox.open = !collapseFilters;
       resetFiltersToUi();
+      rebuildDoubaoAccountOptions();
+      resetDoubaoFiltersToUi();
     }
-
-    // 顶部提示
-    let banner = "";
-    if (snap.storage === "envelope") {
-      banner = "当前云同步是端到端加密信封模式，服务器读不到明细。请到桌面端设置里把「服务器保存明细」打开后再刷新。";
-    } else if (!state.accounts.length) {
-      banner = "还没有可查看的 Cursor 账号，先在桌面端添加账号。";
-    } else if (!state.allEvents.length) {
-      banner = state.desktop
-        ? "本机还没有用量明细，点右上角「同步」拉取一次。"
-        : "云端快照里还没有用量明细，先在桌面端「设置 → 云同步」同步一次。";
-    }
-    el.banner.textContent = banner;
-    el.banner.classList.toggle("hidden", !banner);
 
     renderHeader();
+    renderBanner();
     if (el.loadingView) el.loadingView.classList.add("hidden");
     el.loginView.classList.add("hidden");
     el.appView.classList.remove("hidden");
     render();
+    renderDoubao();
   }
 
   function resetFiltersToUi() {
@@ -395,6 +427,47 @@
     renderDetails(report, sorted, hasUser);
   }
 
+  function renderBanner() {
+    if (!state.snap) return;
+    const snap = state.snap;
+    let banner = "";
+    if (snap.storage === "envelope") {
+      banner = "当前云同步是端到端加密信封模式，服务器读不到明细。请到桌面端设置里把「服务器保存明细」打开后再刷新。";
+    } else if (state.view === "doubao") {
+      if (!state.doubaoRecords.length) {
+        banner = state.desktop
+          ? "本机还没有豆包使用明细，点右上角「同步」刷新一次。"
+          : "云端快照里还没有豆包使用明细，先在桌面端刷新一次并同步。";
+      }
+    } else if (!state.accounts.length) {
+      banner = "还没有可查看的 Cursor 账号，先在桌面端添加账号。";
+    } else if (!state.allEvents.length) {
+      banner = state.desktop
+        ? "本机还没有用量明细，点右上角「同步」拉取一次。"
+        : "云端快照里还没有用量明细，先在桌面端「设置 → 云同步」同步一次。";
+    }
+    el.banner.textContent = banner;
+    el.banner.classList.toggle("hidden", !banner);
+  }
+
+  function renderFootNote() {
+    const snap = state.snap;
+    if (!snap || !el.footNote) return;
+    const fetchedMs = R.parseIsoMs(snap.fetched_at);
+    if (state.desktop) {
+      el.footNote.textContent = state.view === "doubao"
+        ? "桌面端内嵌视图 · 豆包使用明细来自本机缓存（保留约 120 天）· 点右上角「同步」可刷新额度与明细"
+        : "桌面端内嵌视图 · 数据来自本机明细缓存（保留 120 天）· 用量图与账号对比在「用量报表」窗口";
+      return;
+    }
+    const parts = state.view === "doubao"
+      ? ["Web 原型 v0.2", "豆包明细来自云同步快照（本地保留约 120 天）"]
+      : ["Web 原型 v0.2", "数据来自云同步快照（服务端保留近 21 天）"];
+    if (fetchedMs) parts.push("拉取于 " + R.formatTime(fetchedMs));
+    parts.push("同步、用量图与账号对比仍在桌面端");
+    el.footNote.textContent = parts.join(" · ");
+  }
+
   function renderHeader() {
     const snap = state.snap;
     if (!snap) return;
@@ -402,7 +475,7 @@
     const fetchedMs = R.parseIsoMs(snap.fetched_at);
     if (state.desktop) {
       el.syncStamp.textContent = fetchedMs ? "本机数据 · " + R.formatTime(fetchedMs) : "本机数据";
-      el.footNote.textContent = "桌面端内嵌视图 · 数据来自本机明细缓存（保留 120 天）· 用量图与账号对比在「用量报表」窗口";
+      renderFootNote();
       return;
     }
     if (snap.storage === "local") {
@@ -410,10 +483,7 @@
     } else {
       el.syncStamp.textContent = updatedMs ? "云端更新 " + R.formatTime(updatedMs) : "云端数据";
     }
-    const parts = ["Web 原型 v0.1", "数据来自云同步快照（服务端保留近 21 天）"];
-    if (fetchedMs) parts.push("拉取于 " + R.formatTime(fetchedMs));
-    parts.push("同步、用量图与账号对比仍在桌面端");
-    el.footNote.textContent = parts.join(" · ");
+    renderFootNote();
   }
 
   function renderKpi(report) {
@@ -541,6 +611,333 @@
     el.detailBody.innerHTML = rows.join("");
   }
 
+  /* ---------- 豆包使用明细 ---------- */
+
+  function doubaoKind(value, model) {
+    const k = String(value || "").trim().toLowerCase();
+    if (k === "image" || k === "video" || k === "chat") return k;
+    const m = String(model || "").toLowerCase();
+    if (/seedream|seededit|image|图片|即梦/.test(m)) return "image";
+    if (/seedance|video|视频/.test(m)) return "video";
+    return "chat";
+  }
+
+  function doubaoKindLabel(kind) {
+    switch (doubaoKind(kind)) {
+      case "image": return "图片生成";
+      case "video": return "视频生成";
+      default: return "对话";
+    }
+  }
+
+  function loadDoubaoData(snap) {
+    state.doubaoAccounts = [];
+    state.doubaoRecords = [];
+    const seen = new Map();
+    for (const row of (snap && snap.doubao_usage) || []) {
+      if (!row || !row.account_id) continue;
+      const aid = String(row.account_id);
+      const label = String(row.label || aid);
+      if (!seen.has(aid)) seen.set(aid, label);
+      for (const raw of row.records || []) {
+        if (!raw || !raw.id) continue;
+        const ts = Number(raw.timestamp_ms) || 0;
+        if (ts <= 0) continue;
+        state.doubaoRecords.push({
+          id: String(raw.id),
+          timestamp_ms: ts,
+          model: String(raw.model || ""),
+          title: String(raw.title || ""),
+          kind: doubaoKind(raw.kind, raw.model),
+          source_code: String(raw.source_code || ""),
+          source_name: String(raw.source_name || ""),
+          cost_text: String(raw.cost_text || ""),
+          original_cost_text: String(raw.original_cost_text || ""),
+          discount_text: String(raw.discount_text || ""),
+          category: Number(raw.category) || 0,
+          _accountId: aid,
+          _accountLabel: label,
+        });
+      }
+    }
+    state.doubaoAccounts = Array.from(seen.entries())
+      .map(([id, label]) => ({ id, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
+  }
+
+  function resetDoubaoFiltersToUi() {
+    state.doubaoFilters = { account: "all", startDate: "", endDate: "", type: "", model: "" };
+    state.doubaoSearch = "";
+    state.doubaoSort = { key: "date", dir: "desc" };
+    if (el.dStart) el.dStart.value = "";
+    if (el.dEnd) el.dEnd.value = "";
+    if (el.dAccount) el.dAccount.value = "all";
+    if (el.dType) el.dType.value = "";
+    if (el.dSearch) el.dSearch.value = "";
+    rebuildDoubaoModelOptions();
+  }
+
+  function doubaoScopeRecords() {
+    if (state.doubaoFilters.account === "all") return state.doubaoRecords;
+    return state.doubaoRecords.filter((rec) => rec._accountId === state.doubaoFilters.account);
+  }
+
+  function rebuildDoubaoModelOptions() {
+    const counts = new Map();
+    for (const rec of doubaoScopeRecords()) {
+      const name = rec.model.trim();
+      if (!name) continue;
+      counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    state.doubaoModelNames = Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map((pair) => pair[0]);
+    if (!el.dModel) return;
+    el.dModel.innerHTML =
+      '<option value="">全部模型</option>' +
+      state.doubaoModelNames.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+    if (state.doubaoFilters.model && !state.doubaoModelNames.includes(state.doubaoFilters.model)) {
+      state.doubaoFilters.model = "";
+    }
+    el.dModel.value = state.doubaoFilters.model;
+  }
+
+  function rebuildDoubaoAccountOptions() {
+    if (!el.dAccount) return;
+    const current = state.doubaoFilters.account;
+    el.dAccount.innerHTML =
+      '<option value="all">全部账号</option>' +
+      state.doubaoAccounts.map((acc) => `<option value="${escapeHtml(acc.id)}">${escapeHtml(acc.label)}</option>`).join("");
+    if (current !== "all" && !state.doubaoAccounts.some((acc) => acc.id === current)) {
+      state.doubaoFilters.account = "all";
+    }
+    el.dAccount.value = state.doubaoFilters.account;
+    el.doubaoFieldAccount.classList.toggle("hidden", state.doubaoAccounts.length < 2);
+  }
+
+  function activeDoubaoFilterCount() {
+    let n = 0;
+    const f = state.doubaoFilters;
+    if (f.startDate) n++;
+    if (f.endDate) n++;
+    if (f.account !== "all") n++;
+    if (f.type) n++;
+    if (f.model) n++;
+    if (state.doubaoSearch) n++;
+    return n;
+  }
+
+  function buildDoubaoList() {
+    const f = state.doubaoFilters;
+    const range = R.normalizeRange(f.startDate, f.endDate);
+    const startMs = R.dateStartMs(range.start);
+    const endStartMs = R.dateStartMs(range.end);
+    const endExclusiveMs = endStartMs === null ? null : endStartMs + R.MS_DAY;
+    const search = state.doubaoSearch.trim().toLowerCase();
+    const selected = state.doubaoRecords.filter((rec) => {
+      if (f.account !== "all" && rec._accountId !== f.account) return false;
+      if (f.type && rec.kind !== f.type) return false;
+      if (f.model && rec.model !== f.model) return false;
+      if (startMs !== null && rec.timestamp_ms < startMs) return false;
+      if (endExclusiveMs !== null && rec.timestamp_ms >= endExclusiveMs) return false;
+      if (search) {
+        const hay = [
+          rec.title, rec.model, rec.source_name, rec.source_code,
+          rec.cost_text, rec.original_cost_text, rec.discount_text, rec._accountLabel,
+        ].join(" ").toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+    const key = state.doubaoSort.key;
+    const dir = state.doubaoSort.dir === "asc" ? 1 : -1;
+    const valueOf = (rec) => {
+      switch (key) {
+        case "date": return rec.timestamp_ms;
+        case "account": return rec._accountLabel;
+        case "type": return doubaoKindLabel(rec.kind);
+        case "model": return rec.model;
+        case "title": return rec.title;
+        case "source": return rec.source_name || rec.source_code || "";
+        case "cost": return rec.cost_text || "";
+        default: return rec.timestamp_ms;
+      }
+    };
+    return selected.sort((a, b) => {
+      const av = valueOf(a);
+      const bv = valueOf(b);
+      const cmp = typeof av === "string"
+        ? String(av).localeCompare(String(bv), "zh-CN")
+        : (Number(av) || 0) - (Number(bv) || 0);
+      if (cmp !== 0) return cmp * dir;
+      return b.timestamp_ms - a.timestamp_ms;
+    });
+  }
+
+  function renderDoubao() {
+    if (!state.snap || !el.doubaoKpi) return;
+    if (el.doubaoTabCount) {
+      el.doubaoTabCount.textContent = state.doubaoRecords.length
+        ? state.doubaoRecords.length.toLocaleString("en-US")
+        : "";
+    }
+    const filterCount = activeDoubaoFilterCount();
+    el.doubaoFilterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "全部明细";
+    el.doubaoFilterBadge.classList.toggle("active", filterCount > 0);
+    const records = buildDoubaoList();
+    state.doubaoCurrent = { records };
+
+    const counts = { image: 0, video: 0, chat: 0 };
+    const models = new Set();
+    const sources = new Map();
+    let latestMs = 0;
+    for (const rec of records) {
+      counts[rec.kind] += 1;
+      if (rec.model) models.add(rec.model);
+      const src = rec.source_name || rec.source_code || "未知来源";
+      sources.set(src, (sources.get(src) || 0) + 1);
+      if (rec.timestamp_ms > latestMs) latestMs = rec.timestamp_ms;
+    }
+    const cells = [
+      ["使用记录", records.length.toLocaleString("en-US")],
+      ["图片生成", counts.image.toLocaleString("en-US")],
+      ["视频生成", counts.video.toLocaleString("en-US")],
+      ["对话", counts.chat.toLocaleString("en-US")],
+      ["模型", models.size.toLocaleString("en-US")],
+    ];
+    el.doubaoKpi.innerHTML = cells
+      .map(([label, value]) => `<div class="kpi"><div class="kpi-label">${escapeHtml(label)}</div><div class="kpi-value">${escapeHtml(value)}</div></div>`)
+      .join("");
+
+    const metaParts = [];
+    const sourceRows = Array.from(sources.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    if (sourceRows.length) metaParts.push(sourceRows.map(([name, n]) => `${name} ${n}`).join(" · "));
+    if (latestMs) metaParts.push(`最近记录 ${R.formatTime(latestMs)}`);
+    if (state.doubaoRecords.length) metaParts.push(`本地缓存 ${state.doubaoRecords.length.toLocaleString("en-US")} 条（保留约 120 天）`);
+    el.doubaoMeta.innerHTML = metaParts.map((text) => `<span>${escapeHtml(text)}</span>`).join("");
+
+    const showAccount = state.doubaoAccounts.length > 1;
+    const columns = [
+      { key: "date", label: "时间 (本地时间)", cls: "" },
+      showAccount ? { key: "account", label: "账号", cls: "" } : null,
+      { key: "type", label: "类型", cls: "" },
+      { key: "model", label: "模型", cls: "" },
+      { key: "title", label: "内容", cls: "" },
+      { key: "source", label: "额度来源", cls: "" },
+      { key: "cost", label: "消耗", cls: "num" },
+    ].filter(Boolean);
+
+    el.doubaoHead.innerHTML =
+      "<tr>" +
+      columns
+        .map((col) => {
+          const sorted = state.doubaoSort.key === col.key;
+          const arrow = sorted ? `<span class="arrow">${state.doubaoSort.dir === "asc" ? "▲" : "▼"}</span>` : "";
+          return `<th class="${col.cls}${sorted ? " sorted" : ""}" data-key="${col.key}"><button type="button" class="th-btn" title="点击排序">${escapeHtml(col.label)}${arrow}</button></th>`;
+        })
+        .join("") +
+      "</tr>";
+
+    el.doubaoCount.textContent = `共 ${records.length.toLocaleString("en-US")} 条`;
+    el.doubaoHint.textContent = filterCount > 0 ? "已按条件筛选" : "点表头可排序";
+    el.doubaoExportBtn.disabled = records.length === 0;
+
+    if (!records.length) {
+      el.doubaoTable.classList.add("hidden");
+      el.doubaoEmpty.classList.remove("hidden");
+      el.doubaoEmptyText.textContent = state.doubaoRecords.length
+        ? "当前筛选没有匹配的豆包明细"
+        : "云端快照里还没有豆包使用明细，先在桌面端刷新一次并同步";
+      return;
+    }
+    el.doubaoTable.classList.remove("hidden");
+    el.doubaoEmpty.classList.add("hidden");
+
+    el.doubaoBody.innerHTML = records.map((rec) => {
+      const cells = [];
+      cells.push(`<td class="date-cell">${escapeHtml(R.formatTime(rec.timestamp_ms))}</td>`);
+      if (showAccount) cells.push(`<td>${escapeHtml(rec._accountLabel)}</td>`);
+      const kind = doubaoKind(rec.kind);
+      cells.push(`<td><span class="badge d-kind-${kind}">${escapeHtml(doubaoKindLabel(kind))}</span></td>`);
+      cells.push(`<td class="model-cell" title="${escapeHtml(rec.model)}">${escapeHtml(rec.model || "—")}</td>`);
+      const title = rec.title || "—";
+      cells.push(`<td class="doubao-title-cell" title="${escapeHtml(title)}">${escapeHtml(title)}</td>`);
+      const sourceText = [rec.source_name, rec.discount_text].filter(Boolean).join(" · ") || rec.source_code || "—";
+      cells.push(`<td class="doubao-source-cell" title="${escapeHtml(sourceText)}">${escapeHtml(sourceText)}</td>`);
+      let costHtml = `<span>${escapeHtml(rec.cost_text || "—")}</span>`;
+      if (rec.original_cost_text && rec.original_cost_text !== rec.cost_text) {
+        costHtml += `<span class="doubao-cell-sub">原价 ${escapeHtml(rec.original_cost_text)}</span>`;
+      }
+      cells.push(`<td class="num doubao-cost-cell">${costHtml}</td>`);
+      return `<tr>${cells.join("")}</tr>`;
+    }).join("");
+  }
+
+  function doubaoCsvCell(value) {
+    const v = value === null || value === undefined ? "" : String(value);
+    return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  }
+
+  function exportDoubaoCSV() {
+    const cur = state.doubaoCurrent;
+    if (!cur || !cur.records.length) return;
+    const includeAccount = state.doubaoAccounts.length > 1;
+    const header = ["时间(本地时间)", "类型", "模型", "内容", "额度来源", "额度来源编码", "消耗", "原价", "折扣"];
+    if (includeAccount) header.unshift("账号");
+    const lines = [header.map(doubaoCsvCell).join(",")];
+    for (const rec of cur.records) {
+      const cells = [
+        R.formatTime(rec.timestamp_ms),
+        doubaoKindLabel(rec.kind),
+        rec.model,
+        rec.title,
+        rec.source_name,
+        rec.source_code,
+        rec.cost_text,
+        rec.original_cost_text,
+        rec.discount_text,
+      ];
+      if (includeAccount) cells.unshift(rec._accountLabel);
+      lines.push(cells.map(doubaoCsvCell).join(","));
+    }
+    const csv = "\ufeff" + lines.join("\r\n") + "\r\n";
+    const selected = state.doubaoAccounts.find((acc) => acc.id === state.doubaoFilters.account);
+    const label = selected ? selected.label : "all";
+    const slug = String(label).trim().replace(/[\\/:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "") || "all";
+    const day = R.eventDate(Date.now()).replace(/-/g, "");
+    const filename = `doubao-usage-${slug}-${day}.csv`;
+    if (bridge) {
+      state.exportingCount = cur.records.length;
+      bridge.send({ type: "export_csv", filename, content: csv });
+      return;
+    }
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast(`已导出 ${cur.records.length.toLocaleString("en-US")} 条豆包明细`);
+  }
+
+  function switchView(view) {
+    state.view = view === "doubao" ? "doubao" : "cursor";
+    const isDoubao = state.view === "doubao";
+    el.cursorView.classList.toggle("hidden", isDoubao);
+    el.doubaoView.classList.toggle("hidden", !isDoubao);
+    el.tabCursor.classList.toggle("active", !isDoubao);
+    el.tabDoubao.classList.toggle("active", isDoubao);
+    el.tabCursor.setAttribute("aria-selected", String(!isDoubao));
+    el.tabDoubao.setAttribute("aria-selected", String(isDoubao));
+    renderBanner();
+    renderFootNote();
+    if (isDoubao) renderDoubao();
+    else render();
+  }
+
   /* ---------- 导出 ---------- */
 
   function exportCsv() {
@@ -603,6 +1000,9 @@
   function bindEvents() {
     el.loginForm.addEventListener("submit", onLoginSubmit);
     el.logoutBtn.addEventListener("click", onLogout);
+
+    el.tabCursor.addEventListener("click", () => switchView("cursor"));
+    el.tabDoubao.addEventListener("click", () => switchView("doubao"));
 
     el.fStart.addEventListener("change", () => {
       state.filters.startDate = el.fStart.value;
@@ -676,6 +1076,62 @@
     });
 
     el.exportBtn.addEventListener("click", exportCsv);
+
+    el.dStart.addEventListener("change", () => {
+      state.doubaoFilters.startDate = el.dStart.value;
+      renderDoubao();
+    });
+    el.dEnd.addEventListener("change", () => {
+      state.doubaoFilters.endDate = el.dEnd.value;
+      renderDoubao();
+    });
+    el.dAccount.addEventListener("change", () => {
+      state.doubaoFilters.account = el.dAccount.value;
+      rebuildDoubaoModelOptions();
+      renderDoubao();
+    });
+    el.dType.addEventListener("change", () => {
+      state.doubaoFilters.type = el.dType.value;
+      renderDoubao();
+    });
+    el.dModel.addEventListener("change", () => {
+      state.doubaoFilters.model = el.dModel.value;
+      renderDoubao();
+    });
+
+    let doubaoSearchTimer = 0;
+    el.dSearch.addEventListener("input", () => {
+      clearTimeout(doubaoSearchTimer);
+      doubaoSearchTimer = setTimeout(() => {
+        state.doubaoSearch = el.dSearch.value.trim();
+        renderDoubao();
+      }, 120);
+    });
+
+    el.dReset.addEventListener("click", () => {
+      resetDoubaoFiltersToUi();
+      renderDoubao();
+    });
+    el.doubaoEmptyReset.addEventListener("click", () => {
+      resetDoubaoFiltersToUi();
+      renderDoubao();
+    });
+
+    el.doubaoHead.addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".th-btn");
+      if (!btn) return;
+      const th = btn.closest("th");
+      const key = th && th.getAttribute("data-key");
+      if (!key) return;
+      if (state.doubaoSort.key === key) {
+        state.doubaoSort.dir = state.doubaoSort.dir === "asc" ? "desc" : "asc";
+      } else {
+        state.doubaoSort = { key, dir: sortDefaultDir(key) };
+      }
+      renderDoubao();
+    });
+
+    el.doubaoExportBtn.addEventListener("click", exportDoubaoCSV);
 
     if (el.syncBtn) {
       el.syncBtn.addEventListener("click", () => {

@@ -32,6 +32,14 @@ public enum WebReportSnapshot {
         if config.monthlyPlanUsd == 0 { settings["monthly_plan_usd"] = 0 }
         if config.actualCny == 0 { settings["actual_cny"] = 0 }
 
+        let doubaoUsage: [[String: Any]] = DoubaoUsageStore.rows(config: config, directory: directory).map { row in
+            [
+                "account_id": row.accountId,
+                "label": row.label,
+                "records": row.records.map(\.dict),
+            ]
+        }
+
         return [
             "revision": 0,
             "updated_at": stamp,
@@ -40,6 +48,7 @@ public enum WebReportSnapshot {
             "accounts": accounts.map(accountDict),
             "settings": settings,
             "usage": usage,
+            "doubao_usage": doubaoUsage,
             "email": "本地数据",
             "storage": "local",
             "desktop": true,

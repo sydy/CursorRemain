@@ -28,6 +28,9 @@ public sealed record DoubaoIdentity(string Name, string AvatarUrl);
 public sealed class DoubaoClient
 {
     public const string QuotaUrl = "https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/";
+    public const string UsageTimelineUrl = "https://www.doubao.com/alice/commerce/usage/timeline/?aid=497858";
+    public const string UsageAid = "497858";
+    public const int UsagePageSize = 50;
     /// <summary>Chat page. Doubao has no separate subscription page: the SSR payload here also carries the account name.</summary>
     public const string SubscriptionUrl = "https://www.doubao.com/chat/";
     const string BrowserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -48,6 +51,150 @@ public sealed class DoubaoClient
         var result = UsageParser.ParseDoubaoQuota(payload);
         if (result.Snapshot is not null) return result.Snapshot;
         throw new CursorApiException(result.Error ?? "查询失败：接口返回格式异常", result.AuthError ? 401 : null);
+    }
+
+    /// <summary>抓取「豆包使用明细」并合并到本地缓存。分别拉取订阅(3)与活动赠送(7)两类额度来源。</summary>
+    public async Task<DoubaoUsageSyncResult> FetchUsageDetails(
+        string rawCookie,
+        string accountId,
+        double timeout = 20,
+        string? directory = null,
+        CancellationToken ct = default)
+    {
+        var cookie = DoubaoCredentials.Normalize(rawCookie);
+        if (cookie.Length == 0)
+            return new DoubaoUsageSyncResult { AuthError = true, Error = "未配置豆包 Cookie" };
+        var all = new List<DoubaoUsageRecord>();
+        var errors = new List<string>();
+        var authError = false;
+        var fetched = 0;
+        foreach (var category in new[] { 3, 7 })
+        {
+            var cursor = "";
+            var pages = 0;
+            while (pages < 60)
+            {
+                pages++;
+                JsonBag payload;
+                try
+                {
+                    payload = await RequestUsageTimeline(cookie, category, cursor, timeout, ct);
+                }
+                catch (CursorApiException err)
+                {
+                    if (err.IsAuthError) authError = true;
+                    errors.Add(err.Message);
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(ex.Message);
+                    break;
+                }
+                if (payload.IsEmpty)
+                {
+                    errors.Add("查询失败：接口返回格式异常");
+                    break;
+                }
+                var parsed = RustCore.Call("parse_doubao_usage_timeline", new
+                {
+                    payload = payload.RawElement,
+                    category,
+                });
+                var ok = parsed.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True;
+                if (!ok)
+                {
+                    if (parsed.TryGetProperty("auth_error", out var ae) && ae.ValueKind == JsonValueKind.True) authError = true;
+                    var err = parsed.TryGetProperty("error", out var ee) && ee.ValueKind == JsonValueKind.String
+                        ? (ee.GetString() ?? "查询失败")
+                        : "查询失败";
+                    errors.Add(err);
+                    break;
+                }
+                if (parsed.TryGetProperty("entries", out var entries) && entries.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in entries.EnumerateArray())
+                    {
+                        var rec = DoubaoUsageRecord.FromJson(item);
+                        if (rec is not null) { all.Add(rec); fetched++; }
+                    }
+                }
+                var hasMore = parsed.TryGetProperty("has_more", out var hm) && hm.ValueKind == JsonValueKind.True;
+                if (!hasMore) break;
+                var next = parsed.TryGetProperty("next_cursor", out var nc) && nc.ValueKind == JsonValueKind.String
+                    ? (nc.GetString() ?? "").Trim()
+                    : "";
+                if (next.Length == 0 || next == cursor) break;
+                cursor = next;
+            }
+        }
+        var stored = all.Count;
+        var aid = (accountId ?? "").Trim();
+        if (aid.Length > 0 && all.Count > 0)
+        {
+            var existing = DoubaoUsageStore.Load(aid, directory);
+            var merged = DoubaoUsageStore.MergeRecords(existing, all);
+            if (!DoubaoUsageStore.RecordsEqual(existing, merged)) DoubaoUsageStore.Save(merged, aid, directory);
+            stored = merged.Count;
+        }
+        return new DoubaoUsageSyncResult
+        {
+            Fetched = fetched,
+            Stored = stored,
+            AuthError = authError && all.Count == 0,
+            Error = errors.Count > 0 ? string.Join("；", errors.Distinct().Take(3)) : null,
+        };
+    }
+
+    internal async Task<JsonBag> RequestUsageTimeline(
+        string cookie, int category, string cursor, double timeout, CancellationToken ct)
+    {
+        var body = new Dictionary<string, object> { ["page_size"] = UsagePageSize, ["category"] = category };
+        if (!string.IsNullOrEmpty(cursor)) body["cursor"] = cursor;
+        var bodyJson = JsonSerializer.Serialize(body);
+        CursorApiException? last = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, UsageTimelineUrl);
+                req.Content = new StringContent(bodyJson, Encoding.UTF8, "application/json");
+                req.Headers.TryAddWithoutValidation("Accept", "application/json, text/plain, */*");
+                req.Headers.TryAddWithoutValidation("Origin", "https://www.doubao.com");
+                req.Headers.TryAddWithoutValidation("Referer", "https://www.doubao.com/member/quota-usage-detail");
+                req.Headers.TryAddWithoutValidation("User-Agent", BrowserUserAgent);
+                req.Headers.TryAddWithoutValidation("Cookie", cookie);
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(TimeSpan.FromSeconds(timeout));
+                using var resp = await _http.SendAsync(req, cts.Token);
+                var status = (int)resp.StatusCode;
+                var text = await resp.Content.ReadAsStringAsync(cts.Token);
+                if (status is 429 or >= 500)
+                {
+                    last = new CursorApiException($"HTTP {status}", status);
+                    await Task.Delay(250 * (1 << attempt), ct);
+                    continue;
+                }
+                if (status >= 400)
+                    throw new CursorApiException($"HTTP {status}: {SafePrefix(text, 200)}", status);
+                if (string.IsNullOrWhiteSpace(text)) return JsonBag.Null;
+                try { return JsonBag.Parse(text); }
+                catch { throw new CursorApiException("接口返回非 JSON"); }
+            }
+            catch (CursorApiException err)
+            {
+                if (err.Message.StartsWith("HTTP 4")) throw;
+                last = err;
+                if (attempt == 2) throw;
+            }
+            catch (Exception err) when (err is HttpRequestException or TaskCanceledException)
+            {
+                last = new CursorApiException(err is TaskCanceledException ? "请求超时" : "网络错误");
+                if (attempt == 2) throw last;
+                await Task.Delay(250 * (1 << attempt), ct);
+            }
+        }
+        throw last ?? new CursorApiException("网络错误");
     }
 
     /// <summary>取账号真实用户名 + 头像：`/chat` 页面的 SSR 数据里带昵称与头像，取不到返回空值。</summary>

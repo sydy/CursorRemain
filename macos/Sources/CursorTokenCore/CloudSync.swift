@@ -262,10 +262,12 @@ public enum CloudSync {
             let remote = (got["snapshot"] as? [String: Any]).map(AccountSync.parseSnapshot) ?? SyncSnapshot()
             var merged = AccountSync.mergeSnapshots(local, remote)
             var changed = AccountSync.applySnapshotToConfig(&cfg, merged)
-            if write && AccountSync.snapshotIdentity(merged) != AccountSync.snapshotIdentity(remote) {
-                merged.updatedAt = stamp
-                merged.deviceId = cfg.syncDeviceId
-                let put = try putStore(&cfg, merged: merged, revision: revision, stamp: stamp)
+            let upload = AccountSync.trimSnapshotForUpload(merged, budget: AccountSync.syncStorePlaintextBudget)
+            if write && AccountSync.snapshotIdentity(upload) != AccountSync.snapshotIdentity(remote) {
+                var outgoing = upload
+                outgoing.updatedAt = stamp
+                outgoing.deviceId = cfg.syncDeviceId
+                let put = try putStore(&cfg, merged: outgoing, revision: revision, stamp: stamp)
                 changed = put.changed || changed
                 revision = put.revision
                 status.pushed = put.pushed
@@ -314,14 +316,15 @@ public enum CloudSync {
             let remote = (got["snapshot"] as? [String: Any]).map(AccountSync.parseSnapshot) ?? SyncSnapshot()
             var local = AccountSync.snapshotFromConfig(cfg)
             local.deviceId = cfg.syncDeviceId
-            merged = AccountSync.mergeSnapshots(local, remote)
-            let changed = AccountSync.applySnapshotToConfig(&cfg, merged)
-            if AccountSync.snapshotIdentity(merged) == AccountSync.snapshotIdentity(remote) {
+            let combined = AccountSync.mergeSnapshots(local, remote)
+            let changed = AccountSync.applySnapshotToConfig(&cfg, combined)
+            var outgoing = AccountSync.trimSnapshotForUpload(combined, budget: AccountSync.syncStorePlaintextBudget)
+            if AccountSync.snapshotIdentity(outgoing) == AccountSync.snapshotIdentity(remote) {
                 return (false, changed, nextRevision)
             }
-            merged.updatedAt = stamp
-            merged.deviceId = cfg.syncDeviceId
-            let put = try authed(&cfg, method: "PUT", path: "/v1/store", body: try body(merged, revision: nextRevision))
+            outgoing.updatedAt = stamp
+            outgoing.deviceId = cfg.syncDeviceId
+            let put = try authed(&cfg, method: "PUT", path: "/v1/store", body: try body(outgoing, revision: nextRevision))
             return (true, changed, intValue(put["revision"]) ?? (nextRevision + 1))
         }
     }

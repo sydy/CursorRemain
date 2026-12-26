@@ -46,6 +46,19 @@ ACCOUNT_FIELDS = (
     "last_remaining",
 )
 SETTING_FIELDS = ("monthly_plan_usd", "usd_cny_rate", "actual_cny")
+DOUBAO_USAGE_FIELDS = (
+    "id",
+    "timestamp_ms",
+    "model",
+    "title",
+    "kind",
+    "source_code",
+    "source_name",
+    "cost_text",
+    "original_cost_text",
+    "discount_text",
+    "category",
+)
 EVENT_FIELDS = (
     "id",
     "timestamp_ms",
@@ -81,6 +94,33 @@ def clean_events(rows):
     return [pick(row, EVENT_FIELDS) for row in rows if isinstance(row, dict)]
 
 
+def clean_doubao_usage(rows):
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("account_id"):
+            continue
+        records = []
+        raw_records = row.get("records")
+        if isinstance(raw_records, list):
+            for raw in raw_records:
+                if not isinstance(raw, dict):
+                    continue
+                rec = pick(raw, DOUBAO_USAGE_FIELDS)
+                if not rec.get("id") or not rec.get("timestamp_ms"):
+                    continue
+                records.append(rec)
+        out.append(
+            {
+                "account_id": row.get("account_id"),
+                "label": row.get("label") or "",
+                "records": records,
+            }
+        )
+    return out
+
+
 def sanitize_snapshot(payload: dict, email: str, storage: str) -> dict:
     snap = payload.get("snapshot") if isinstance(payload, dict) else None
     if not isinstance(snap, dict):
@@ -106,6 +146,7 @@ def sanitize_snapshot(payload: dict, email: str, storage: str) -> dict:
         "accounts": accounts,
         "settings": pick(snap.get("settings") or {}, SETTING_FIELDS),
         "usage": usage,
+        "doubao_usage": clean_doubao_usage(snap.get("doubao_usage")),
         "email": email,
         "storage": storage,
     }

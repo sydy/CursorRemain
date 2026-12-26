@@ -272,7 +272,7 @@ final class WebReportWindowController: NSObject, NSWindowDelegate {
         }
         pushSyncState(true)
         Task { @MainActor in
-            await store.sync()
+            await store.sync(forceDoubao: true)
             self.pushSyncState(store.syncing)
             self.pushSnapshot()
             self.flushSyncToast()
