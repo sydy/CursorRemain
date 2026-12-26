@@ -1,7 +1,7 @@
-# Cursor 余量 · 用量明细 Web 原型
+# Cursor 余量 · 用量明细 Web 版
 
-把桌面端「用量报表」里的**查看明细**搬到 Web 页面里管理：筛选、KPI、模型汇总、明细表和导出 CSV。
-只读，计算口径与 Rust `core`（`build_report` / `cny_by_id` / `usage_events_csv_full`）对齐；同步、用量图与账号对比仍在桌面端。
+把桌面端「用量报表」里的**查看明细**搬到 Web 页面里管理：Cursor 与豆包两个页签、筛选条件持久化、KPI、模型汇总、每日使用走势、明细表和导出 CSV。
+只读，Cursor 计算口径与 Rust `core`（`build_report` / `cny_by_id` / `usage_events_csv_full`）对齐；豆包按明细的 `cost_text` 汇总消耗积分，免费记录按原价统计节省积分。同步与账号管理仍在桌面端。
 
 线上地址：<https://remain.harker.cn>（独立二级域名，不与其它服务共用）
 
@@ -41,7 +41,8 @@ python3 server.py --host 127.0.0.1 --port 18090 --sync-url http://127.0.0.1:8010
 - 只支持云同步的「服务器保存明细」模式；端到端信封模式会提示到桌面端切换。
 - 其它接口：`GET /api/health`、`GET /api/me`、`POST /api/logout`。
 - 也接受 `Authorization: Bearer <token>`（用于接口排查与自动测试）。
-- 云同步服务保留近 21 天明细，因此 Web 上能看到的时间范围以快照为准。
+- 云同步快照随桌面端同步（客户端最多上传近 120 天明细），因此 Web 上能看到的时间范围以快照为准。
+- 筛选条件、搜索、排序、当前页签和走势指标保存在浏览器 `localStorage`（文件/受限环境下用 `window.name` 兜底）；首次打开与点「重置」默认东八区当前自然月。
 
 ### 与桌面端口径对齐
 
@@ -83,5 +84,5 @@ ssh -i ~/.ssh/keys/233key root@81.70.23.233 \
 ## 下一步
 
 1. 把同一套 `public/` 页面嵌入桌面端 WebView2 / WKWebView，由原生注入数据与能力（同步、打开账号设置等），复用一套界面。
-2. 补用量图（按日/按小时堆叠）、账号对比页签。
+2. 补按小时堆叠图、账号对比页签。
 3. 服务端对 `/v1/store` 结果做短 TTL 缓存与 ETag，减少手机端每次刷新的等待。

@@ -77,6 +77,155 @@
     return String(n);
   }
 
+  /* ---------- 豆包消耗积分与日报聚合 ---------- */
+
+  /* 豆包明细的 cost_text 可能是 "29.09"、"12 积分" 这样的数值文本，也可能是 "免费" */
+  function parsePointsValue(value) {
+    if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : 0;
+    const m = /^\s*(\d+(?:\.\d+)?)\s*(?:积分|点)?\s*$/.exec(String(value === null || value === undefined ? "" : value));
+    if (!m) return 0;
+    const n = Number(m[1]);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function isFreeCostText(value) {
+    return /免费/.test(String(value === null || value === undefined ? "" : value));
+  }
+
+  /* 单条豆包明细：consumed=实际消耗积分，list=原价积分，saved=免费/抵扣掉的积分 */
+  function doubaoCost(rec) {
+    rec = rec || {};
+    const raw = String(rec.cost_text === null || rec.cost_text === undefined ? "" : rec.cost_text).trim();
+    const free = isFreeCostText(raw);
+    const consumed = free ? 0 : parsePointsValue(raw);
+    const original = parsePointsValue(rec.original_cost_text);
+    const list = original > 0 ? original : consumed;
+    const saved = Math.max(0, list - consumed);
+    return { free, consumed, list, saved, raw };
+  }
+
+  function formatPoints(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return "—";
+    const v = Math.max(0, n);
+    const rounded = Math.round(v * 100) / 100;
+    const hasFraction = Math.abs(rounded - Math.round(rounded)) > 1e-9;
+    return rounded.toLocaleString("en-US", {
+      minimumFractionDigits: hasFraction ? 2 : 0,
+      maximumFractionDigits: 2,
+    });
+  }
+
+  function formatPointsUnit(value) {
+    const text = formatPoints(value);
+    return text === "—" ? text : text + " 积分";
+  }
+
+  function normalizeDoubaoKind(value, model) {
+    const k = String(value || "").trim().toLowerCase();
+    if (k === "image" || k === "video" || k === "chat") return k;
+    const m = String(model || "").toLowerCase();
+    if (/seedream|seededit|image|图片|即梦/.test(m)) return "image";
+    if (/seedance|video|视频/.test(m)) return "video";
+    return "chat";
+  }
+
+  /* 豆包明细聚合：保持传入顺序无关，日报按日期升序、模型按消耗积分降序 */
+  function buildDoubaoReport(records) {
+    const list = Array.isArray(records) ? records : [];
+    const counts = { image: 0, video: 0, chat: 0 };
+    const dailyMap = new Map();
+    const modelMap = new Map();
+    const sourceMap = new Map();
+    let totalPoints = 0;
+    let savedPoints = 0;
+    let freeCount = 0;
+    let latestMs = 0;
+
+    for (let i = 0; i < list.length; i++) {
+      const rec = list[i] || {};
+      const info = doubaoCost(rec);
+      const kind = normalizeDoubaoKind(rec.kind, rec.model);
+      const ts = Number(rec.timestamp_ms) || 0;
+      const model = rec.model && String(rec.model).trim() ? String(rec.model).trim() : "—";
+      const source = String(rec.source_name || "").trim() || String(rec.source_code || "").trim() || "未知来源";
+      totalPoints += info.consumed;
+      savedPoints += info.saved;
+      if (info.free) freeCount++;
+      if (ts > latestMs) latestMs = ts;
+      counts[kind] += 1;
+
+      const day = eventDate(ts);
+      const drow = dailyMap.get(day) || { date: day, points: 0, count: 0, freeCount: 0, savedPoints: 0 };
+      drow.points += info.consumed;
+      drow.count += 1;
+      if (info.free) drow.freeCount += 1;
+      drow.savedPoints += info.saved;
+      dailyMap.set(day, drow);
+
+      const mrow = modelMap.get(model) || { name: model, points: 0, count: 0, freeCount: 0, savedPoints: 0 };
+      mrow.points += info.consumed;
+      mrow.count += 1;
+      if (info.free) mrow.freeCount += 1;
+      mrow.savedPoints += info.saved;
+      modelMap.set(model, mrow);
+
+      const srow = sourceMap.get(source) || { name: source, points: 0, count: 0, freeCount: 0, savedPoints: 0 };
+      srow.points += info.consumed;
+      srow.count += 1;
+      if (info.free) srow.freeCount += 1;
+      srow.savedPoints += info.saved;
+      sourceMap.set(source, srow);
+    }
+
+    const models = Array.from(modelMap.values())
+      .sort((a, b) => b.points - a.points || b.count - a.count || a.name.localeCompare(b.name, "zh-CN"))
+      .map((row) => Object.assign({}, row, { share: totalPoints > 0 ? row.points / totalPoints : 0 }));
+    const sources = Array.from(sourceMap.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh-CN"));
+    const daily = Array.from(dailyMap.values()).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return {
+      eventCount: list.length,
+      totalPoints,
+      savedPoints,
+      freeCount,
+      counts,
+      models,
+      sources,
+      daily,
+      latestMs,
+      modelsCount: models.length,
+    };
+  }
+
+  /* 把有数据的日期序列补齐为连续日期（东八区），范围结束日期若晚于今天则截到今天 */
+  function fillDailySeries(rows, startDate, endDate, todayDate) {
+    const byDate = new Map();
+    const dates = [];
+    for (const row of rows || []) {
+      if (!row || !row.date) continue;
+      byDate.set(String(row.date), row);
+      dates.push(String(row.date));
+    }
+    dates.sort();
+    const todayText = /^\d{4}-\d{2}-\d{2}$/.test(String(todayDate || ""))
+      ? String(todayDate)
+      : eventDate(Date.now());
+    let s = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate || "")) ? String(startDate) : "";
+    let e = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || "")) ? String(endDate) : "";
+    if (!e) e = todayText;
+    if (e > todayText) e = todayText;
+    if (!s) s = dates[0] || e;
+    const startMs = dateStartMs(s);
+    const endMs = dateStartMs(e);
+    if (startMs === null || endMs === null || startMs > endMs) return [];
+    const series = [];
+    for (let t = startMs, guard = 0; t <= endMs && guard < 4000; t += MS_DAY, guard++) {
+      const key = eventDate(t);
+      series.push(byDate.get(key) || { date: key, count: 0 });
+    }
+    return series;
+  }
+
   function formatDiscount(cny, cents, rate, kind) {
     if (String(kind || "").trim().toLowerCase() === "free") return "—";
     cny = Number(cny);
@@ -510,6 +659,13 @@
     formatCny,
     formatTokenCount,
     formatDiscount,
+    parsePointsValue,
+    doubaoCost,
+    formatPoints,
+    formatPointsUnit,
+    normalizeDoubaoKind,
+    buildDoubaoReport,
+    fillDailySeries,
     formatDetailCost,
     formatCsvCost,
     isZeroUsageEvent,

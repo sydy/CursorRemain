@@ -66,7 +66,7 @@
         </div>
         <div>
           <h1>用量明细</h1>
-          <div class="sub" id="brand-sub">Cursor 余量 · Web 原型</div>
+          <div class="sub" id="brand-sub">Cursor 余量 · Web</div>
         </div>
       </div>
       <div class="top-right">
@@ -151,6 +151,24 @@
         <section class="kpi-grid" id="kpi" aria-label="汇总指标"></section>
         <div class="meta-line" id="meta-line"></div>
 
+        <section class="card trend-card" aria-label="Cursor 每日使用走势">
+          <div class="card-head trend-head">
+            <div class="trend-title-wrap">
+              <h2>每日使用走势</h2>
+              <div id="cursor-trend-summary" class="trend-summary"></div>
+            </div>
+            <div class="trend-actions">
+              <span id="cursor-trend-hint" class="hint">点柱条筛选当日</span>
+              <div class="segmented" id="cursor-trend-metrics" role="group" aria-label="Cursor 走势指标">
+                <button type="button" class="seg-btn active" data-metric="cny" aria-pressed="true">实付</button>
+                <button type="button" class="seg-btn" data-metric="tokens" aria-pressed="false">Token</button>
+                <button type="button" class="seg-btn" data-metric="count" aria-pressed="false">次数</button>
+              </div>
+            </div>
+          </div>
+          <div class="trend-body" id="cursor-trend"></div>
+        </section>
+
         <section class="card models-card">
           <div class="card-head">
             <h2>模型消耗</h2>
@@ -231,8 +249,38 @@
           </details>
         </section>
 
-        <section class="kpi-grid" id="doubao-kpi" aria-label="豆包使用汇总"></section>
+        <section class="kpi-grid doubao-kpi-grid" id="doubao-kpi" aria-label="豆包使用汇总"></section>
         <div class="meta-line" id="doubao-meta-line"></div>
+
+        <section class="card trend-card" aria-label="豆包每日使用走势">
+          <div class="card-head trend-head">
+            <div class="trend-title-wrap">
+              <h2>每日使用走势</h2>
+              <div id="doubao-trend-summary" class="trend-summary"></div>
+            </div>
+            <div class="trend-actions">
+              <span id="doubao-trend-hint" class="hint">点柱条筛选当日</span>
+              <div class="segmented" id="doubao-trend-metrics" role="group" aria-label="豆包走势指标">
+                <button type="button" class="seg-btn active" data-metric="points" aria-pressed="true">消耗积分</button>
+                <button type="button" class="seg-btn" data-metric="count" aria-pressed="false">使用次数</button>
+              </div>
+            </div>
+          </div>
+          <div class="trend-body" id="doubao-trend"></div>
+        </section>
+
+        <section class="card models-card">
+          <div class="card-head">
+            <h2>模型消耗</h2>
+            <span id="doubao-models-hint" class="hint">点模型名可筛选明细</span>
+          </div>
+          <div class="table-wrap short">
+            <table class="simple-table" id="doubao-models-table">
+              <thead id="doubao-models-head"></thead>
+              <tbody id="doubao-models-body"></tbody>
+            </table>
+          </div>
+        </section>
 
         <section class="card details-card">
           <div class="card-head details-head">

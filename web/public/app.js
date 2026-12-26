@@ -16,6 +16,8 @@
   const DOUBAO_TYPES = ["", "image", "video", "chat"];
   const CURSOR_SORT_KEYS = new Set(["date", "account", "user", "kind", "model", "tokens", "cost", "cny", "cloud"]);
   const DOUBAO_SORT_KEYS = new Set(["date", "account", "type", "model", "title", "source", "cost"]);
+  const CURSOR_TREND_KEYS = new Set(["cny", "tokens", "count"]);
+  const DOUBAO_TREND_KEYS = new Set(["points", "count"]);
 
   function defaultCursorFilters() {
     const range = R.currentMonthRange(Date.now());
@@ -81,6 +83,7 @@
       },
       search: typeof src.search === "string" ? src.search : "",
       sort: normalizeStoredSort(src.sort, CURSOR_SORT_KEYS, { key: "date", dir: "desc" }),
+      trendMetric: CURSOR_TREND_KEYS.has(src.trendMetric) ? src.trendMetric : "cny",
     };
   }
 
@@ -98,6 +101,7 @@
       },
       search: typeof src.search === "string" ? src.search : "",
       sort: normalizeStoredSort(src.sort, DOUBAO_SORT_KEYS, { key: "date", dir: "desc" }),
+      trendMetric: DOUBAO_TREND_KEYS.has(src.trendMetric) ? src.trendMetric : "points",
     };
   }
 
@@ -137,6 +141,10 @@
 
     kpi: $("#kpi"),
     metaLine: $("#meta-line"),
+    cursorTrendSummary: $("#cursor-trend-summary"),
+    cursorTrendHint: $("#cursor-trend-hint"),
+    cursorTrendMetrics: $("#cursor-trend-metrics"),
+    cursorTrend: $("#cursor-trend"),
 
     modelsHead: $("#models-head"),
     modelsBody: $("#models-body"),
@@ -173,6 +181,13 @@
     doubaoFilterBadge: $("#doubao-filter-badge"),
     doubaoKpi: $("#doubao-kpi"),
     doubaoMeta: $("#doubao-meta-line"),
+    doubaoTrendSummary: $("#doubao-trend-summary"),
+    doubaoTrendHint: $("#doubao-trend-hint"),
+    doubaoTrendMetrics: $("#doubao-trend-metrics"),
+    doubaoTrend: $("#doubao-trend"),
+    doubaoModelsHint: $("#doubao-models-hint"),
+    doubaoModelsHead: $("#doubao-models-head"),
+    doubaoModelsBody: $("#doubao-models-body"),
     doubaoCount: $("#doubao-detail-count"),
     doubaoHint: $("#doubao-detail-hint"),
     doubaoExportBtn: $("#doubao-export-btn"),
@@ -193,6 +208,8 @@
     filters: Object.assign({}, INITIAL_CURSOR_QUERY.filters),
     search: INITIAL_CURSOR_QUERY.search,
     sort: Object.assign({}, INITIAL_CURSOR_QUERY.sort),
+    cursorTrendMetric: INITIAL_CURSOR_QUERY.trendMetric,
+    cursorTrend: null,
     modelNames: [],
     current: null,
     desktop: false,
@@ -204,6 +221,8 @@
     doubaoFilters: Object.assign({}, INITIAL_DOUBAO_QUERY.filters),
     doubaoSearch: INITIAL_DOUBAO_QUERY.search,
     doubaoSort: Object.assign({}, INITIAL_DOUBAO_QUERY.sort),
+    doubaoTrendMetric: INITIAL_DOUBAO_QUERY.trendMetric,
+    doubaoTrend: null,
     doubaoModelNames: [],
     doubaoCurrent: { records: [] },
   };
@@ -214,8 +233,8 @@
       payload = JSON.stringify({
         version: 1,
         view: state.view,
-        cursor: { filters: state.filters, search: state.search, sort: state.sort },
-        doubao: { filters: state.doubaoFilters, search: state.doubaoSearch, sort: state.doubaoSort },
+        cursor: { filters: state.filters, search: state.search, sort: state.sort, trendMetric: state.cursorTrendMetric },
+        doubao: { filters: state.doubaoFilters, search: state.doubaoSearch, sort: state.doubaoSort, trendMetric: state.doubaoTrendMetric },
       });
     } catch (_) {
       return;
@@ -550,6 +569,7 @@
 
     renderKpi(report);
     renderMeta(report);
+    renderCursorTrend(report);
     renderModels(report);
     renderDetails(report, sorted, hasUser);
   }
@@ -584,14 +604,14 @@
     if (state.desktop) {
       el.footNote.textContent = state.view === "doubao"
         ? "桌面端内嵌视图 · 豆包使用明细来自本机缓存（保留约 120 天）· 点右上角「同步」可刷新额度与明细"
-        : "桌面端内嵌视图 · 数据来自本机明细缓存（保留 120 天）· 用量图与账号对比在「用量报表」窗口";
+        : "桌面端内嵌视图 · 数据来自本机明细缓存（保留约 120 天）· 同步与账号管理在「用量报表」窗口";
       return;
     }
     const parts = state.view === "doubao"
-      ? ["Web 原型 v0.2", "豆包明细来自云同步快照（本地保留约 120 天）"]
-      : ["Web 原型 v0.2", "数据来自云同步快照（服务端保留近 21 天）"];
+      ? ["Web 版", "豆包明细来自云同步快照（最多保留约 120 天）· 消耗积分按「消耗」列数值汇总"]
+      : ["Web 版", "数据来自云同步快照（最多保留约 120 天）"];
     if (fetchedMs) parts.push("拉取于 " + R.formatTime(fetchedMs));
-    parts.push("同步、用量图与账号对比仍在桌面端");
+    parts.push("同步与账号管理仍在桌面端");
     el.footNote.textContent = parts.join(" · ");
   }
 
@@ -613,6 +633,18 @@
     renderFootNote();
   }
 
+  function renderKpiCells(container, cells) {
+    if (!container) return;
+    container.innerHTML = cells
+      .map(([label, value, sub]) => (
+        `<div class="kpi"><div class="kpi-label">${escapeHtml(label)}</div>` +
+        `<div class="kpi-value">${escapeHtml(value)}</div>` +
+        (sub ? `<div class="kpi-sub">${escapeHtml(sub)}</div>` : "") +
+        "</div>"
+      ))
+      .join("");
+  }
+
   function renderKpi(report) {
     const discount = R.formatDiscount(report.totalCny, report.totalCents, report.usdCnyRate, "");
     const perMillion = R.formatPerMillionKpi(report.totalCny, report.totalTokens);
@@ -623,9 +655,7 @@
       ["折扣", discount],
       ["每百万 Token", perMillion || "—"],
     ];
-    el.kpi.innerHTML = cells
-      .map(([label, value]) => `<div class="kpi"><div class="kpi-label">${escapeHtml(label)}</div><div class="kpi-value">${escapeHtml(value)}</div></div>`)
-      .join("");
+    renderKpiCells(el.kpi, cells);
   }
 
   function renderMeta(report) {
@@ -639,6 +669,308 @@
     const spend = R.formatSpendKpi(report);
     if (spend) parts.push(spend);
     el.metaLine.innerHTML = parts.map((text) => `<span>${escapeHtml(text)}</span>`).join("");
+  }
+
+  /* ---------- 每日使用走势 ---------- */
+
+  function niceCeil(value) {
+    if (!(value > 0) || !Number.isFinite(value)) return 0;
+    const exp = Math.floor(Math.log10(value));
+    const base = Math.pow(10, exp);
+    const frac = value / base;
+    let nice;
+    if (frac <= 1) nice = 1;
+    else if (frac <= 2) nice = 2;
+    else if (frac <= 5) nice = 5;
+    else nice = 10;
+    return nice * base;
+  }
+
+  function formatTrendAxis(value, metric) {
+    const n = Math.max(0, Number(value) || 0);
+    if (metric === "cny") {
+      if (n >= 10000) return "¥" + (n / 10000).toFixed(n % 10000 === 0 ? 0 : 1) + "万";
+      if (n >= 100) return "¥" + Math.round(n).toLocaleString("en-US");
+      if (n >= 10) return "¥" + (Math.round(n * 10) / 10).toFixed(1);
+      if (n >= 1) return "¥" + (Math.round(n * 10) / 10).toFixed(1);
+      const r = Math.round(n * 100) / 100;
+      return "¥" + (Math.abs(r - Math.round(r)) < 1e-9 ? r.toFixed(0) : r.toFixed(2));
+    }
+    if (metric === "tokens") {
+      if (n >= 1e8) return (n / 1e8).toFixed(1) + "亿";
+      if (n >= 1e4) return (n / 1e4).toFixed(n >= 1e6 ? 0 : 1) + "万";
+      return String(Math.round(n));
+    }
+    if (metric === "points") {
+      if (n >= 10000) return (n / 10000).toFixed(1) + "万";
+      if (n >= 100) return Math.round(n).toLocaleString("en-US");
+      if (n >= 1) return String(Math.round(n * 10) / 10);
+      return String(Math.round(n * 100) / 100);
+    }
+    return Math.round(n).toLocaleString("en-US");
+  }
+
+  function cursorTrendConfig(metric) {
+    if (metric === "tokens") {
+      return {
+        metric: "tokens", label: "Token", axisKind: "tokens",
+        value: (row) => Number(row.tokens) || 0,
+        formatValue: (v) => R.formatTokenCount(v) + " Token",
+        formatAvg: (v) => R.formatTokenCount(v) + " Token",
+        tipExtra: (row) => `${Number(row.count) || 0} 次请求 · 费用 ${R.formatCny(Number(row.cny) || 0)}`,
+        emptyText: "当前筛选暂无 Token 消耗",
+      };
+    }
+    if (metric === "count") {
+      return {
+        metric: "count", label: "请求数", axisKind: "count",
+        value: (row) => Number(row.count) || 0,
+        formatValue: (v) => Math.round(v).toLocaleString("en-US") + " 次",
+        formatAvg: (v) => (Math.round(v * 10) / 10).toLocaleString("en-US") + " 次",
+        tipExtra: (row) => `费用 ${R.formatCny(Number(row.cny) || 0)} · ${R.formatTokenCount(Number(row.tokens) || 0)} Token`,
+        emptyText: "当前筛选暂无请求记录",
+      };
+    }
+    return {
+      metric: "cny", label: "分摊实付", axisKind: "cny",
+      value: (row) => Number(row.cny) || 0,
+      formatValue: (v) => R.formatCny(v),
+      formatAvg: (v) => R.formatCny(v),
+      tipExtra: (row) => `${Number(row.count) || 0} 次请求 · ${R.formatTokenCount(Number(row.tokens) || 0)} Token`,
+      emptyText: "当前筛选暂无实付记录",
+    };
+  }
+
+  function doubaoTrendConfig(metric) {
+    if (metric === "count") {
+      return {
+        metric: "count", label: "使用次数", axisKind: "count",
+        value: (row) => Number(row.count) || 0,
+        formatValue: (v) => Math.round(v).toLocaleString("en-US") + " 次",
+        formatAvg: (v) => (Math.round(v * 10) / 10).toLocaleString("en-US") + " 次",
+        tipExtra: (row) => `消耗 ${R.formatPointsUnit(Number(row.points) || 0)} · 免费 ${Number(row.freeCount) || 0} 次`,
+        emptyText: "当前筛选暂无豆包使用记录",
+      };
+    }
+    return {
+      metric: "points", label: "消耗积分", axisKind: "points",
+      value: (row) => Number(row.points) || 0,
+      formatValue: (v) => R.formatPointsUnit(v),
+      formatAvg: (v) => R.formatPointsUnit(v),
+      tipExtra: (row) => `${Number(row.count) || 0} 次使用 · 免费 ${Number(row.freeCount) || 0} 次 · 节省 ${R.formatPoints(Number(row.savedPoints) || 0)} 积分`,
+      emptyText: "当前筛选暂无积分消耗（可切换「使用次数」查看免费记录）",
+    };
+  }
+
+  function trendSummaryHtml(stats, cfg) {
+    if (!stats.days) return '<span class="trend-stat-empty">所选日期范围晚于今天</span>';
+    if (!stats.hasData) return '<span class="trend-stat-empty">当前筛选暂无使用记录</span>';
+    const items = [
+      ["累计", cfg.formatValue(stats.total)],
+      ["日均", cfg.formatAvg(stats.avg)],
+      ["峰值", `${cfg.formatValue(stats.peak)}（${stats.peakDate.slice(5)}）`],
+      ["活跃", `${stats.activeDays} 天`],
+    ];
+    return items.map(([label, value]) => `<span>${escapeHtml(label)} <b>${escapeHtml(value)}</b></span>`).join("");
+  }
+
+  function renderTrendChart(container, series, cfg, options) {
+    options = options || {};
+    const width = Math.max(280, Math.round(container.clientWidth || 0) || 800);
+    const height = 220;
+    const padL = 50;
+    const padR = 14;
+    const padT = 16;
+    const padB = 30;
+    const plotW = Math.max(120, width - padL - padR);
+    const plotH = height - padT - padB;
+    const values = series.map((row) => Number(cfg.value(row)) || 0);
+    let total = 0;
+    let peak = 0;
+    let peakIdx = -1;
+    let activeDays = 0;
+    for (let i = 0; i < values.length; i++) {
+      const v = values[i];
+      total += v;
+      if (v > 0) activeDays++;
+      if (v > peak) { peak = v; peakIdx = i; }
+    }
+    const stats = {
+      total,
+      avg: series.length ? total / series.length : 0,
+      peak,
+      peakDate: peakIdx >= 0 ? series[peakIdx].date : "",
+      activeDays,
+      days: series.length,
+      hasData: peak > 0,
+      startDate: series.length ? series[0].date : "",
+      endDate: series.length ? series[series.length - 1].date : "",
+    };
+    if (!series.length) {
+      container.innerHTML = `<div class="trend-empty">${escapeHtml(options.emptyText || "当前筛选暂无数据")}</div>`;
+      return stats;
+    }
+    if (!(peak > 0)) {
+      container.innerHTML = `<div class="trend-empty">${escapeHtml(cfg.emptyText || "当前筛选暂无使用记录")}</div>`;
+      return stats;
+    }
+    const yMax = niceCeil(peak);
+    const parts = [];
+    const aria = `${cfg.label}每日使用走势，${stats.startDate} 至 ${stats.endDate}，累计 ${cfg.formatValue(total)}，峰值 ${cfg.formatValue(peak)}（${stats.peakDate}）`;
+    parts.push(`<svg class="trend-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(aria)}">`);
+    for (let g = 0; g <= 4; g++) {
+      const val = (yMax * g) / 4;
+      const y = padT + plotH - (val / yMax) * plotH;
+      parts.push(`<line class="trend-grid${g === 0 ? " base" : ""}" x1="${padL}" y1="${y.toFixed(2)}" x2="${width - padR}" y2="${y.toFixed(2)}"></line>`);
+      parts.push(`<text class="trend-axis-text" x="${padL - 8}" y="${(y + 4).toFixed(2)}" text-anchor="end">${escapeHtml(formatTrendAxis(val, cfg.axisKind))}</text>`);
+    }
+    if (stats.avg > 0) {
+      const avgY = padT + plotH - (stats.avg / yMax) * plotH;
+      parts.push(`<line class="trend-avg-line" x1="${padL}" y1="${avgY.toFixed(2)}" x2="${width - padR}" y2="${avgY.toFixed(2)}"></line>`);
+    }
+    const n = series.length;
+    const slot = plotW / n;
+    const barW = Math.min(34, Math.max(2.2, slot * 0.62));
+    const rx = Math.min(4, barW / 2);
+    const selectedDate = options.selectedDate || "";
+    for (let i = 0; i < n; i++) {
+      const v = values[i];
+      if (!(v > 0)) continue;
+      const h = Math.max(2, (v / yMax) * plotH);
+      const x = padL + i * slot + (slot - barW) / 2;
+      const y = padT + plotH - h;
+      const cls = "trend-bar" + (series[i].date === stats.peakDate ? " is-peak" : "") + (selectedDate && series[i].date === selectedDate ? " is-selected" : "");
+      parts.push(`<rect class="${cls}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barW.toFixed(2)}" height="${h.toFixed(2)}" rx="${rx.toFixed(2)}"></rect>`);
+    }
+    const labelIndexes = [];
+    const maxLabels = width < 460 ? 5 : 7;
+    const step = Math.max(1, Math.ceil(n / maxLabels));
+    for (let i = 0; i < n; i += step) labelIndexes.push(i);
+    if (labelIndexes[labelIndexes.length - 1] !== n - 1) {
+      if (labelIndexes.length > 1 && (n - 1 - labelIndexes[labelIndexes.length - 1]) < step * 0.6) labelIndexes.pop();
+      labelIndexes.push(n - 1);
+    }
+    labelIndexes.forEach((i) => {
+      const cx = padL + i * slot + slot / 2;
+      let anchor = "middle";
+      let tx = cx;
+      if (n > 1 && i === 0) { anchor = "start"; tx = padL; }
+      else if (n > 1 && i === n - 1) { anchor = "end"; tx = width - padR; }
+      parts.push(`<text class="trend-axis-text" x="${tx.toFixed(2)}" y="${height - 9}" text-anchor="${anchor}">${escapeHtml(series[i].date.slice(5))}</text>`);
+    });
+    for (let i = 0; i < n; i++) {
+      const hx = padL + i * slot;
+      const date = series[i].date;
+      const label = `${date} ${cfg.label} ${cfg.formatValue(values[i])}`;
+      parts.push(`<rect class="trend-hit" data-trend-idx="${i}" data-trend-date="${escapeHtml(date)}" x="${hx.toFixed(2)}" y="${padT}" width="${slot.toFixed(2)}" height="${plotH}" aria-label="${escapeHtml(label)}"></rect>`);
+    }
+    parts.push("</svg>");
+    parts.push('<div class="trend-tip" aria-hidden="true"></div>');
+    container.innerHTML = `<div class="trend-chart">${parts.join("")}</div>`;
+    return stats;
+  }
+
+  function updateSegmented(container, activeMetric) {
+    if (!container) return;
+    container.querySelectorAll(".seg-btn").forEach((btn) => {
+      const active = btn.getAttribute("data-metric") === activeMetric;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  function renderCursorTrend(report) {
+    if (!el.cursorTrend) return;
+    const metric = CURSOR_TREND_KEYS.has(state.cursorTrendMetric) ? state.cursorTrendMetric : "cny";
+    const cfg = cursorTrendConfig(metric);
+    const f = state.filters;
+    const series = R.fillDailySeries(report.daily, f.startDate, f.endDate, R.eventDate(Date.now()));
+    const single = Boolean(f.startDate && f.endDate && f.startDate === f.endDate);
+    const stats = renderTrendChart(el.cursorTrend, series, cfg, {
+      selectedDate: single ? f.startDate : "",
+      emptyText: series.length ? "" : "所选日期范围晚于今天",
+    });
+    if (el.cursorTrendSummary) el.cursorTrendSummary.innerHTML = trendSummaryHtml(stats, cfg);
+    if (el.cursorTrendHint) el.cursorTrendHint.textContent = single ? "已选中单日 · 点「重置」返回本月" : "点柱条筛选当日 · 虚线为日均";
+    updateSegmented(el.cursorTrendMetrics, metric);
+    state.cursorTrend = { series, config: cfg, stats, onPick: (date) => pickTrendDate("cursor", date) };
+  }
+
+  function renderDoubaoTrend(report) {
+    if (!el.doubaoTrend) return;
+    const metric = DOUBAO_TREND_KEYS.has(state.doubaoTrendMetric) ? state.doubaoTrendMetric : "points";
+    const cfg = doubaoTrendConfig(metric);
+    const f = state.doubaoFilters;
+    const series = R.fillDailySeries(report.daily, f.startDate, f.endDate, R.eventDate(Date.now()));
+    const single = Boolean(f.startDate && f.endDate && f.startDate === f.endDate);
+    const stats = renderTrendChart(el.doubaoTrend, series, cfg, {
+      selectedDate: single ? f.startDate : "",
+      emptyText: series.length ? "" : "所选日期范围晚于今天",
+    });
+    if (el.doubaoTrendSummary) el.doubaoTrendSummary.innerHTML = trendSummaryHtml(stats, cfg);
+    if (el.doubaoTrendHint) el.doubaoTrendHint.textContent = single ? "已选中单日 · 点「重置」返回本月" : "点柱条筛选当日 · 虚线为日均";
+    updateSegmented(el.doubaoTrendMetrics, metric);
+    state.doubaoTrend = { series, config: cfg, stats, onPick: (date) => pickTrendDate("doubao", date) };
+  }
+
+  function pickTrendDate(kind, date) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ""))) return;
+    if (kind === "doubao") {
+      state.doubaoFilters.startDate = date;
+      state.doubaoFilters.endDate = date;
+      if (el.dStart) el.dStart.value = date;
+      if (el.dEnd) el.dEnd.value = date;
+      persistQueryState();
+      renderDoubao();
+      toast(`已筛选 ${date} 当日豆包明细，点「重置」返回本月`);
+      return;
+    }
+    state.filters.startDate = date;
+    state.filters.endDate = date;
+    if (el.fStart) el.fStart.value = date;
+    if (el.fEnd) el.fEnd.value = date;
+    persistQueryState();
+    render();
+    toast(`已筛选 ${date} 当日 Cursor 明细，点「重置」返回本月`);
+  }
+
+  function wireTrendEvents(container, getTrend) {
+    if (!container) return;
+    container.addEventListener("pointermove", (ev) => {
+      const trend = getTrend && getTrend();
+      const tip = container.querySelector(".trend-tip");
+      if (!trend || !tip) return;
+      const hit = ev.target && ev.target.closest ? ev.target.closest(".trend-hit") : null;
+      if (!hit) { tip.classList.remove("show"); return; }
+      const idx = Number(hit.getAttribute("data-trend-idx"));
+      const row = trend.series[idx];
+      if (!row) { tip.classList.remove("show"); return; }
+      const val = Number(trend.config.value(row)) || 0;
+      tip.innerHTML =
+        `<div class="trend-tip-date">${escapeHtml(row.date)}</div>` +
+        `<div class="trend-tip-main">${escapeHtml(trend.config.label + " " + trend.config.formatValue(val))}</div>` +
+        `<div class="trend-tip-sub">${escapeHtml(trend.config.tipExtra(row))}</div>`;
+      tip.classList.add("show");
+      const rect = tip.parentElement.getBoundingClientRect();
+      const tw = tip.offsetWidth || 150;
+      let x = ev.clientX - rect.left;
+      const minX = Math.min(tw / 2 + 4, rect.width / 2);
+      const maxX = Math.max(rect.width - tw / 2 - 4, rect.width / 2);
+      x = Math.max(minX, Math.min(maxX, x));
+      tip.style.left = x.toFixed(1) + "px";
+      tip.style.top = Math.min(rect.height - 2, Math.max(66, ev.clientY - rect.top - 10)).toFixed(1) + "px";
+    });
+    container.addEventListener("pointerleave", () => {
+      const tip = container.querySelector(".trend-tip");
+      if (tip) tip.classList.remove("show");
+    });
+    container.addEventListener("click", (ev) => {
+      const hit = ev.target && ev.target.closest ? ev.target.closest(".trend-hit") : null;
+      if (!hit) return;
+      const trend = getTrend && getTrend();
+      const date = hit.getAttribute("data-trend-date");
+      if (trend && trend.onPick && date) trend.onPick(date);
+    });
   }
 
   function renderModels(report) {
@@ -744,12 +1076,7 @@
   /* ---------- 豆包使用明细 ---------- */
 
   function doubaoKind(value, model) {
-    const k = String(value || "").trim().toLowerCase();
-    if (k === "image" || k === "video" || k === "chat") return k;
-    const m = String(model || "").toLowerCase();
-    if (/seedream|seededit|image|图片|即梦/.test(m)) return "image";
-    if (/seedance|video|视频/.test(m)) return "video";
-    return "chat";
+    return R.normalizeDoubaoKind(value, model);
   }
 
   function doubaoKindLabel(kind) {
@@ -773,6 +1100,7 @@
         if (!raw || !raw.id) continue;
         const ts = Number(raw.timestamp_ms) || 0;
         if (ts <= 0) continue;
+        const cost = R.doubaoCost(raw);
         state.doubaoRecords.push({
           id: String(raw.id),
           timestamp_ms: ts,
@@ -785,6 +1113,9 @@
           original_cost_text: String(raw.original_cost_text || ""),
           discount_text: String(raw.discount_text || ""),
           category: Number(raw.category) || 0,
+          points: cost.consumed,
+          saved_points: cost.saved,
+          is_free: cost.free,
           _accountId: aid,
           _accountLabel: label,
         });
@@ -890,7 +1221,7 @@
         case "model": return rec.model;
         case "title": return rec.title;
         case "source": return rec.source_name || rec.source_code || "";
-        case "cost": return rec.cost_text || "";
+        case "cost": return Number(rec.points) || 0;
         default: return rec.timestamp_ms;
       }
     };
@@ -905,6 +1236,38 @@
     });
   }
 
+  function renderDoubaoModels(report) {
+    if (!el.doubaoModelsHead || !el.doubaoModelsBody) return;
+    if (el.doubaoModelsHint) {
+      el.doubaoModelsHint.textContent = report.models.length > 6
+        ? `点模型名可筛选明细 · 共 ${report.models.length} 个模型，列表可滚动`
+        : "点模型名可筛选明细";
+    }
+    el.doubaoModelsHead.innerHTML =
+      '<tr><th>模型</th><th class="num">消耗积分</th><th class="num">次数</th><th class="num">免费次数</th><th class="num">节省积分</th><th class="num">占比</th></tr>';
+    if (!report.models.length) {
+      el.doubaoModelsBody.innerHTML = '<tr><td colspan="6" class="empty-row">当前筛选没有豆包消耗</td></tr>';
+      return;
+    }
+    el.doubaoModelsBody.innerHTML = report.models.map((row) => {
+      const active = state.doubaoFilters.model === row.name ? " active" : "";
+      const share = Math.max(0, Math.min(100, (Number(row.share) || 0) * 100));
+      return (
+        "<tr>" +
+        `<td><button type="button" class="model-link${active}" data-model="${escapeHtml(row.name)}">${escapeHtml(row.name)}</button></td>` +
+        `<td class="num">${row.points > 0 ? escapeHtml(R.formatPoints(row.points)) : "—"}</td>` +
+        `<td class="num">${row.count}</td>` +
+        `<td class="num">${row.freeCount > 0 ? row.freeCount : "—"}</td>` +
+        `<td class="num">${row.savedPoints > 0 ? escapeHtml(R.formatPoints(row.savedPoints)) : "—"}</td>` +
+        '<td class="num"><div class="share-cell">' +
+          `<span class="share-num">${share > 0 ? share.toFixed(1) + "%" : "—"}</span>` +
+          `<span class="share-bar" aria-hidden="true"><i style="width:${share.toFixed(1)}%"></i></span>` +
+        "</div></td>" +
+        "</tr>"
+      );
+    }).join("");
+  }
+
   function renderDoubao() {
     if (!state.snap || !el.doubaoKpi) return;
     if (el.doubaoTabCount) {
@@ -916,36 +1279,30 @@
     el.doubaoFilterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "全部明细";
     el.doubaoFilterBadge.classList.toggle("active", filterCount > 0);
     const records = buildDoubaoList();
-    state.doubaoCurrent = { records };
+    const report = R.buildDoubaoReport(records);
+    state.doubaoCurrent = { records, report };
+    const counts = report.counts;
+    const paidCount = records.filter((rec) => Number(rec.points) > 0).length;
 
-    const counts = { image: 0, video: 0, chat: 0 };
-    const models = new Set();
-    const sources = new Map();
-    let latestMs = 0;
-    for (const rec of records) {
-      counts[rec.kind] += 1;
-      if (rec.model) models.add(rec.model);
-      const src = rec.source_name || rec.source_code || "未知来源";
-      sources.set(src, (sources.get(src) || 0) + 1);
-      if (rec.timestamp_ms > latestMs) latestMs = rec.timestamp_ms;
-    }
     const cells = [
-      ["使用记录", records.length.toLocaleString("en-US")],
-      ["图片生成", counts.image.toLocaleString("en-US")],
-      ["视频生成", counts.video.toLocaleString("en-US")],
-      ["对话", counts.chat.toLocaleString("en-US")],
-      ["模型", models.size.toLocaleString("en-US")],
+      ["消耗积分", R.formatPoints(report.totalPoints), `${paidCount} 次计费`],
+      ["节省积分", R.formatPoints(report.savedPoints), `免费 ${report.freeCount} 次`],
+      ["使用记录", report.eventCount.toLocaleString("en-US"), ""],
+      ["对话", counts.chat.toLocaleString("en-US"), ""],
+      ["图片生成", counts.image.toLocaleString("en-US"), ""],
+      ["视频生成", counts.video.toLocaleString("en-US"), ""],
     ];
-    el.doubaoKpi.innerHTML = cells
-      .map(([label, value]) => `<div class="kpi"><div class="kpi-label">${escapeHtml(label)}</div><div class="kpi-value">${escapeHtml(value)}</div></div>`)
-      .join("");
+    renderKpiCells(el.doubaoKpi, cells);
 
     const metaParts = [];
-    const sourceRows = Array.from(sources.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    if (sourceRows.length) metaParts.push(sourceRows.map(([name, n]) => `${name} ${n}`).join(" · "));
-    if (latestMs) metaParts.push(`最近记录 ${R.formatTime(latestMs)}`);
+    metaParts.push(`模型 ${report.modelsCount} 个`);
+    if (report.sources.length) metaParts.push(report.sources.map((row) => `${row.name} ${row.count}`).join(" · "));
+    if (report.latestMs) metaParts.push(`最近记录 ${R.formatTime(report.latestMs)}`);
     if (state.doubaoRecords.length) metaParts.push(`本地缓存 ${state.doubaoRecords.length.toLocaleString("en-US")} 条（保留约 120 天）`);
     el.doubaoMeta.innerHTML = metaParts.map((text) => `<span>${escapeHtml(text)}</span>`).join("");
+
+    renderDoubaoTrend(report);
+    renderDoubaoModels(report);
 
     const showAccount = state.doubaoAccounts.length > 1;
     const columns = [
@@ -955,7 +1312,7 @@
       { key: "model", label: "模型", cls: "" },
       { key: "title", label: "内容", cls: "" },
       { key: "source", label: "额度来源", cls: "" },
-      { key: "cost", label: "消耗", cls: "num" },
+      { key: "cost", label: "消耗积分", cls: "num" },
     ].filter(Boolean);
 
     el.doubaoHead.innerHTML =
@@ -970,7 +1327,7 @@
       "</tr>";
 
     el.doubaoCount.textContent = `共 ${records.length.toLocaleString("en-US")} 条`;
-    el.doubaoHint.textContent = filterCount > 0 ? "已按条件筛选" : "点表头可排序";
+    el.doubaoHint.textContent = filterCount > 0 ? "已按条件筛选 · 点表头可排序" : "点表头可排序";
     el.doubaoExportBtn.disabled = records.length === 0;
 
     if (!records.length) {
@@ -995,9 +1352,13 @@
       cells.push(`<td class="doubao-title-cell" title="${escapeHtml(title)}">${escapeHtml(title)}</td>`);
       const sourceText = [rec.source_name, rec.discount_text].filter(Boolean).join(" · ") || rec.source_code || "—";
       cells.push(`<td class="doubao-source-cell" title="${escapeHtml(sourceText)}">${escapeHtml(sourceText)}</td>`);
-      let costHtml = `<span>${escapeHtml(rec.cost_text || "—")}</span>`;
-      if (rec.original_cost_text && rec.original_cost_text !== rec.cost_text) {
-        costHtml += `<span class="doubao-cell-sub">原价 ${escapeHtml(rec.original_cost_text)}</span>`;
+      let costHtml;
+      if (Number(rec.points) > 0) costHtml = `<span>${escapeHtml(R.formatPoints(rec.points))}</span>`;
+      else if (rec.is_free) costHtml = "<span>免费</span>";
+      else costHtml = `<span>${escapeHtml(rec.cost_text || "—")}</span>`;
+      if (Number(rec.saved_points) > 0) {
+        const original = Number(rec.points) + Number(rec.saved_points);
+        costHtml += `<span class="doubao-cell-sub">原价 ${escapeHtml(R.formatPoints(original))} 积分</span>`;
       }
       cells.push(`<td class="num doubao-cost-cell">${costHtml}</td>`);
       return `<tr>${cells.join("")}</tr>`;
@@ -1013,7 +1374,7 @@
     const cur = state.doubaoCurrent;
     if (!cur || !cur.records.length) return;
     const includeAccount = state.doubaoAccounts.length > 1;
-    const header = ["时间(本地时间)", "类型", "模型", "内容", "额度来源", "额度来源编码", "消耗", "原价", "折扣"];
+    const header = ["时间(本地时间)", "类型", "模型", "内容", "额度来源", "额度来源编码", "消耗", "消耗积分", "节省积分", "原价", "折扣"];
     if (includeAccount) header.unshift("账号");
     const lines = [header.map(doubaoCsvCell).join(",")];
     for (const rec of cur.records) {
@@ -1025,6 +1386,8 @@
         rec.source_name,
         rec.source_code,
         rec.cost_text,
+        (Number(rec.points) || 0).toFixed(2),
+        (Number(rec.saved_points) || 0).toFixed(2),
         rec.original_cost_text,
         rec.discount_text,
       ];
@@ -1200,6 +1563,52 @@
       el.fModel.value = state.filters.model;
       persistQueryState();
       render();
+    });
+
+    if (el.cursorTrendMetrics) {
+      el.cursorTrendMetrics.addEventListener("click", (ev) => {
+        const btn = ev.target.closest(".seg-btn");
+        if (!btn) return;
+        const metric = btn.getAttribute("data-metric");
+        if (!CURSOR_TREND_KEYS.has(metric) || state.cursorTrendMetric === metric) return;
+        state.cursorTrendMetric = metric;
+        persistQueryState();
+        render();
+      });
+    }
+    if (el.doubaoTrendMetrics) {
+      el.doubaoTrendMetrics.addEventListener("click", (ev) => {
+        const btn = ev.target.closest(".seg-btn");
+        if (!btn) return;
+        const metric = btn.getAttribute("data-metric");
+        if (!DOUBAO_TREND_KEYS.has(metric) || state.doubaoTrendMetric === metric) return;
+        state.doubaoTrendMetric = metric;
+        persistQueryState();
+        renderDoubao();
+      });
+    }
+    if (el.doubaoModelsBody) {
+      el.doubaoModelsBody.addEventListener("click", (ev) => {
+        const btn = ev.target.closest(".model-link");
+        if (!btn) return;
+        const name = btn.getAttribute("data-model") || "";
+        state.doubaoFilters.model = state.doubaoFilters.model === name ? "" : name;
+        if (el.dModel) el.dModel.value = state.doubaoFilters.model;
+        persistQueryState();
+        renderDoubao();
+      });
+    }
+    wireTrendEvents(el.cursorTrend, () => state.cursorTrend);
+    wireTrendEvents(el.doubaoTrend, () => state.doubaoTrend);
+
+    let resizeTimer = 0;
+    window.addEventListener("resize", () => {
+      if (!state.snap) return;
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (state.view === "doubao") renderDoubao();
+        else render();
+      }, 140);
     });
 
     el.detailHead.addEventListener("click", (ev) => {
