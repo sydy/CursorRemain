@@ -67,7 +67,6 @@ DIST="$ROOT/dist/CursorRemain.app"
 rm -rf "$DIST"
 mkdir -p "$DIST/Contents/MacOS" "$DIST/Contents/Resources"
 cp "$BIN" "$DIST/Contents/MacOS/CursorRemain"
-cp -R "$REPO/web/public" "$DIST/Contents/Resources/web"
 
 # Swift sometimes still picks the cdylib over libcursor_core.a. Bundle it and
 # let normalize_linkage.sh repoint the binary, so the .app boots on any Mac.

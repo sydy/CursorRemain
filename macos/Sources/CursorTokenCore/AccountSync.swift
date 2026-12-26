@@ -466,16 +466,16 @@ public enum AccountSync {
     static func applyUsageToFiles(_ usage: [SyncUsage]?, keepIds: Set<String>, directory: URL? = nil) -> Bool {
         guard let usage else { return false }
         var changed = false
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         for src in usage {
             let aid = src.accountId.trimmingCharacters(in: .whitespaces)
             if aid.isEmpty || !keepIds.contains(aid) { continue }
-            UsageHistory.replace(src.history, accountId: aid, directory: directory)
+            if UsageHistory.replace(src.history, accountId: aid, directory: directory) { changed = true }
             // 同步快照为了体积只带近 21 天，回写时必须并进本地已有明细，
             // 否则每轮云同步都会把更早的历史从本地删掉（报表里那些日期就永远空了）。
-            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-            UsageEvents.mergeIntoFile(src.events, accountId: aid, teamScope: false, directory: directory, nowMs: nowMs)
-            UsageEvents.mergeIntoFile(src.teamEvents, accountId: aid, teamScope: true, directory: directory, nowMs: nowMs)
-            changed = true
+            // 只有真正写入/裁剪了文件才算 changed，否则每轮同步都会白白刷新一次。
+            if UsageEvents.mergeIntoFile(src.events, accountId: aid, teamScope: false, directory: directory, nowMs: nowMs) { changed = true }
+            if UsageEvents.mergeIntoFile(src.teamEvents, accountId: aid, teamScope: true, directory: directory, nowMs: nowMs) { changed = true }
         }
         return changed
     }
@@ -608,6 +608,39 @@ public enum AccountSync {
     public static func settingsIdentity(_ settings: SyncSettings?) -> String {
         guard let settings else { return "" }
         return "\(settings.refreshIntervalMinutes)\n\(settings.alertThresholds.map(String.init).joined(separator: ","))\n\(settings.notifyEnabled)\n\(settings.notifyExhaustionRisk)\n\(settings.trayDisplayMode)\n\(settings.monthlyPlanUsd)\n\(settings.usdCnyRate)"
+    }
+
+    /// 只含账号、设置和豆包元数据的轻量快照：不含用量明细，用于同步完成后的配置合并。
+    public static func snapshotConfigOnly(_ cfg: AppConfig) -> SyncSnapshot {
+        var accounts: [SyncAccount] = []
+        for acc in cfg.accounts where acc.isCursor {
+            let row = snapshotAccount(acc)
+            if row.id.isEmpty || row.token.isEmpty { continue }
+            accounts.append(row)
+        }
+        let doubaoAccounts = cfg.doubaoAccounts.map { acc in
+            SyncDoubaoAccount(
+                id: acc.id,
+                label: acc.displayLabel,
+                membershipType: acc.membershipType,
+                lastRemaining: acc.lastRemaining,
+                usageUpdatedAt: acc.usageUpdatedAt,
+                lastError: acc.lastError,
+                hasToken: !acc.token.trimmingCharacters(in: .whitespaces).isEmpty
+            )
+        }
+        return SyncSnapshot(
+            updatedAt: cfg.syncLastAt,
+            deviceId: cfg.syncDeviceId,
+            activeAccountId: cfg.activeAccountId,
+            activeAccountUpdatedAt: cfg.activeAccountUpdatedAt,
+            accounts: accounts,
+            deleted: sanitizeDeleted(cfg.deletedAccounts),
+            settings: snapshotSettings(cfg),
+            usage: nil,
+            doubaoUsage: nil,
+            doubaoAccounts: doubaoAccounts.isEmpty ? nil : doubaoAccounts
+        )
     }
 
     public static func snapshotFromConfig(_ cfg: AppConfig, directory: URL? = nil) -> SyncSnapshot {
@@ -852,7 +885,9 @@ public enum AccountSync {
     public static func adoptReconciled(_ live: inout AppConfig, _ reconciled: AppConfig) -> Bool {
         // 只比较 Cursor 账号：豆包账号不参与同步，不能被当成「同步后多出来的账号」。
         let reconciledIds = Set(reconciled.cursorAccounts.map(\.id))
-        let combined = mergeSnapshots(snapshotFromConfig(live), snapshotFromConfig(reconciled))
+        // 账号/设置做一次轻量合并即可；用量文件在同步阶段已经写入，没必要在主线程再读一遍
+        // 十几 MB 的 JSONL 并重新跑一次完整快照。
+        let combined = mergeSnapshots(snapshotConfigOnly(live), snapshotConfigOnly(reconciled))
         _ = applySnapshotToConfig(&live, combined)
         live.syncLastAt = reconciled.syncLastAt
         live.syncLastError = reconciled.syncLastError
@@ -938,11 +973,32 @@ public enum AccountSync {
             .replacingOccurrences(of: "=", with: "")
     }
 
-    public static func canonicalJSON(_ snap: SyncSnapshot) -> String {
-        func q(_ value: String) -> String {
-            let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed])
-            return String(data: data ?? Data("\"\"".utf8), encoding: .utf8) ?? "\"\""
+    static func canonicalString(_ value: String) -> String {
+        var out: [UInt8] = []
+        out.reserveCapacity(value.utf8.count + 2)
+        out.append(0x22)
+        for byte in value.utf8 {
+            switch byte {
+            case 0x22: out.append(contentsOf: [0x5c, 0x22])
+            case 0x5c: out.append(contentsOf: [0x5c, 0x5c])
+            case 0x08: out.append(contentsOf: [0x5c, 0x62])
+            case 0x09: out.append(contentsOf: [0x5c, 0x74])
+            case 0x0a: out.append(contentsOf: [0x5c, 0x6e])
+            case 0x0c: out.append(contentsOf: [0x5c, 0x66])
+            case 0x0d: out.append(contentsOf: [0x5c, 0x72])
+            case 0x00...0x1f:
+                let hex: [UInt8] = Array("0123456789abcdef".utf8)
+                out.append(contentsOf: [0x5c, 0x75, 0x30, 0x30, hex[Int(byte >> 4)], hex[Int(byte & 0x0f)]])
+            default:
+                out.append(byte)
+            }
         }
+        out.append(0x22)
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    public static func canonicalJSON(_ snap: SyncSnapshot) -> String {
+        let q = canonicalString
         let accounts = snap.accounts.map { acc in
             var extra = ""
             if AccountValidity.sanitizeKind(acc.accountKind) != AccountValidity.longTerm
@@ -1495,9 +1551,21 @@ public enum AccountSync {
     }
 
     static func canonicalNumber(_ value: Double) -> String {
-        var text = String(format: "%.6f", value)
-        while text.contains("."), text.hasSuffix("0") { text.removeLast() }
-        if text.hasSuffix(".") { text.removeLast() }
-        return text.isEmpty ? "0" : text
+        guard value.isFinite else { return "0" }
+        let rounded = (value * 1_000_000).rounded()
+        if abs(rounded) < 9_000_000_000_000_000 {
+            let scaled = Int64(rounded)
+            if scaled == 0 { return "0" }
+            let sign = scaled < 0 ? "-" : ""
+            let magnitude = scaled.magnitude
+            let whole = magnitude / 1_000_000
+            let fraction = magnitude % 1_000_000
+            if fraction == 0 { return "\(sign)\(whole)" }
+            var digits = String(fraction)
+            if digits.count < 6 { digits = String(repeating: "0", count: 6 - digits.count) + digits }
+            while digits.hasSuffix("0") { digits.removeLast() }
+            return "\(sign)\(whole).\(digits)"
+        }
+        return String(value)
     }
 }

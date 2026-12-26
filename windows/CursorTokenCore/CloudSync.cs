@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -381,7 +383,7 @@ public static class CloudSync
         merged.DeviceId = cfg.SyncDeviceId;
         try
         {
-            using var put = await AuthedAsync(cfg, HttpMethod.Put, "/v1/store", StoreBody(merged, revision), ct);
+            using var put = await AuthedBytesAsync(cfg, HttpMethod.Put, "/v1/store", StoreBodyBytes(merged, revision), ct);
             return new PutResult(true, false, ReadRevision(put, revision + 1));
         }
         catch (CursorApiException ex) when (ex.StatusCode == 409)
@@ -398,16 +400,17 @@ public static class CloudSync
                 return new PutResult(false, changed, revision);
             upload.UpdatedAt = stamp;
             upload.DeviceId = cfg.SyncDeviceId;
-            using var put = await AuthedAsync(cfg, HttpMethod.Put, "/v1/store", StoreBody(upload, revision), ct);
+            using var put = await AuthedBytesAsync(cfg, HttpMethod.Put, "/v1/store", StoreBodyBytes(upload, revision), ct);
             return new PutResult(true, changed, ReadRevision(put, revision + 1));
         }
     }
 
-    static Dictionary<string, object?> StoreBody(SyncSnapshot snap, int revision) => new()
+    static byte[] StoreBodyBytes(SyncSnapshot snap, int revision)
     {
-        ["revision"] = revision,
-        ["snapshot"] = JsonNode.Parse(AccountSync.CanonicalJson(snap)),
-    };
+        var prefix = "{\"revision\":" + revision.ToString(CultureInfo.InvariantCulture) + ",\"snapshot\":";
+        var json = prefix + AccountSync.CanonicalJson(snap) + "}";
+        return Encoding.UTF8.GetBytes(json);
+    }
 
     static SyncSnapshot ParseStore(JsonElement root)
     {
@@ -439,6 +442,85 @@ public static class CloudSync
             await RefreshAsync(cfg, access, ct);
             return await SendAsync(method.Method, path, cfg.CloudAccessToken, body, ct);
         }
+    }
+
+    static async Task<JsonDocument> AuthedBytesAsync(AppConfig cfg, HttpMethod method, string path, byte[]? body, CancellationToken ct)
+    {
+        var access = cfg.CloudAccessToken;
+        try
+        {
+            return await SendBytesAsync(method.Method, path, access, body, ct);
+        }
+        catch (CursorApiException ex) when (ex.StatusCode == 401)
+        {
+            await RefreshAsync(cfg, access, ct);
+            return await SendBytesAsync(method.Method, path, cfg.CloudAccessToken, body, ct);
+        }
+    }
+
+    static byte[]? MaybeGzipStoreBody(string method, string path, byte[]? body)
+    {
+        if (body is null || method != "PUT" || path != "/v1/store" || body.Length <= 16_384) return body;
+        using var ms = new MemoryStream();
+        using (var gz = new GZipStream(ms, CompressionLevel.SmallestSize, leaveOpen: true))
+            gz.Write(body, 0, body.Length);
+        var compressed = ms.ToArray();
+        return compressed.Length < body.Length ? compressed : body;
+    }
+
+    static bool IsGzippedStore(string method, string path, byte[]? original, byte[]? actual) =>
+        bodyDiffers(original, actual);
+    static bool bodyDiffers(byte[]? a, byte[]? b) => a is not null && b is not null && !ReferenceEquals(a, b);
+
+    static async Task<JsonDocument> SendBytesAsync(string method, string path, string? access, byte[]? body, CancellationToken ct)
+    {
+        var isStorePut = method == "PUT" && path == "/v1/store";
+        var attempts = isStorePut ? 3 : 2;
+        Exception? lastError = null;
+        for (var attempt = 1; attempt <= attempts; attempt++)
+        {
+            var payload = MaybeGzipStoreBody(method, path, body);
+            var zipped = IsGzippedStore(method, path, body, payload);
+            using var req = new HttpRequestMessage(new HttpMethod(method), CloudSyncApi.BaseUrl.TrimEnd('/') + path);
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            if (!string.IsNullOrWhiteSpace(access))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
+            if (payload is not null)
+            {
+                var content = new ByteArrayContent(payload);
+                content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                if (zipped) content.Headers.ContentEncoding.Add("gzip");
+                req.Content = content;
+            }
+            try
+            {
+                using var res = await Client.SendAsync(req, ct);
+                var text = await res.Content.ReadAsStringAsync(ct);
+                JsonDocument doc;
+                try { doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(text) ? "{}" : text); }
+                catch { doc = JsonDocument.Parse("{}"); }
+                if ((int)res.StatusCode >= 400)
+                {
+                    var detail = doc.RootElement.TryGetProperty("detail", out var d) && d.ValueKind == JsonValueKind.String
+                        ? d.GetString()
+                        : null;
+                    doc.Dispose();
+                    throw new CursorApiException(string.IsNullOrWhiteSpace(detail) ? "同步失败" : detail!, (int)res.StatusCode);
+                }
+                return doc;
+            }
+            catch (CursorApiException) { throw; }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                lastError = new CursorApiException("无法连接同步服务器");
+            }
+            catch (HttpRequestException ex)
+            {
+                lastError = new CursorApiException("无法连接同步服务器： " + ex.Message);
+            }
+            if (attempt < attempts) await Task.Delay(1500 * attempt, ct);
+        }
+        throw lastError ?? new CursorApiException("无法连接同步服务器");
     }
 
     static async Task RefreshAsync(AppConfig cfg, string? failedAccess, CancellationToken ct)

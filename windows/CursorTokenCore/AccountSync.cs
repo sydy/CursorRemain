@@ -83,6 +83,8 @@ public sealed class SyncStatus
 
 public static class AccountSync
 {
+    static readonly JsonSerializerOptions QJsonOpt = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     public const string Format = "cursortokentray.accounts.v1";
     public const string FormatV2 = "cursortokentray.sync.v2";
     public const string Filename = "CursorRemain.accounts.sync";
@@ -349,7 +351,7 @@ public static class AccountSync
         foreach (var aid in accountIds)
         {
             if (string.IsNullOrWhiteSpace(aid)) continue;
-            var history = UsageHistory.LoadRecent(SyncUsageHistoryDays, aid, directory, maxPoints: 500);
+            var history = UsageHistory.LoadRecent(SyncUsageHistoryDays, aid, directory);
             var events = UsageEvents.Prune(UsageEvents.Load(aid, false, directory), cutoff);
             var team = UsageEvents.Prune(UsageEvents.Load(aid, true, directory), cutoff);
             if (history.Count == 0 && events.Count == 0 && team.Count == 0) continue;
@@ -366,13 +368,12 @@ public static class AccountSync
         {
             var row = SnapshotUsage(src);
             if (row.AccountId.Length == 0 || !keepIds.Contains(row.AccountId)) continue;
-            UsageHistory.Replace(row.History, row.AccountId, directory);
+            if (UsageHistory.Replace(row.History, row.AccountId, directory)) changed = true;
             // 同步快照为了体积只带近 21 天，回写时必须并进本地已有明细，
             // 否则每轮云同步都会把更早的历史从本地删掉（报表里那些日期就永远空了）。
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            UsageEvents.MergeIntoFile(row.Events, row.AccountId, false, directory, nowMs);
-            UsageEvents.MergeIntoFile(row.TeamEvents, row.AccountId, true, directory, nowMs);
-            changed = true;
+            if (UsageEvents.MergeIntoFile(row.Events, row.AccountId, false, directory, nowMs)) changed = true;
+            if (UsageEvents.MergeIntoFile(row.TeamEvents, row.AccountId, true, directory, nowMs)) changed = true;
         }
         return changed;
     }
@@ -527,6 +528,41 @@ public static class AccountSync
         if (settings is null) return "";
         var row = SnapshotSettings(settings);
         return $"{row.RefreshIntervalMinutes}\n{string.Join(",", row.AlertThresholds)}\n{row.NotifyEnabled}\n{row.NotifyExhaustionRisk}\n{row.TrayDisplayMode}\n{row.MonthlyPlanUsd}\n{row.UsdCnyRate}";
+    }
+
+    /// <summary>只含账号、设置和豆包元数据的轻量快照（不含用量明细），用于同步完成后的配置合并。</summary>
+    public static SyncSnapshot SnapshotConfigOnly(AppConfig cfg)
+    {
+        var accounts = new List<SyncAccount>();
+        foreach (var acc in cfg.CursorAccounts)
+        {
+            var row = SnapshotAccount(acc);
+            if (row.Id.Length == 0 || row.Token.Length == 0) continue;
+            accounts.Add(row);
+        }
+        return new SyncSnapshot
+        {
+            Version = 1,
+            UpdatedAt = cfg.SyncLastAt ?? "",
+            DeviceId = cfg.SyncDeviceId ?? "",
+            ActiveAccountId = cfg.ActiveAccountId ?? "",
+            ActiveAccountUpdatedAt = cfg.ActiveAccountUpdatedAt ?? "",
+            Accounts = accounts,
+            Deleted = SanitizeDeleted(cfg.DeletedAccounts),
+            Settings = SnapshotSettings(cfg),
+            Usage = null,
+            DoubaoUsage = null,
+            DoubaoAccounts = cfg.DoubaoAccounts.Select(a => new SyncDoubaoAccount
+            {
+                Id = a.Id,
+                Label = a.DisplayLabel,
+                MembershipType = a.MembershipType,
+                LastRemaining = a.LastRemaining,
+                UsageUpdatedAt = a.UsageUpdatedAt,
+                LastError = a.LastError,
+                HasToken = !string.IsNullOrWhiteSpace(a.Token),
+            }).ToList(),
+        };
     }
 
     public static SyncSnapshot SnapshotFromConfig(AppConfig cfg, string? directory = null)
@@ -767,7 +803,7 @@ public static class AccountSync
     {
         // Compare Cursor accounts only: Doubao is not synced and must not look "extra".
         var reconciledIds = reconciled.CursorAccounts.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-        var combined = MergeSnapshots(SnapshotFromConfig(live), SnapshotFromConfig(reconciled));
+        var combined = MergeSnapshots(SnapshotConfigOnly(live), SnapshotConfigOnly(reconciled));
         ApplySnapshotToConfig(live, combined);
         live.SyncLastAt = reconciled.SyncLastAt;
         live.SyncLastError = reconciled.SyncLastError;
@@ -828,10 +864,7 @@ public static class AccountSync
     {
         static string Q(string value)
         {
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(value ?? "", new JsonSerializerOptions
-            {
-                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            });
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(value ?? "", QJsonOpt);
             return Encoding.UTF8.GetString(bytes);
         }
         var accounts = string.Join(",", snap.Accounts.Select(a =>
@@ -930,10 +963,7 @@ public static class AccountSync
     {
         static string Q(string value)
         {
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(value ?? "", new JsonSerializerOptions
-            {
-                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            });
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(value ?? "", QJsonOpt);
             return Encoding.UTF8.GetString(bytes);
         }
         return $"{{\"category\":{r.Category},\"cost_text\":{Q(r.CostText)},\"discount_text\":{Q(r.DiscountText)},\"id\":{Q(r.Id)},\"kind\":{Q(r.Kind)},\"model\":{Q(r.Model)},\"original_cost_text\":{Q(r.OriginalCostText)},\"source_code\":{Q(r.SourceCode)},\"source_name\":{Q(r.SourceName)},\"timestamp_ms\":{r.TimestampMs},\"title\":{Q(r.Title)}}}";
@@ -943,10 +973,7 @@ public static class AccountSync
     {
         static string Q(string value)
         {
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(value ?? "", new JsonSerializerOptions
-            {
-                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            });
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(value ?? "", QJsonOpt);
             return Encoding.UTF8.GetString(bytes);
         }
         var charged = ev.ChargedCents is { } c ? CanonicalNumber(c) : "null";

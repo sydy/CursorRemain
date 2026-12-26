@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import CursorTokenCore
 import Foundation
 import SwiftUI
@@ -347,10 +348,18 @@ final class AppStore: ObservableObject {
         let snapshot = config
         let startedActive = snapshot.activeAccountId
         let (next, status) = await Task.detached(priority: .utility) {
-            var copy = snapshot
-            let status = CloudSync.reconcile(&copy)
-            return (copy, status)
+            autoreleasepool {
+                var copy = snapshot
+                let status = CloudSync.reconcile(&copy)
+                return (copy, status)
+            }
         }.value
+        #if canImport(Darwin)
+        _ = malloc_zone_pressure_relief(nil, 0)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+            _ = malloc_zone_pressure_relief(nil, 0)
+        }
+        #endif
         if status.ok || status.changed {
             let liveActive = config.activeAccountId
             let diverged = AccountSync.adoptReconciled(&config, next)

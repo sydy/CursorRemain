@@ -77,6 +77,12 @@ cargo build --release --manifest-path core/Cargo.toml
 swift run --package-path macos CursorRemain
 ```
 
+### 包体与同步性能
+
+- macOS 发布包直接静态链接 Rust staticlib（`libcursor_core.a`），开启 `opt-level="s"` + LTO、`-whole-module-optimization`、`-dead_strip` 并 strip；同时不再向 App 内复制一份 Web 静态资源，安装包主二进制约 3MB。
+- 同步上传会先裁剪到 4MB 明文预算，再 gzip 压缩（约 3MB 快照压到 350KB 左右）；CP-1 同步服务 `/v1/sync`、`/v1/store`、`/v1/assistant/sync` 支持 `Content-Encoding: gzip` 请求体。
+- 历史明细本机保留 90 天、云快照携带近 21 天；同步回写会保留本机更早的明细、固定 JSONL 字段顺序/数字格式，避免重复合并导致同步自循环。同步完成后会及时释放临时内存。
+
 ### Rust Core
 
 ```bash
@@ -89,7 +95,7 @@ cargo test --manifest-path core/Cargo.toml
 
 ### 版本号
 
-每次发版的版本号 = 该提交的提交时间戳（北京时间 `YYYY.MM.DD.HHMM`，如 `2026.11.27.2120`），由打包脚本统一算出后写进 macOS 的 `BuildVersion` 和 Windows 的程序集元数据，两端显示一致；应用里「当前版本」后面的短哈希仍用来对齐具体提交。`VERSION` 文件只决定正式版 tag（`v2.2.7`），不再随每次构建变化。
+每次发版的版本号 = 该提交的提交时间戳（北京时间 `YYYY.MM.DD.HHMM`，如 `2026.11.27.2120`），由打包脚本统一算出后写进 macOS 的 `BuildVersion` 和 Windows 的程序集元数据，两端显示一致；应用里「当前版本」后面的短哈希仍用来对齐具体提交。`VERSION` 文件只决定正式版 tag（`v2.2.8`），不再随每次构建变化。
 
 ### 更新策略
 

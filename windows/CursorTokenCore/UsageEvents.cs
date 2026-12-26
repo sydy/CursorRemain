@@ -869,13 +869,24 @@ public static partial class UsageEvents
     }
 
     /// <summary>云同步回写：远端只带近 21 天，落到本地要和已有明细合并，不能把更早的历史冲掉。</summary>
-    public static void MergeIntoFile(IEnumerable<UsageEvent> incoming, string accountId, bool teamScope, string? directory = null, long? nowMs = null)
+    public static bool MergeIntoFile(IEnumerable<UsageEvent> incoming, string accountId, bool teamScope, string? directory = null, long? nowMs = null)
     {
         var cutoff = (nowMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) - RetentionDays * 86400L * 1000;
         lock (FileGate)
         {
             var merged = Merge(Load(accountId, teamScope, directory), incoming);
-            Save(Prune(merged, cutoff), accountId, teamScope, directory);
+            var pruned = Prune(merged, cutoff);
+            var path = AppPaths.UsageEventsPath(accountId, teamScope, directory);
+            var text = string.Join("\n", pruned.Select(ev => JsonSerializer.Serialize(ev, JsonOpts)))
+                + (pruned.Count > 0 ? "\n" : "");
+            try
+            {
+                if (File.Exists(path) && string.Equals(File.ReadAllText(path), text, StringComparison.Ordinal))
+                    return false;
+            }
+            catch { }
+            Save(pruned, accountId, teamScope, directory);
+            return true;
         }
     }
 

@@ -1289,12 +1289,17 @@ public enum UsageEvents {
     }
 
     /// 云同步回写：远端只带近 21 天，落到本地要和已有明细合并，不能把更早的历史冲掉。
-    public static func mergeIntoFile(_ incoming: [UsageEvent], accountId: String, teamScope: Bool, directory: URL? = nil, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+    @discardableResult
+    public static func mergeIntoFile(_ incoming: [UsageEvent], accountId: String, teamScope: Bool, directory: URL? = nil, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Bool {
         let cutoff = nowMs - Int64(retentionDays) * 86_400 * 1000
         fileLock.lock()
         defer { fileLock.unlock() }
-        let merged = merge(load(accountId: accountId, teamScope: teamScope, directory: directory), incoming: incoming)
-        save(prune(merged, minTimestampMs: cutoff), accountId: accountId, teamScope: teamScope, directory: directory)
+        let existing = load(accountId: accountId, teamScope: teamScope, directory: directory)
+        let merged = merge(existing, incoming: incoming)
+        let pruned = prune(merged, minTimestampMs: cutoff)
+        if pruned == existing { return false }
+        save(pruned, accountId: accountId, teamScope: teamScope, directory: directory)
+        return true
     }
 
     /// 拉取结果落盘：落盘前重新读一次磁盘再合并，不要拿开始拉取前的旧快照覆盖。

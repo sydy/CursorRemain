@@ -58,21 +58,13 @@ public enum UsageHistory {
         }
         if !aid.isEmpty { adoptLegacyHistory(accountId: aid, directory: dir) }
         let path = AppPaths.historyPath(accountId: aid.isEmpty ? nil : aid, in: dir)
-        let point: [String: Any?] = [
-            "ts": ts ?? Date().timeIntervalSince1970,
-            "remaining": round2(remaining),
-            "auto": auto.map(round2),
-            "api": api.map(round2),
-            "account_id": aid,
-        ]
-        var obj: [String: Any] = [:]
-        for (k, v) in point {
-            obj[k] = v ?? NSNull()
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: obj),
-              var line = String(data: data, encoding: .utf8)
-        else { return }
-        line += "\n"
+        let point = HistoryPoint(
+            ts: ts ?? Date().timeIntervalSince1970,
+            remaining: round2(remaining),
+            auto: auto.map(round2),
+            api: api.map(round2)
+        )
+        let line = formattedLine(point, accountId: aid) + "\n"
         if let handle = try? FileHandle(forWritingTo: path) {
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()
@@ -98,41 +90,131 @@ public enum UsageHistory {
 
     public static func prune(_ path: URL, keepDays: Int = keepDays) {
         let cutoff = Date().timeIntervalSince1970 - Double(max(1, keepDays)) * 86_400
+        let aid = path.lastPathComponent
+            .replacingOccurrences(of: "usage_history.", with: "")
+            .replacingOccurrences(of: ".jsonl", with: "")
         var kept: [String] = []
-        for raw in iterRaw(path) {
-            guard let ts = number(raw["ts"]), ts >= cutoff else { continue }
-            guard let data = try? JSONSerialization.data(withJSONObject: raw),
-                  let line = String(data: data, encoding: .utf8)
-            else { continue }
-            kept.append(line)
+        if let text = try? String(contentsOf: path, encoding: .utf8) {
+            for raw in text.split(whereSeparator: \.isNewline) {
+                guard let p = parseHistoryLine(raw), p.ts >= cutoff else { continue }
+                kept.append(formattedLine(p, accountId: aid))
+            }
         }
         let text = kept.isEmpty ? "" : kept.joined(separator: "\n") + "\n"
         try? text.write(to: path, atomically: true, encoding: .utf8)
     }
 
-    public static func replace(_ points: [HistoryPoint], accountId: String, directory: URL? = nil) {
+    static func formatJSONNumber(_ value: Double) -> String {
+        guard value.isFinite else { return "0" }
+        let rounded = (value * 1_000_000).rounded()
+        guard abs(rounded) < 9_000_000_000_000_000 else { return String(value) }
+        let scaled = Int64(rounded)
+        if scaled == 0 { return "0" }
+        let sign = scaled < 0 ? "-" : ""
+        let magnitude = scaled.magnitude
+        let whole = magnitude / 1_000_000
+        let fraction = magnitude % 1_000_000
+        if fraction == 0 { return "\(sign)\(whole)" }
+        var digits = String(fraction)
+        if digits.count < 6 { digits = String(repeating: "0", count: 6 - digits.count) + digits }
+        while digits.hasSuffix("0") { digits.removeLast() }
+        return "\(sign)\(whole).\(digits)"
+    }
+
+    static func escapeJSONString(_ value: String) -> String {
+        var out = "\""
+        for scalar in value.unicodeScalars {
+            switch scalar.value {
+            case 0x22: out += "\\\""
+            case 0x5c: out += "\\\\"
+            case 0x08: out += "\\b"
+            case 0x09: out += "\\t"
+            case 0x0a: out += "\\n"
+            case 0x0c: out += "\\f"
+            case 0x0d: out += "\\r"
+            case 0x00...0x1f: out += String(format: "\\u%04x", scalar.value)
+            default: out.unicodeScalars.append(scalar)
+            }
+        }
+        return out + "\""
+    }
+
+    static func formattedLine(_ point: HistoryPoint, accountId: String) -> String {
+        let auto = point.auto.map(formatJSONNumber) ?? "null"
+        let api = point.api.map(formatJSONNumber) ?? "null"
+        return "{\"ts\":\(formatJSONNumber(point.ts)),\"remaining\":\(formatJSONNumber(point.remaining)),\"auto\":\(auto),\"api\":\(api),\"account_id\":\(escapeJSONString(accountId))}"
+    }
+
+    /// 从本机历史 JSONL 行里轻量读取时间/额度和值，避免每条明细走一次 JSONSerialization。
+    static func parseHistoryLine(_ line: Substring) -> HistoryPoint? {
+        func value(after key: String) -> (Double?, Bool)? {
+            guard let r = line.range(of: key) else { return nil }
+            var i = r.upperBound
+            while i < line.endIndex, line[i] == " " { i = line.index(after: i) }
+            if line[i...].hasPrefix("null") { return (nil, true) }
+            let start = i
+            while i < line.endIndex {
+                let c = line[i]
+                if (c >= "0" && c <= "9") || c == "-" || c == "+" || c == "." || c == "e" || c == "E" {
+                    i = line.index(after: i)
+                } else { break }
+            }
+            guard i > start, let v = Double(line[start..<i]) else { return (nil, false) }
+            return (v, true)
+        }
+        guard let tsV = value(after: "\"ts\":"), tsV.1, let ts = tsV.0,
+              let remV = value(after: "\"remaining\":"), remV.1, let remaining = remV.0
+        else { return nil }
+        let auto = value(after: "\"auto\":")?.0
+        let api = value(after: "\"api\":")?.0
+        return HistoryPoint(ts: ts, remaining: remaining, auto: auto, api: api)
+    }
+
+    @discardableResult
+    public static func replace(_ points: [HistoryPoint], accountId: String, directory: URL? = nil) -> Bool {
         let aid = accountId.trimmingCharacters(in: .whitespaces)
-        if aid.isEmpty { return }
+        if aid.isEmpty { return false }
         let dir = directory ?? AppPaths.configDirectory()
         AppPaths.ensureDirectory(dir)
         let path = AppPaths.historyPath(accountId: aid, in: dir)
         let cutoff = Date().timeIntervalSince1970 - Double(keepDays) * 86_400
+        // 云快照只带近 21 天；本机文件保留 90 天。回写必须把本机更早的明细并回去，
+        // 否则每次云同步都会把旧历史删掉，并且会在 21 天线附近反复抖动形成同步循环。
+        var byKey: [Int64: HistoryPoint] = [:]
+        var existingText: String?
+        if let existing = try? String(contentsOf: path, encoding: .utf8) {
+            existingText = existing
+            for raw in existing.split(whereSeparator: \.isNewline) {
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                guard !line.isEmpty, let p = parseHistoryLine(Substring(line)), p.ts >= cutoff else { continue }
+                let key = Int64((p.ts * 1000).rounded())
+                if byKey[key] == nil { byKey[key] = p }
+            }
+        }
+        for point in points where point.ts >= cutoff {
+            let p = HistoryPoint(
+                ts: point.ts,
+                remaining: round2(point.remaining),
+                auto: point.auto.map(round2),
+                api: point.api.map(round2)
+            )
+            byKey[Int64((p.ts * 1000).rounded())] = p
+        }
+        let ordered = byKey.keys.sorted().compactMap { byKey[$0] }
+        // 固定字段顺序和数字格式，直接比较文本即可；不再每行做一次 JSONSerialization。
         var lines: [String] = []
-        for point in points.sorted(by: { $0.ts < $1.ts }) where point.ts >= cutoff {
-            var obj: [String: Any] = [
-                "ts": point.ts,
-                "remaining": round2(point.remaining),
-                "account_id": aid,
-            ]
-            obj["auto"] = point.auto.map(round2) ?? NSNull()
-            obj["api"] = point.api.map(round2) ?? NSNull()
-            guard let data = try? JSONSerialization.data(withJSONObject: obj),
-                  let line = String(data: data, encoding: .utf8)
-            else { continue }
-            lines.append(line)
+        lines.reserveCapacity(ordered.count)
+        for point in ordered {
+            lines.append(formattedLine(point, accountId: aid))
         }
         let text = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
-        try? text.write(to: path, atomically: true, encoding: .utf8)
+        if existingText == text { return false }
+        do {
+            try text.write(to: path, atomically: true, encoding: .utf8)
+            return true
+        } catch {
+            return false
+        }
     }
 
     public static func loadRecent(days: Int = 7, accountId: String? = nil, directory: URL? = nil) -> [HistoryPoint] {
@@ -144,11 +226,11 @@ public enum UsageHistory {
         if !aid.isEmpty { adoptLegacyHistory(accountId: aid, directory: dir) }
         let cutoff = Date().timeIntervalSince1970 - Double(max(1, days)) * 86_400
         var points: [HistoryPoint] = []
-        for raw in iterRaw(AppPaths.historyPath(accountId: aid.isEmpty ? nil : aid, in: dir)) {
-            guard let ts = number(raw["ts"]), ts >= cutoff,
-                  let remaining = number(raw["remaining"])
-            else { continue }
-            points.append(HistoryPoint(ts: ts, remaining: remaining, auto: number(raw["auto"]), api: number(raw["api"])))
+        if let text = try? String(contentsOf: AppPaths.historyPath(accountId: aid.isEmpty ? nil : aid, in: dir), encoding: .utf8) {
+            for raw in text.split(whereSeparator: \.isNewline) {
+                guard let p = parseHistoryLine(raw), p.ts >= cutoff else { continue }
+                points.append(p)
+            }
         }
         points.sort { $0.ts < $1.ts }
         return points

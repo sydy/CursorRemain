@@ -1,7 +1,13 @@
 import Foundation
 
 public enum CloudSyncApi {
-    public static let baseUrl = "https://sync.harker.cn"
+    public static var baseUrl: String {
+        if let override = ProcessInfo.processInfo.environment["CURSORREMAIN_SYNC_URL"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            return override
+        }
+        return "https://sync.harker.cn"
+    }
 }
 
 public enum CloudSync {
@@ -299,16 +305,19 @@ public enum CloudSync {
     }
 
     static func putStore(_ cfg: inout AppConfig, merged: SyncSnapshot, revision: Int, stamp: String) throws -> (pushed: Bool, changed: Bool, revision: Int) {
-        func body(_ snap: SyncSnapshot, revision: Int) throws -> [String: Any] {
+        func bodyData(_ snap: SyncSnapshot, revision: Int) -> Data {
+            // 直接拼成 PUT 请求体，避免把 3 MB 快照先解析成字典再序列化一遍。
             let raw = AccountSync.canonicalJSON(snap)
-            let snapshot = try JSONSerialization.jsonObject(with: Data(raw.utf8))
-            return ["revision": revision, "snapshot": snapshot]
+            var data = Data("{\"revision\":\(revision),\"snapshot\":".utf8)
+            data.append(contentsOf: raw.utf8)
+            data.append(0x7d) // }
+            return data
         }
         var merged = merged
         merged.updatedAt = stamp
         merged.deviceId = cfg.syncDeviceId
         do {
-            let put = try authed(&cfg, method: "PUT", path: "/v1/store", body: try body(merged, revision: revision))
+            let put = try authedData(&cfg, method: "PUT", path: "/v1/store", bodyData: bodyData(merged, revision: revision))
             return (true, false, intValue(put["revision"]) ?? (revision + 1))
         } catch let err as CursorAPIError where err.statusCode == 409 {
             let got = try authed(&cfg, method: "GET", path: "/v1/store", body: nil)
@@ -324,7 +333,7 @@ public enum CloudSync {
             }
             outgoing.updatedAt = stamp
             outgoing.deviceId = cfg.syncDeviceId
-            let put = try authed(&cfg, method: "PUT", path: "/v1/store", body: try body(outgoing, revision: nextRevision))
+            let put = try authedData(&cfg, method: "PUT", path: "/v1/store", bodyData: bodyData(outgoing, revision: nextRevision))
             return (true, changed, intValue(put["revision"]) ?? (nextRevision + 1))
         }
     }
@@ -340,12 +349,17 @@ public enum CloudSync {
     static let refreshLock = NSLock()
 
     static func authed(_ cfg: inout AppConfig, method: String, path: String, body: [String: Any]?) throws -> [String: Any] {
+        let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        return try authedData(&cfg, method: method, path: path, bodyData: data)
+    }
+
+    static func authedData(_ cfg: inout AppConfig, method: String, path: String, bodyData: Data?) throws -> [String: Any] {
         let access = cfg.cloudAccessToken
         do {
-            return try send(method: method, path: path, access: access, body: body)
+            return try sendData(method: method, path: path, access: access, bodyData: bodyData)
         } catch let err as CursorAPIError where err.statusCode == 401 {
             try refresh(&cfg, failedAccess: access)
-            return try send(method: method, path: path, access: cfg.cloudAccessToken, body: body)
+            return try sendData(method: method, path: path, access: cfg.cloudAccessToken, bodyData: bodyData)
         }
     }
 
@@ -385,8 +399,17 @@ public enum CloudSync {
     static var testSend: ((String, String, String?, [String: Any]?) throws -> [String: Any])?
 
     static func send(method: String, path: String, access: String?, body: [String: Any]?) throws -> [String: Any] {
+        let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+        return try sendData(method: method, path: path, access: access, bodyData: data)
+    }
+
+    static func sendData(method: String, path: String, access: String?, bodyData: Data?) throws -> [String: Any] {
         if let testSend {
-            return try testSend(method, path, access, body)
+            if bodyData == nil {
+                return try testSend(method, path, access, nil)
+            }
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData ?? Data())) as? [String: Any] ?? [:]
+            return try testSend(method, path, access, obj)
         }
         guard let url = URL(string: CloudSyncApi.baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path) else {
             throw CursorAPIError("无法连接同步服务器")
@@ -400,15 +423,21 @@ public enum CloudSync {
         if let access, !access.isEmpty {
             req.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
         }
-        if let body {
+        if let bodyData {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            if method == "PUT" && path == "/v1/store" && bodyData.count > 16_384,
+               let compressed = try? GzipCodec.compress(bodyData),
+               compressed.count < bodyData.count {
+                req.setValue("gzip", forHTTPHeaderField: "Content-Encoding")
+                req.httpBody = compressed
+            } else {
+                req.httpBody = bodyData
+            }
         }
-        // 网络抖动或 HTTP/2 连接被对端重置时重试；3 MB 的整包上传偶发需要几十秒，
-        // 之前第一次失败会直接等下一轮同步，容易让云端额度概要长时间不更新。
+        // 网络抖动或 HTTP/2 连接被对端重置时重试；压缩后的整包上传很快，
+        // 仍保留 3 次重试兜底。
         let isStorePut = method == "PUT" && path == "/v1/store"
         let attempts = isStorePut ? 3 : 2
-        var lastError: Error?
         for attempt in 1...attempts {
             let box = RequestBox()
             let sem = DispatchSemaphore(value: 0)
@@ -420,7 +449,6 @@ public enum CloudSync {
             }.resume()
             _ = sem.wait(timeout: .now() + 130)
             if let error = box.error {
-                lastError = error
                 AppLog.log("同步请求网络错误（第 \(attempt)/\(attempts) 次，\(method) \(path)）: \(error.localizedDescription)")
                 if attempt < attempts {
                     Thread.sleep(forTimeInterval: Double(attempt) * 1.5)

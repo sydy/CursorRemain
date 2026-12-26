@@ -42,7 +42,7 @@ python3 server.py --host 127.0.0.1 --port 18090 --sync-url http://127.0.0.1:8010
 - 云端写入：`PATCH /api/settings`（成本参数）、`PATCH /api/accounts/{id}`（改名/实际月费）、`POST /api/accounts/{id}/active`（默认账号）、`DELETE /api/accounts/{id}`（移除账号）；`POST /api/cloud/password`、`POST /api/cloud/logout`、`DELETE /api/cloud/account` 代理云账号管理。写入时读取最新快照后带 `revision` 做乐观锁更新，冲突自动重试。
 - 只支持云同步的「服务器保存明细」模式；旧版端到端信封模式会提示到桌面端切换。
 - 也接受 `Authorization: Bearer <token>`（用于接口排查与自动测试）。
-- 云同步快照随桌面端同步（客户端最多上传近 120 天明细），因此 Web 上能看到的时间范围以快照为准。
+- 云同步快照随桌面端同步（客户端最多上传近 120 天明细；同步服务支持 gzip 压缩请求体，快照按 4MB 明文预算裁剪），因此 Web 上能看到的时间范围以快照为准。
 - 筛选条件、搜索、排序、当前页签和走势指标保存在浏览器 `localStorage`（文件/受限环境下用 `window.name` 兜底）；首次打开与点「重置」默认东八区当前自然月。
 - 日期筛选使用自绘日期范围选择器：快捷预设（今天、昨天、近 7/30/90 天、本月、上月、今年、全部时间）、双月日历、年月下拉跳转、起止点选/反序自动交换、单日选择、悬停预览区间、键盘方向键与 Esc 关闭；移动端转为底部抽屉。当前条件以 chips 展示，除默认当前月外均可单项移除；「已筛选 N 项」只统计非默认条件。
 - 页签栏右侧可切换外观模板：默认「亮色」，可切换「暗色」或「自动（跟随系统）」；选择保存在 `localStorage` 的 `cursorremain.theme.v1`，加载样式前由 `theme.js` 写入 `data-theme`，首屏不闪烁。

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text.Json;
 
 namespace CursorTokenCore;
@@ -49,18 +50,51 @@ public static class UsageHistory
             }
         }
 
-        var obj = new Dictionary<string, object?>
-        {
-            ["ts"] = actualTs,
-            ["remaining"] = rRem,
-            ["auto"] = rAuto,
-            ["api"] = rApi,
-            ["account_id"] = aid,
-        };
-        var line = JsonSerializer.Serialize(obj) + "\n";
+        var line = FormatLine(new HistoryPoint(actualTs, rRem, rAuto, rApi), aid) + "\n";
         SafeAppendText(path, line);
         LastWritten[path] = (actualTs, rRem, rAuto, rApi);
         if (ts is null) MaybePrune(path);
+    }
+
+    static string FormatNum(double value)
+    {
+        if (double.IsNaN(value) || double.IsInfinity(value)) return "0";
+        var rounded = Math.Round(value * 1_000_000, MidpointRounding.AwayFromZero);
+        if (Math.Abs(rounded) >= 9_000_000_000_000_000) return value.ToString("R", CultureInfo.InvariantCulture);
+        var scaled = (long)rounded;
+        if (scaled == 0) return "0";
+        var sign = scaled < 0 ? "-" : "";
+        var magnitude = Math.Abs(scaled);
+        var whole = magnitude / 1_000_000;
+        var fraction = magnitude % 1_000_000;
+        if (fraction == 0) return sign + whole.ToString(CultureInfo.InvariantCulture);
+        var digits = fraction.ToString("D6", CultureInfo.InvariantCulture).TrimEnd('0');
+        return sign + whole.ToString(CultureInfo.InvariantCulture) + "." + digits;
+    }
+
+    static string FormatLine(HistoryPoint point, string accountId)
+    {
+        var auto = point.Auto.HasValue ? FormatNum(Numbers.Round2(point.Auto.Value)) : "null";
+        var api = point.Api.HasValue ? FormatNum(Numbers.Round2(point.Api.Value)) : "null";
+        var escaped = JsonSerializer.Serialize(accountId);
+        return "{\"ts\":" + FormatNum(point.Ts)
+            + ",\"remaining\":" + FormatNum(Numbers.Round2(point.Remaining))
+            + ",\"auto\":" + auto
+            + ",\"api\":" + api
+            + ",\"account_id\":" + escaped + "}";
+    }
+
+    static HistoryPoint? ParseLine(string line)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var r = doc.RootElement;
+            if (!r.TryGetProperty("ts", out var tsEl) || !r.TryGetProperty("remaining", out var remEl)) return null;
+            if (tsEl.ValueKind != JsonValueKind.Number || remEl.ValueKind != JsonValueKind.Number) return null;
+            return new HistoryPoint(tsEl.GetDouble(), remEl.GetDouble(), Num(r, "auto"), Num(r, "api"));
+        }
+        catch { return null; }
     }
 
     static bool NullableEquals(double? a, double? b)
@@ -159,24 +193,15 @@ public static class UsageHistory
             }
             catch { }
         }
-        var downsampled = Downsample(kept);
         var aid = Path.GetFileNameWithoutExtension(path);
         if (aid.StartsWith("usage_history.", StringComparison.OrdinalIgnoreCase))
             aid = aid["usage_history.".Length..];
         else aid = "";
 
-        var lines = new List<string>(downsampled.Count);
-        foreach (var p in downsampled)
+        var lines = new List<string>(kept.Count);
+        foreach (var p in kept)
         {
-            var obj = new Dictionary<string, object?>
-            {
-                ["ts"] = p.Ts,
-                ["remaining"] = Numbers.Round2(p.Remaining),
-                ["auto"] = p.Auto is null ? null : Numbers.Round2(p.Auto.Value),
-                ["api"] = p.Api is null ? null : Numbers.Round2(p.Api.Value),
-                ["account_id"] = aid,
-            };
-            lines.Add(JsonSerializer.Serialize(obj));
+            lines.Add(FormatLine(p, aid));
         }
 
         var tmp = path + ".tmp." + Guid.NewGuid().ToString("N");
@@ -235,30 +260,55 @@ public static class UsageHistory
         return result;
     }
 
-    public static void Replace(IEnumerable<HistoryPoint> points, string accountId, string? directory = null)
+    public static bool Replace(IEnumerable<HistoryPoint> points, string accountId, string? directory = null)
     {
         var aid = (accountId ?? "").Trim();
-        if (aid.Length == 0) return;
+        if (aid.Length == 0) return false;
         var dir = AppPaths.ConfigDirectory(directory);
         Directory.CreateDirectory(dir);
         var path = AppPaths.HistoryPath(aid, dir);
         var cutoff = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - KeepDays * 86400L;
-        var filtered = points.Where(p => p.Ts >= cutoff).ToList();
-        var downsampled = Downsample(filtered);
-        var lines = new List<string>(downsampled.Count);
-        foreach (var p in downsampled)
+        // 云快照只带近 21 天；本机文件保留 90 天，回写时必须并回本机更早的明细，
+        // 否则每轮同步都会裁剪历史，并且会在 21 天线附近反复抖动形成同步循环。
+        var byKey = new Dictionary<long, HistoryPoint>();
+        string? existingText = null;
+        try
         {
-            var obj = new Dictionary<string, object?>
-            {
-                ["ts"] = p.Ts,
-                ["remaining"] = Numbers.Round2(p.Remaining),
-                ["auto"] = p.Auto is null ? null : Numbers.Round2(p.Auto.Value),
-                ["api"] = p.Api is null ? null : Numbers.Round2(p.Api.Value),
-                ["account_id"] = aid,
-            };
-            lines.Add(JsonSerializer.Serialize(obj));
+            if (File.Exists(path)) existingText = File.ReadAllText(path);
         }
-        File.WriteAllText(path, lines.Count == 0 ? "" : string.Join("\n", lines) + "\n");
+        catch { }
+        if (existingText is not null)
+        {
+            foreach (var raw in existingText.Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0) continue;
+                var old = ParseLine(line);
+                if (old is null || old.Ts < cutoff) continue;
+                var key = (long)Math.Round(old.Ts * 1000, MidpointRounding.AwayFromZero);
+                byKey.TryAdd(key, old);
+            }
+        }
+        foreach (var p in points)
+        {
+            if (p.Ts < cutoff) continue;
+            var normalized = new HistoryPoint(p.Ts, Numbers.Round2(p.Remaining),
+                p.Auto is null ? null : Numbers.Round2(p.Auto.Value),
+                p.Api is null ? null : Numbers.Round2(p.Api.Value));
+            byKey[(long)Math.Round(normalized.Ts * 1000, MidpointRounding.AwayFromZero)] = normalized;
+        }
+        var orderedKeys = byKey.Keys.ToList();
+        orderedKeys.Sort();
+        var lines = new List<string>(orderedKeys.Count);
+        foreach (var key in orderedKeys)
+        {
+            lines.Add(FormatLine(byKey[key], aid));
+        }
+        var text = lines.Count == 0 ? "" : string.Join("\n", lines) + "\n";
+        if (existingText is not null && string.Equals(existingText, text, StringComparison.Ordinal))
+            return false;
+        File.WriteAllText(path, text);
+        return true;
     }
 
     public static List<HistoryPoint> LoadRecent(int days = 7, string? accountId = null, string? directory = null, int maxPoints = 0)
