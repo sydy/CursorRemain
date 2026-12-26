@@ -1,0 +1,495 @@
+/*
+ * 用量明细的纯计算逻辑（浏览器与 Node 共用）。
+ * 口径对齐 core/src/events.rs 的 build_report / cny_by_id 与 usage_events_csv_full，
+ * 便于原型阶段在 Web 上验证；正式接入桌面端时可整体替换成 Rust core 的 FFI 结果。
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.CRReport = api;
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  const MS_HOUR = 3_600_000;
+  const MS_DAY = 86_400_000;
+  const TZ_OFFSET_MS = 8 * MS_HOUR; // 与桌面端一致：固定按东八区「本地时间」展示
+  const DEFAULT_RATE = 7.5;
+  const HOLDING_DAYS = 30;
+
+  const KIND_LABELS = { included: "套餐内", free: "免费", on_demand: "按需" };
+  const CATEGORY_LABELS = { first_party: "First-party", api: "API", grok_bot: "Grok Bot" };
+
+  function kindLabel(kind) {
+    return KIND_LABELS[String(kind || "").trim().toLowerCase()] || "其他";
+  }
+
+  function isGrokBotModel(name) {
+    const key = String(name || "").trim().toLowerCase();
+    return key.startsWith("grok-bot-") || key.startsWith("sand-");
+  }
+
+  function isFirstPartyModel(name) {
+    const key = String(name || "").trim().toLowerCase();
+    if (!key || isGrokBotModel(key)) return false;
+    return (
+      key === "auto" ||
+      key === "default" ||
+      key.startsWith("cursor-") ||
+      key.startsWith("composer-") ||
+      key.startsWith("grok-")
+    );
+  }
+
+  function modelCategory(name) {
+    if (isGrokBotModel(name)) return "grok_bot";
+    if (isFirstPartyModel(name)) return "first_party";
+    return "api";
+  }
+
+  function categoryLabel(cat) {
+    return CATEGORY_LABELS[cat] || "API";
+  }
+
+  function costCents(ev) {
+    let v = 0;
+    if (ev && ev.charged_cents !== null && ev.charged_cents !== undefined) v = Number(ev.charged_cents);
+    else if (ev && ev.total_cents !== null && ev.total_cents !== undefined) v = Number(ev.total_cents);
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  }
+
+  function formatUsdCents(cents) {
+    if (cents === null || cents === undefined || !Number.isFinite(Number(cents))) return "—";
+    const dollars = Math.max(0, Number(cents) / 100);
+    if (Math.abs(dollars - Math.round(dollars)) < 0.005) return "$" + Math.round(dollars);
+    return "$" + dollars.toFixed(2);
+  }
+
+  function formatCny(yuan) {
+    if (yuan === null || yuan === undefined || !Number.isFinite(Number(yuan))) return "—";
+    return "¥" + Math.max(0, Number(yuan)).toFixed(2);
+  }
+
+  function formatTokenCount(count) {
+    if (count === null || count === undefined || !Number.isFinite(Number(count))) return "—";
+    const n = Math.max(0, Math.round(Number(count)));
+    if (n >= 100000000) return (n / 100000000).toFixed(1) + "亿";
+    if (n >= 10000) return (n / 10000).toFixed(1) + "万";
+    return String(n);
+  }
+
+  function formatDiscount(cny, cents, rate, kind) {
+    if (String(kind || "").trim().toLowerCase() === "free") return "—";
+    cny = Number(cny);
+    cents = Number(cents);
+    rate = Number(rate);
+    if (![cny, cents, rate].every(Number.isFinite)) return "—";
+    const list = (cents / 100) * rate;
+    if (list <= 1e-9 || cny <= 0) return "—";
+    const v = Math.min(99.99, Math.max(0, (cny / list) * 10));
+    return v.toFixed(2) + "折";
+  }
+
+  /* 桌面端表格里的「费用」列；CSV 用 formatCost（含「套餐内」后缀） */
+  function formatDetailCost(ev) {
+    if (String(ev.kind || "") === "free") return "免费";
+    const cents = costCents(ev);
+    return cents > 0 ? formatUsdCents(cents) : "—";
+  }
+
+  function formatCsvCost(ev) {
+    const cents = costCents(ev);
+    const kind = String(ev.kind || "");
+    if (kind === "free") return "免费";
+    if (kind === "included") return cents > 0 ? formatUsdCents(cents) + " 套餐内" : "套餐内";
+    return cents > 0 ? formatUsdCents(cents) : "—";
+  }
+
+  /* 以 UTC+8 显示，和 Rust core 的 Display 输出一致 */
+  function parts8h(timestampMs) {
+    const d = new Date(Number(timestampMs || 0) + TZ_OFFSET_MS);
+    const pad = (n, w) => String(n).padStart(w || 2, "0");
+    return {
+      year: d.getUTCFullYear(),
+      month: pad(d.getUTCMonth() + 1),
+      day: pad(d.getUTCDate()),
+      hour: pad(d.getUTCHours()),
+      minute: pad(d.getUTCMinutes()),
+    };
+  }
+
+  function formatTime(timestampMs) {
+    const p = parts8h(timestampMs);
+    return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+  }
+
+  function eventDate(timestampMs) {
+    const p = parts8h(timestampMs);
+    return `${p.year}-${p.month}-${p.day}`;
+  }
+
+  /* "YYYY-MM-DD" → 东八区当天 00:00 的毫秒时间戳 */
+  function dateStartMs(date) {
+    const text = String(date || "").trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    if (!m) return null;
+    return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - TZ_OFFSET_MS;
+  }
+
+  function normalizeRange(startDate, endDate) {
+    let s = String(startDate || "").trim();
+    let e = String(endDate || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) s = "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(e)) e = "";
+    if (s && e && s > e) return { start: e, end: s, swapped: true };
+    return { start: s, end: e, swapped: false };
+  }
+
+  function clampRate(rate) {
+    const n = Number(rate);
+    if (!Number.isFinite(n)) return DEFAULT_RATE;
+    return Math.min(100, Math.max(0.01, n));
+  }
+
+  function clampMonthly(usd) {
+    const n = Number(usd);
+    return Number.isFinite(n) && n > 0 ? Math.min(n, 10000) : 0;
+  }
+
+  function clampActual(amount) {
+    const n = Number(amount);
+    return Number.isFinite(n) && n > 0 ? Math.min(n, 1000000) : 0;
+  }
+
+  function defaultMonthlyPlanUsd(membership) {
+    const key = String(membership || "").trim().toLowerCase().replace(/ /g, "").replace(/套餐$/, "");
+    switch (key) {
+      case "pro": return 20;
+      case "pro+":
+      case "pro_plus":
+      case "proplus": return 60;
+      case "plus": return 8;
+      case "premium": return 30;
+      case "super": return 100;
+      case "ultra": return 200;
+      default: return 0;
+    }
+  }
+
+  function resolveMonthly(stored, membership) {
+    const v = clampMonthly(stored);
+    return v > 0 ? v : defaultMonthlyPlanUsd(membership);
+  }
+
+  function parseIsoMs(value) {
+    const text = String(value || "").trim();
+    if (!text) return null;
+    const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? text : text + "Z";
+    const t = Date.parse(normalized);
+    return Number.isFinite(t) ? t : null;
+  }
+
+  function tempEndMs(startAt, days, hours) {
+    const start = parseIsoMs(startAt);
+    if (start === null) return null;
+    const d = Math.min(999, Math.max(0, Number(days) || 0));
+    const h = Math.min(23, Math.max(0, Number(hours) || 0));
+    if (d === 0 && h === 0) return null;
+    return start + d * MS_DAY + h * MS_HOUR;
+  }
+
+  function compareWindow(account, nowMs) {
+    const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const kind = String((account && account.account_kind) || "").trim().toLowerCase().replace(/-/g, "_");
+    if (kind === "temporary" || kind === "temp" || kind === "short") {
+      const start = parseIsoMs(account.temp_start_at);
+      if (start !== null) {
+        const end = tempEndMs(account.temp_start_at, account.temp_valid_days, account.temp_valid_hours);
+        return { start, end: Math.min(end === null ? now : end, now), source: "validity" };
+      }
+    }
+    const cycleStart = parseIsoMs(account && account.billing_cycle_start);
+    if (cycleStart !== null) {
+      const cycleEnd = parseIsoMs(account && account.billing_cycle_end);
+      return { start: cycleStart, end: Math.min(cycleEnd === null ? now : cycleEnd, now), source: "cycle" };
+    }
+    return { start: now - 30 * MS_DAY, end: now, source: "fallback" };
+  }
+
+  function windowDays(start, end) {
+    return Math.max(Math.max(0, end - start) / MS_DAY, 1 / 24);
+  }
+
+  function hasAllocationWindow(allocation) {
+    if (!allocation) return false;
+    if (String(allocation.billing_cycle_start || "").trim() || String(allocation.billing_cycle_end || "").trim()) return true;
+    const kind = String(allocation.account_kind || "").trim().toLowerCase().replace(/-/g, "_");
+    return (
+      (kind === "temporary" || kind === "temp" || kind === "short") &&
+      (Boolean(String(allocation.temp_start_at || "").trim()) ||
+        Number(allocation.temp_valid_days) > 0 ||
+        Number(allocation.temp_valid_hours) > 0)
+    );
+  }
+
+  function costPool(kind, usesActual) {
+    const key = String(kind || "").trim().toLowerCase();
+    return key !== "free" && (usesActual || (key !== "on_demand" && key !== "free"));
+  }
+
+  function allocateEvent(ev, includedSum, includedCount, plan, rate, usesActual) {
+    const kind = String(ev.kind || "");
+    if (kind === "free") return 0;
+    if (kind === "on_demand" && !usesActual) return (costCents(ev) / 100) * rate;
+    const cents = costCents(ev);
+    if (includedSum > 1e-9) return plan * (cents / includedSum);
+    if (includedCount > 0 && plan > 0) return plan / includedCount;
+    return 0;
+  }
+
+  /* 对齐 core cny_by_id：返回 { byId, plan, onDemand, monthly, rate, actual, usesActual, windowPlan } */
+  function cnyById(events, spend, allocation, nowMs) {
+    if (!spend) return { byId: {}, plan: 0, onDemand: 0, monthly: 0, rate: 0, actual: 0, usesActual: false, windowPlan: 0 };
+    const rate = clampRate(spend.usd_cny_rate === undefined ? DEFAULT_RATE : spend.usd_cny_rate);
+    const monthly = resolveMonthly(spend.monthly_plan_usd, spend.membership_type);
+    const actual = clampActual(spend.actual_cny);
+    const usesActual = actual > 0;
+    const plan = usesActual ? actual : monthly * rate;
+
+    let startMs = null;
+    let endMs = null;
+    let windowPlan = plan;
+    if (hasAllocationWindow(allocation)) {
+      const win = compareWindow(allocation, nowMs);
+      startMs = win.start;
+      endMs = win.end;
+      windowPlan = (plan > 0 ? plan / HOLDING_DAYS : 0) * windowDays(startMs, endMs);
+      if (usesActual) windowPlan = Math.min(windowPlan, actual);
+    }
+    const inWindow = (ev) => startMs === null || endMs === null || (Number(ev.timestamp_ms) >= startMs && Number(ev.timestamp_ms) <= endMs);
+    const pool = events.filter((ev) => inWindow(ev) && costPool(ev.kind, usesActual));
+    const includedSum = pool.reduce((acc, ev) => acc + costCents(ev), 0);
+    const includedCount = pool.length;
+
+    const byId = {};
+    let onDemand = 0;
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      const amount = inWindow(ev) ? allocateEvent(ev, includedSum, includedCount, windowPlan, rate, usesActual) : 0;
+      const key = ev.id ? String(ev.id) : "#" + i;
+      byId[key] = amount;
+      if (ev.kind === "on_demand") onDemand += amount;
+    }
+    return { byId, plan, onDemand, monthly, rate, actual, usesActual, windowPlan };
+  }
+
+  /*
+   * 对齐 core build_report。
+   * events: 账号范围内的全部事件（跨账号时是合并后的数组，每项可带 _accountLabel/_accountId）
+   * filter: { kind, category, model, headless(null|bool), search, startDate, endDate }
+   * spend: { monthly_plan_usd, usd_cny_rate, actual_cny, membership_type }
+   * allocation: 账号的周期/有效期信息（可为 null）
+   */
+  function buildReport(events, filter, spend, allocation, nowMs) {
+    filter = filter || {};
+    const kind = String(filter.kind || "").trim().toLowerCase();
+    const category = String(filter.category || "").trim().toLowerCase();
+    const model = String(filter.model || "").trim();
+    const search = String(filter.search || "").trim().toLowerCase();
+    const headless = filter.headless === true ? true : filter.headless === false ? false : null;
+    const range = normalizeRange(filter.startDate, filter.endDate);
+    const startMs = dateStartMs(range.start);
+    const endStartMs = dateStartMs(range.end);
+    const toMs = endStartMs === null ? null : endStartMs + MS_DAY;
+    const fromMs = startMs;
+
+    const split = cnyById(events, spend, allocation, nowMs);
+    const rate = split.rate;
+    const selected = [];
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      if (kind && String(ev.kind || "").toLowerCase() !== kind) continue;
+      if (category && modelCategory(ev.model) !== category) continue;
+      if (model && String(ev.model || "") !== model) continue;
+      if (headless !== null && Boolean(ev.is_headless) !== headless) continue;
+      if (search) {
+        const hay = `${ev.model || ""} ${ev.user_email || ""}`.toLowerCase();
+        if (!hay.includes(search)) continue;
+      }
+      const ts = Number(ev.timestamp_ms) || 0;
+      if (fromMs !== null && ts < fromMs) continue;
+      if (toMs !== null && ts >= toMs) continue;
+      selected.push(ev);
+    }
+    selected.sort((a, b) => (Number(b.timestamp_ms) || 0) - (Number(a.timestamp_ms) || 0));
+
+    let included = 0, free = 0, onDemand = 0, other = 0, headlessCount = 0;
+    let firstParty = 0, api = 0, grokBot = 0;
+    let totalTokens = 0, totalCents = 0, totalCny = 0, hasCost = false;
+    const dailyMap = new Map();
+    const modelMap = new Map();
+    const outEvents = [];
+
+    for (let i = 0; i < selected.length; i++) {
+      const ev = selected[i];
+      const key = ev.id ? String(ev.id) : "#" + i;
+      const allocated = split.byId[key] !== undefined ? split.byId[key] : 0;
+      const cents = costCents(ev);
+      const tokens = Number(ev.tokens) || 0;
+      totalTokens += tokens;
+      totalCents += cents;
+      totalCny += allocated;
+      if (cents > 0) hasCost = true;
+      const k = String(ev.kind || "");
+      if (k === "included") included++;
+      else if (k === "free") free++;
+      else if (k === "on_demand") onDemand++;
+      else other++;
+      const cat = modelCategory(ev.model);
+      if (cat === "grok_bot") grokBot++;
+      else if (cat === "first_party") firstParty++;
+      else api++;
+      if (ev.is_headless) headlessCount++;
+
+      const day = eventDate(ev.timestamp_ms);
+      const drow = dailyMap.get(day) || { date: day, tokens: 0, cents: 0, count: 0, cny: 0 };
+      drow.tokens += tokens;
+      drow.cents += cents;
+      drow.count += 1;
+      drow.cny += allocated;
+      dailyMap.set(day, drow);
+
+      const name = ev.model && String(ev.model).trim() ? String(ev.model) : "—";
+      const mrow = modelMap.get(name) || { name, tokens: 0, cents: 0, count: 0, headlessCount: 0, cny: 0 };
+      mrow.tokens += tokens;
+      mrow.cents += cents;
+      mrow.count += 1;
+      if (ev.is_headless) mrow.headlessCount += 1;
+      mrow.cny += allocated;
+      modelMap.set(name, mrow);
+
+      outEvents.push(Object.assign({}, ev, { allocated_cny: allocated }));
+    }
+
+    const models = Array.from(modelMap.values()).sort(
+      (a, b) => b.tokens - a.tokens || b.cents - a.cents || b.count - a.count
+    );
+    const daily = Array.from(dailyMap.values()).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
+    return {
+      eventCount: outEvents.length,
+      totalTokens,
+      totalCents,
+      hasCost,
+      includedCount: included,
+      freeCount: free,
+      onDemandCount: onDemand,
+      otherCount: other,
+      headlessCount,
+      firstPartyCount: firstParty,
+      apiCount: api,
+      grokBotCount: grokBot,
+      daily,
+      models,
+      events: outEvents,
+      totalCny,
+      planCny: split.plan,
+      onDemandCny: split.onDemand,
+      usdCnyRate: rate,
+      monthlyPlanUsd: split.monthly,
+      actualCny: split.actual,
+      usesActualCny: split.usesActual,
+      windowPlanCny: split.windowPlan,
+      rangeSwapped: range.swapped,
+    };
+  }
+
+  function formatPerMillionKpi(totalCny, totalTokens) {
+    const denom = totalTokens > 0 ? totalTokens / 1000000 : 0;
+    if (denom <= 1e-12) return "";
+    return "≈¥" + (Math.max(0, totalCny) / denom).toFixed(2);
+  }
+
+  function formatSpendKpi(r) {
+    const total = r.totalCny, plan = r.planCny, onDemand = r.onDemandCny;
+    if (plan <= 0 && onDemand <= 0 && total <= 0) return "";
+    const rate = Number.isFinite(r.usdCnyRate) ? r.usdCnyRate.toFixed(2) : "NaN";
+    if (r.usesActualCny) {
+      let text = `已分摊 ${formatCny(total)}（月成本 ${formatCny(plan)}`;
+      if (r.windowPlanCny > 0 && Math.abs(r.windowPlanCny - plan) > 0.005) {
+        text += `，本窗口折算 ${formatCny(r.windowPlanCny)}`;
+      }
+      return `${text}，按需已计入）· 汇率 ${rate}`;
+    }
+    return `已分摊 ${formatCny(total)}（月费 ${formatCny(plan)} + 按需 ${formatCny(onDemand)}）· 汇率 ${rate}`;
+  }
+
+  function csvCell(value) {
+    const v = value === null || value === undefined ? "" : String(value);
+    return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  }
+
+  function eventsToCsv(events, rate, includeAccount, accountLabelOf) {
+    const header = ["日期(本地时间)", "用户", "类型", "模型", "Token", "费用", "实付", "折扣", "云端Agent"];
+    const lines = [];
+    lines.push((includeAccount ? "账号," : "") + header.join(","));
+    for (const ev of events) {
+      const isFree = String(ev.kind || "").toLowerCase() === "free";
+      const amount = Number(ev.allocated_cny) || 0;
+      const cnyText = isFree ? "—" : formatCny(amount);
+      const cells = [
+        Number(ev.timestamp_ms) > 0 ? formatTime(ev.timestamp_ms) : "",
+        ev.user_email || "",
+        kindLabel(ev.kind),
+        ev.model || "",
+        String(Number(ev.tokens) || 0),
+        formatCsvCost(ev),
+        cnyText,
+        formatDiscount(amount, costCents(ev), rate, ev.kind),
+        ev.is_headless ? "是" : "否",
+      ].map(csvCell);
+      let line = cells.join(",");
+      if (includeAccount) {
+        const label = accountLabelOf ? accountLabelOf(ev) : ev._accountLabel || "";
+        line = csvCell(label) + "," + line;
+      }
+      lines.push(line);
+    }
+    return "\ufeff" + lines.join("\r\n") + "\r\n";
+  }
+
+  /* 与桌面端导出文件名近似：cursor-usage-<账号>-<yyyymmdd>.csv */
+  function exportFilename(label, day) {
+    const slug = String(label || "all")
+      .trim()
+      .replace(/[\\/:*?"<>|\s]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "all";
+    return `cursor-usage-${slug}-${day}.csv`;
+  }
+
+  return {
+    MS_DAY,
+    TZ_OFFSET_MS,
+    kindLabel,
+    modelCategory,
+    categoryLabel,
+    costCents,
+    formatUsdCents,
+    formatCny,
+    formatTokenCount,
+    formatDiscount,
+    formatDetailCost,
+    formatCsvCost,
+    formatTime,
+    eventDate,
+    dateStartMs,
+    normalizeRange,
+    compareWindow,
+    cnyById,
+    buildReport,
+    formatPerMillionKpi,
+    formatSpendKpi,
+    eventsToCsv,
+    exportFilename,
+    parseIsoMs,
+  };
+});

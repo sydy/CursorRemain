@@ -22,6 +22,8 @@ server/data/
 server/.venv/
 *.db
 
+web/.cache/
+
 macos/.build/
 macos/.swiftpm/
 core/target/

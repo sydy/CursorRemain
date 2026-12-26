@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex,nofollow">
+  <title>用量明细 · Cursor 余量</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%232f6bff'/%3E%3Ccircle cx='32' cy='32' r='17' fill='none' stroke='%23fff' stroke-width='7' stroke-linecap='round' stroke-dasharray='80 107'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <!-- 登录页（线上模式未登录时显示） -->
+  <div id="login-view" class="login-wrap hidden">
+    <form id="login-form" class="card login-card" autocomplete="on">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="20" height="20" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+            <circle cx="20" cy="20" r="12" stroke-dasharray="58 76"></circle>
+          </svg>
+        </div>
+        <div>
+          <h1>Cursor 余量</h1>
+          <div class="sub">用量明细 · Web</div>
+        </div>
+      </div>
+      <p class="login-tip">用云同步账号登录，查看已同步的用量明细。密码只用于向云同步服务换取访问令牌，不会保存在本服务。</p>
+      <label class="login-field">邮箱
+        <input id="login-email" type="email" autocomplete="username" inputmode="email" placeholder="name@example.com" required>
+      </label>
+      <label class="login-field">密码
+        <input id="login-password" type="password" autocomplete="current-password" required>
+      </label>
+      <div id="login-error" class="login-error hidden" role="alert"></div>
+      <button id="login-btn" type="submit" class="btn primary block">登录</button>
+      <p class="login-foot">只读取「服务器保存明细」模式的云同步快照；<br>端到端信封模式暂不支持 Web 查看。</p>
+    </form>
+  </div>
+
+  <!-- 主界面 -->
+  <div id="app-view" class="app hidden">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="20" height="20" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+            <circle cx="20" cy="20" r="12" stroke-dasharray="58 76"></circle>
+          </svg>
+        </div>
+        <div>
+          <h1>用量明细</h1>
+          <div class="sub">Cursor 余量 · Web 原型</div>
+        </div>
+      </div>
+      <div class="top-right">
+        <span id="sync-stamp" class="stamp"></span>
+        <span id="user-email" class="email"></span>
+        <button id="logout-btn" class="btn ghost small hidden" type="button">退出</button>
+      </div>
+    </header>
+
+    <main>
+      <div id="banner" class="banner hidden" role="status"></div>
+
+      <section class="card filters" aria-label="筛选条件">
+        <details id="filter-box" class="filter-box" open>
+          <summary class="filter-summary">
+            <span class="filter-title">筛选条件</span>
+            <span id="filter-badge" class="filter-badge">全部明细</span>
+            <span class="filter-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="filter-grid">
+            <div class="field">
+              <label for="f-start">开始日期</label>
+              <input id="f-start" type="date">
+            </div>
+            <div class="field">
+              <label for="f-end">结束日期</label>
+              <input id="f-end" type="date">
+            </div>
+            <div class="field" id="field-account">
+              <label for="f-account">账号</label>
+              <select id="f-account"></select>
+            </div>
+            <div class="field">
+              <label for="f-kind">类型</label>
+              <select id="f-kind">
+                <option value="">全部类型</option>
+                <option value="included">套餐内</option>
+                <option value="free">免费</option>
+                <option value="on_demand">按需</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-category">额度</label>
+              <select id="f-category">
+                <option value="">全部额度</option>
+                <option value="first_party">First-party</option>
+                <option value="api">API</option>
+                <option value="grok_bot">Grok Bot</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-model">模型</label>
+              <select id="f-model"><option value="">全部模型</option></select>
+            </div>
+            <div class="field">
+              <label for="f-cloud">来源</label>
+              <select id="f-cloud">
+                <option value="">全部来源</option>
+                <option value="local">本机</option>
+                <option value="cloud">云端 Agent</option>
+              </select>
+            </div>
+            <div class="field grow">
+              <label for="f-search">搜索</label>
+              <input id="f-search" type="search" placeholder="模型 / 用户…" autocomplete="off">
+            </div>
+            <div class="field reset-field">
+              <label aria-hidden="true">&nbsp;</label>
+              <button id="f-reset" class="btn ghost" type="button">重置</button>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="kpi-grid" id="kpi" aria-label="汇总指标"></section>
+      <div class="meta-line" id="meta-line"></div>
+
+      <section class="card models-card">
+        <div class="card-head">
+          <h2>模型消耗</h2>
+          <span id="models-hint" class="hint">点模型名可筛选明细</span>
+        </div>
+        <div class="table-wrap short">
+          <table class="simple-table" id="models-table">
+            <thead id="models-head"></thead>
+            <tbody id="models-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card details-card">
+        <div class="card-head details-head">
+          <h2>明细 <span id="detail-count" class="count"></span></h2>
+          <div class="detail-actions">
+            <span id="detail-hint" class="hint"></span>
+            <button id="export-btn" class="btn primary" type="button">导出 CSV</button>
+          </div>
+        </div>
+        <div class="detail-scroll" id="detail-scroll">
+          <table class="detail-table" id="detail-table">
+            <thead id="detail-head"></thead>
+            <tbody id="detail-body"></tbody>
+          </table>
+          <div id="empty-state" class="empty hidden">
+            <p id="empty-text">当前筛选没有匹配的明细</p>
+            <button id="empty-reset" class="btn ghost" type="button">清空筛选</button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="foot" id="foot-note"></footer>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
+
+  <script src="./report.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
