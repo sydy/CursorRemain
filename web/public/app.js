@@ -8,6 +8,103 @@
   const bridge = window.CRDesktop && window.CRDesktop.isDesktop ? window.CRDesktop : null;
   const DESKTOP = Boolean(bridge);
 
+  const QUERY_STORAGE_KEY = "cursorremain.usage.query.v1";
+  const WINDOW_NAME_PREFIX = "cursorremain.usage.query.v1:";
+  const CURSOR_KINDS = ["", "included", "free", "on_demand"];
+  const CURSOR_CATEGORIES = ["", "first_party", "api", "grok_bot"];
+  const CURSOR_CLOUDS = ["", "local", "cloud"];
+  const DOUBAO_TYPES = ["", "image", "video", "chat"];
+  const CURSOR_SORT_KEYS = new Set(["date", "account", "user", "kind", "model", "tokens", "cost", "cny", "cloud"]);
+  const DOUBAO_SORT_KEYS = new Set(["date", "account", "type", "model", "title", "source", "cost"]);
+
+  function defaultCursorFilters() {
+    const range = R.currentMonthRange(Date.now());
+    return {
+      account: "all",
+      startDate: range.start,
+      endDate: range.end,
+      kind: "",
+      category: "",
+      model: "",
+      cloud: "",
+    };
+  }
+
+  function defaultDoubaoFilters() {
+    const range = R.currentMonthRange(Date.now());
+    return { account: "all", startDate: range.start, endDate: range.end, type: "", model: "" };
+  }
+
+  function parseStoredQuery(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    return raw;
+  }
+
+  function readPersistedQuery() {
+    try {
+      const saved = parseStoredQuery(JSON.parse(window.localStorage.getItem(QUERY_STORAGE_KEY)));
+      if (saved) return saved;
+    } catch (_) { /* 文件协议或隐私模式下 localStorage 可能不可用 */ }
+    try {
+      if (typeof window.name === "string" && window.name.indexOf(WINDOW_NAME_PREFIX) === 0) {
+        return parseStoredQuery(JSON.parse(window.name.slice(WINDOW_NAME_PREFIX.length)));
+      }
+    } catch (_) { /* ignore */ }
+    return null;
+  }
+
+  function readStoredDate(filters, key, fallback) {
+    if (!Object.prototype.hasOwnProperty.call(filters, key)) return fallback;
+    const value = String(filters[key] === null || filters[key] === undefined ? "" : filters[key]).trim();
+    if (!value) return "";
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : fallback;
+  }
+
+  function normalizeStoredSort(raw, allowed, fallback) {
+    if (!raw || typeof raw !== "object" || !allowed.has(raw.key)) return fallback;
+    return { key: raw.key, dir: raw.dir === "asc" ? "asc" : "desc" };
+  }
+
+  function normalizeStoredCursor(raw) {
+    const defaults = defaultCursorFilters();
+    const src = raw && typeof raw === "object" ? raw : {};
+    const f = src.filters && typeof src.filters === "object" ? src.filters : {};
+    return {
+      filters: {
+        account: typeof f.account === "string" && f.account ? f.account : "all",
+        startDate: readStoredDate(f, "startDate", defaults.startDate),
+        endDate: readStoredDate(f, "endDate", defaults.endDate),
+        kind: CURSOR_KINDS.includes(f.kind) ? f.kind : "",
+        category: CURSOR_CATEGORIES.includes(f.category) ? f.category : "",
+        model: typeof f.model === "string" ? f.model : "",
+        cloud: CURSOR_CLOUDS.includes(f.cloud) ? f.cloud : "",
+      },
+      search: typeof src.search === "string" ? src.search : "",
+      sort: normalizeStoredSort(src.sort, CURSOR_SORT_KEYS, { key: "date", dir: "desc" }),
+    };
+  }
+
+  function normalizeStoredDoubao(raw) {
+    const defaults = defaultDoubaoFilters();
+    const src = raw && typeof raw === "object" ? raw : {};
+    const f = src.filters && typeof src.filters === "object" ? src.filters : {};
+    return {
+      filters: {
+        account: typeof f.account === "string" && f.account ? f.account : "all",
+        startDate: readStoredDate(f, "startDate", defaults.startDate),
+        endDate: readStoredDate(f, "endDate", defaults.endDate),
+        type: DOUBAO_TYPES.includes(f.type) ? f.type : "",
+        model: typeof f.model === "string" ? f.model : "",
+      },
+      search: typeof src.search === "string" ? src.search : "",
+      sort: normalizeStoredSort(src.sort, DOUBAO_SORT_KEYS, { key: "date", dir: "desc" }),
+    };
+  }
+
+  const SAVED_QUERY = readPersistedQuery();
+  const INITIAL_CURSOR_QUERY = normalizeStoredCursor(SAVED_QUERY && SAVED_QUERY.cursor);
+  const INITIAL_DOUBAO_QUERY = normalizeStoredDoubao(SAVED_QUERY && SAVED_QUERY.doubao);
+
   const el = {
     loadingView: $("#loading-view"),
     loginView: $("#login-view"),
@@ -93,23 +190,41 @@
     allEvents: [],
     eventsByAccount: new Map(),
     activeAccountId: "",
-    filters: { account: "all", startDate: "", endDate: "", kind: "", category: "", model: "", cloud: "" },
-    search: "",
-    sort: { key: "date", dir: "desc" },
+    filters: Object.assign({}, INITIAL_CURSOR_QUERY.filters),
+    search: INITIAL_CURSOR_QUERY.search,
+    sort: Object.assign({}, INITIAL_CURSOR_QUERY.sort),
     modelNames: [],
     current: null,
     desktop: false,
     syncing: false,
     exportingCount: 0,
-    view: "cursor",
+    view: SAVED_QUERY && SAVED_QUERY.view === "doubao" ? "doubao" : "cursor",
     doubaoAccounts: [],
     doubaoRecords: [],
-    doubaoFilters: { account: "all", startDate: "", endDate: "", type: "", model: "" },
-    doubaoSearch: "",
-    doubaoSort: { key: "date", dir: "desc" },
+    doubaoFilters: Object.assign({}, INITIAL_DOUBAO_QUERY.filters),
+    doubaoSearch: INITIAL_DOUBAO_QUERY.search,
+    doubaoSort: Object.assign({}, INITIAL_DOUBAO_QUERY.sort),
     doubaoModelNames: [],
     doubaoCurrent: { records: [] },
   };
+
+  function persistQueryState() {
+    let payload = "";
+    try {
+      payload = JSON.stringify({
+        version: 1,
+        view: state.view,
+        cursor: { filters: state.filters, search: state.search, sort: state.sort },
+        doubao: { filters: state.doubaoFilters, search: state.doubaoSearch, sort: state.doubaoSort },
+      });
+    } catch (_) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(QUERY_STORAGE_KEY, payload);
+    } catch (_) { /* ignore */ }
+    try { window.name = WINDOW_NAME_PREFIX + payload; } catch (_) { /* ignore */ }
+  }
 
   /* ---------- 小工具 ---------- */
 
@@ -253,46 +368,58 @@
         ? "本地演示"
         : snap.email || "";
 
-    if (keepView) {
-      // 同步完推送新快照时保留筛选/排序/搜索，只校验选项是否还有效
-      if (state.filters.account !== "all" && !state.accounts.some((acc) => acc.id === state.filters.account)) {
-        state.filters.account = "all";
-      }
-      el.fAccount.value = state.filters.account;
-      rebuildModelOptions();
-      rebuildDoubaoAccountOptions();
-      rebuildDoubaoModelOptions();
-    } else {
+    if (!keepView) {
       // 手机端默认收起筛选，先看 KPI 与明细；桌面端默认展开
       const collapseFilters = Boolean(window.matchMedia && window.matchMedia("(max-width: 760px)").matches);
       el.filterBox.open = !collapseFilters;
       el.doubaoFilterBox.open = !collapseFilters;
-      resetFiltersToUi();
-      rebuildDoubaoAccountOptions();
-      resetDoubaoFiltersToUi();
     }
+    // 首屏恢复上次查询条件（没有记录时用当前自然月）；同步推送新快照时也校验失效的账号/模型选项
+    applyQueryStateToUi();
 
     renderHeader();
-    renderBanner();
     if (el.loadingView) el.loadingView.classList.add("hidden");
     el.loginView.classList.add("hidden");
     el.appView.classList.remove("hidden");
-    render();
-    renderDoubao();
+    switchView(state.view);
+  }
+
+  function applyQueryStateToUi() {
+    if (state.filters.account !== "all" && !state.accounts.some((acc) => acc.id === state.filters.account)) {
+      state.filters.account = "all";
+    }
+    el.fStart.value = state.filters.startDate;
+    el.fEnd.value = state.filters.endDate;
+    el.fAccount.value = state.filters.account;
+    el.fKind.value = state.filters.kind;
+    el.fCategory.value = state.filters.category;
+    el.fCloud.value = state.filters.cloud;
+    el.fSearch.value = state.search;
+    rebuildModelOptions();
+
+    rebuildDoubaoAccountOptions();
+    if (el.dStart) el.dStart.value = state.doubaoFilters.startDate;
+    if (el.dEnd) el.dEnd.value = state.doubaoFilters.endDate;
+    if (el.dAccount) el.dAccount.value = state.doubaoFilters.account;
+    if (el.dType) el.dType.value = state.doubaoFilters.type;
+    if (el.dSearch) el.dSearch.value = state.doubaoSearch;
+    rebuildDoubaoModelOptions();
+    persistQueryState();
   }
 
   function resetFiltersToUi() {
-    state.filters = { account: "all", startDate: "", endDate: "", kind: "", category: "", model: "", cloud: "" };
+    state.filters = defaultCursorFilters();
     state.search = "";
     state.sort = { key: "date", dir: "desc" };
-    el.fStart.value = "";
-    el.fEnd.value = "";
-    el.fAccount.value = "all";
-    el.fKind.value = "";
-    el.fCategory.value = "";
-    el.fCloud.value = "";
-    el.fSearch.value = "";
+    el.fStart.value = state.filters.startDate;
+    el.fEnd.value = state.filters.endDate;
+    el.fAccount.value = state.filters.account;
+    el.fKind.value = state.filters.kind;
+    el.fCategory.value = state.filters.category;
+    el.fCloud.value = state.filters.cloud;
+    el.fSearch.value = state.search;
     rebuildModelOptions();
+    persistQueryState();
   }
 
   function scopeEventsForAccountFilter() {
@@ -666,15 +793,16 @@
   }
 
   function resetDoubaoFiltersToUi() {
-    state.doubaoFilters = { account: "all", startDate: "", endDate: "", type: "", model: "" };
+    state.doubaoFilters = defaultDoubaoFilters();
     state.doubaoSearch = "";
     state.doubaoSort = { key: "date", dir: "desc" };
-    if (el.dStart) el.dStart.value = "";
-    if (el.dEnd) el.dEnd.value = "";
-    if (el.dAccount) el.dAccount.value = "all";
-    if (el.dType) el.dType.value = "";
-    if (el.dSearch) el.dSearch.value = "";
+    if (el.dStart) el.dStart.value = state.doubaoFilters.startDate;
+    if (el.dEnd) el.dEnd.value = state.doubaoFilters.endDate;
+    if (el.dAccount) el.dAccount.value = state.doubaoFilters.account;
+    if (el.dType) el.dType.value = state.doubaoFilters.type;
+    if (el.dSearch) el.dSearch.value = state.doubaoSearch;
     rebuildDoubaoModelOptions();
+    persistQueryState();
   }
 
   function doubaoScopeRecords() {
@@ -932,6 +1060,7 @@
     el.tabDoubao.classList.toggle("active", isDoubao);
     el.tabCursor.setAttribute("aria-selected", String(!isDoubao));
     el.tabDoubao.setAttribute("aria-selected", String(isDoubao));
+    persistQueryState();
     renderBanner();
     renderFootNote();
     if (isDoubao) renderDoubao();
@@ -1006,39 +1135,47 @@
 
     el.fStart.addEventListener("change", () => {
       state.filters.startDate = el.fStart.value;
+      persistQueryState();
       render();
     });
     el.fEnd.addEventListener("change", () => {
       state.filters.endDate = el.fEnd.value;
+      persistQueryState();
       render();
     });
     el.fAccount.addEventListener("change", () => {
       state.filters.account = el.fAccount.value;
       rebuildModelOptions();
+      persistQueryState();
       render();
     });
     el.fKind.addEventListener("change", () => {
       state.filters.kind = el.fKind.value;
+      persistQueryState();
       render();
     });
     el.fCategory.addEventListener("change", () => {
       state.filters.category = el.fCategory.value;
+      persistQueryState();
       render();
     });
     el.fModel.addEventListener("change", () => {
       state.filters.model = el.fModel.value;
+      persistQueryState();
       render();
     });
     el.fCloud.addEventListener("change", () => {
       state.filters.cloud = el.fCloud.value;
+      persistQueryState();
       render();
     });
 
     let searchTimer = 0;
     el.fSearch.addEventListener("input", () => {
+      state.search = el.fSearch.value.trim();
+      persistQueryState();
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => {
-        state.search = el.fSearch.value.trim();
         render();
       }, 120);
     });
@@ -1058,6 +1195,7 @@
       const name = btn.getAttribute("data-model") || "";
       state.filters.model = state.filters.model === name ? "" : name;
       el.fModel.value = state.filters.model;
+      persistQueryState();
       render();
     });
 
@@ -1072,6 +1210,7 @@
       } else {
         state.sort = { key, dir: sortDefaultDir(key) };
       }
+      persistQueryState();
       render();
     });
 
@@ -1079,31 +1218,37 @@
 
     el.dStart.addEventListener("change", () => {
       state.doubaoFilters.startDate = el.dStart.value;
+      persistQueryState();
       renderDoubao();
     });
     el.dEnd.addEventListener("change", () => {
       state.doubaoFilters.endDate = el.dEnd.value;
+      persistQueryState();
       renderDoubao();
     });
     el.dAccount.addEventListener("change", () => {
       state.doubaoFilters.account = el.dAccount.value;
       rebuildDoubaoModelOptions();
+      persistQueryState();
       renderDoubao();
     });
     el.dType.addEventListener("change", () => {
       state.doubaoFilters.type = el.dType.value;
+      persistQueryState();
       renderDoubao();
     });
     el.dModel.addEventListener("change", () => {
       state.doubaoFilters.model = el.dModel.value;
+      persistQueryState();
       renderDoubao();
     });
 
     let doubaoSearchTimer = 0;
     el.dSearch.addEventListener("input", () => {
+      state.doubaoSearch = el.dSearch.value.trim();
+      persistQueryState();
       clearTimeout(doubaoSearchTimer);
       doubaoSearchTimer = setTimeout(() => {
-        state.doubaoSearch = el.dSearch.value.trim();
         renderDoubao();
       }, 120);
     });
@@ -1128,6 +1273,7 @@
       } else {
         state.doubaoSort = { key, dir: sortDefaultDir(key) };
       }
+      persistQueryState();
       renderDoubao();
     });
 

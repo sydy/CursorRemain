@@ -135,6 +135,19 @@
     return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - TZ_OFFSET_MS;
   }
 
+  /* 当前东八区自然月：[当月 1 日, 当月最后一天] */
+  function currentMonthRange(nowMs) {
+    const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const p = parts8h(now);
+    const year = Number(p.year);
+    const month = Number(p.month);
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return {
+      start: `${p.year}-${p.month}-01`,
+      end: `${p.year}-${p.month}-${String(lastDay).padStart(2, "0")}`,
+    };
+  }
+
   function normalizeRange(startDate, endDate) {
     let s = String(startDate || "").trim();
     let e = String(endDate || "").trim();
@@ -482,6 +495,7 @@
     formatTime,
     eventDate,
     dateStartMs,
+    currentMonthRange,
     normalizeRange,
     compareWindow,
     cnyById,
