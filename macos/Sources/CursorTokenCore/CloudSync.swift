@@ -391,7 +391,10 @@ public enum CloudSync {
         guard let url = URL(string: CloudSyncApi.baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path) else {
             throw CursorAPIError("无法连接同步服务器")
         }
-        var req = URLRequest(url: url, timeoutInterval: 60)
+        if Thread.isMainThread {
+            throw CursorAPIError("同步不能在主线程等待网络")
+        }
+        var req = URLRequest(url: url, timeoutInterval: 120)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if let access, !access.isEmpty {
@@ -401,26 +404,39 @@ public enum CloudSync {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let box = RequestBox()
-        let sem = DispatchSemaphore(value: 0)
-        if Thread.isMainThread {
-            throw CursorAPIError("同步不能在主线程等待网络")
+        // 网络抖动或 HTTP/2 连接被对端重置时重试；3 MB 的整包上传偶发需要几十秒，
+        // 之前第一次失败会直接等下一轮同步，容易让云端额度概要长时间不更新。
+        let isStorePut = method == "PUT" && path == "/v1/store"
+        let attempts = isStorePut ? 3 : 2
+        var lastError: Error?
+        for attempt in 1...attempts {
+            let box = RequestBox()
+            let sem = DispatchSemaphore(value: 0)
+            URLSession.shared.dataTask(with: req) { data, response, error in
+                box.data = data
+                box.response = response
+                box.error = error
+                sem.signal()
+            }.resume()
+            _ = sem.wait(timeout: .now() + 130)
+            if let error = box.error {
+                lastError = error
+                AppLog.log("同步请求网络错误（第 \(attempt)/\(attempts) 次，\(method) \(path)）: \(error.localizedDescription)")
+                if attempt < attempts {
+                    Thread.sleep(forTimeInterval: Double(attempt) * 1.5)
+                    continue
+                }
+                break
+            }
+            let status = (box.response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = (try? JSONSerialization.jsonObject(with: box.data ?? Data())) as? [String: Any] ?? [:]
+            if status >= 400 {
+                let detail = str(obj["detail"])
+                throw CursorAPIError(detail.isEmpty ? "同步失败" : detail, statusCode: status)
+            }
+            return obj
         }
-        URLSession.shared.dataTask(with: req) { data, response, error in
-            box.data = data
-            box.response = response
-            box.error = error
-            sem.signal()
-        }.resume()
-        _ = sem.wait(timeout: .now() + 70)
-        if box.error != nil { throw CursorAPIError("无法连接同步服务器") }
-        let status = (box.response as? HTTPURLResponse)?.statusCode ?? 0
-        let obj = (try? JSONSerialization.jsonObject(with: box.data ?? Data())) as? [String: Any] ?? [:]
-        if status >= 400 {
-            let detail = str(obj["detail"])
-            throw CursorAPIError(detail.isEmpty ? "同步失败" : detail, statusCode: status)
-        }
-        return obj
+        throw CursorAPIError("无法连接同步服务器")
     }
 
     static func str(_ value: Any?) -> String {

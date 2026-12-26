@@ -64,6 +64,16 @@ ACCOUNT_FIELDS = (
     "temp_valid_days",
     "temp_valid_hours",
     "last_remaining",
+    "usage_updated_at",
+    "last_error",
+)
+DOUBAO_QUOTA_FIELDS = (
+    "id",
+    "label",
+    "membership_type",
+    "last_remaining",
+    "usage_updated_at",
+    "last_error",
 )
 
 
@@ -118,6 +128,7 @@ def build_snapshot(data_dir: str) -> dict:
     with open(os.path.join(data_dir, "config.json"), "r", encoding="utf-8") as fh:
         config = json.load(fh)
     accounts = []
+    doubao_accounts = []
     usage = []
     doubao_usage = []
     for acc in config.get("accounts") or []:
@@ -125,6 +136,9 @@ def build_snapshot(data_dir: str) -> dict:
             continue
         acc_id = str(acc.get("id") or "")
         if acc_id.startswith("doubao_"):
+            quota = {k: acc.get(k) for k in DOUBAO_QUOTA_FIELDS if k in acc}
+            quota["has_token"] = bool(str(acc.get("token") or "").strip())
+            doubao_accounts.append(quota)
             records = load_doubao_usage(data_dir, acc_id)
             if records:
                 doubao_usage.append(
@@ -137,7 +151,9 @@ def build_snapshot(data_dir: str) -> dict:
             continue
         if not acc_id.startswith("user_"):
             continue
-        accounts.append({k: acc.get(k) for k in ACCOUNT_FIELDS if k in acc})
+        row = {k: acc.get(k) for k in ACCOUNT_FIELDS if k in acc}
+        row["has_token"] = bool(str(acc.get("token") or "").strip())
+        accounts.append(row)
         base = os.path.join(data_dir, f"usage_events.{acc_id}")
         usage.append(
             {
@@ -159,6 +175,7 @@ def build_snapshot(data_dir: str) -> dict:
         "settings": settings,
         "usage": usage,
         "doubao_usage": doubao_usage,
+        "doubao_accounts": doubao_accounts,
         "email": "本地演示",
         "storage": "local",
     }

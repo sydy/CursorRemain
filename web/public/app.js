@@ -34,6 +34,7 @@
       category: "",
       model: "",
       cloud: "",
+      scope: "mine",
     };
   }
 
@@ -85,10 +86,15 @@
         category: CURSOR_CATEGORIES.includes(f.category) ? f.category : "",
         model: typeof f.model === "string" ? f.model : "",
         cloud: CURSOR_CLOUDS.includes(f.cloud) ? f.cloud : "",
+        scope: f.scope === "team" ? "team" : "mine",
       },
       search: typeof src.search === "string" ? src.search : "",
       sort: normalizeStoredSort(src.sort, CURSOR_SORT_KEYS, { key: "date", dir: "desc" }),
       trendMetric: CURSOR_TREND_KEYS.has(src.trendMetric) ? src.trendMetric : "cny",
+      chartHourly: src.chartHourly === true,
+      chartHiddenModels: Array.isArray(src.chartHiddenModels)
+        ? src.chartHiddenModels.filter((name) => typeof name === "string" && name).slice(0, 100)
+        : [],
     };
   }
 
@@ -129,6 +135,7 @@
     syncStamp: $("#sync-stamp"),
     userEmail: $("#user-email"),
     syncBtn: $("#sync-btn"),
+    settingsBtn: $("#settings-btn"),
     logoutBtn: $("#logout-btn"),
     banner: $("#banner"),
 
@@ -144,6 +151,8 @@
     fSearch: $("#f-search"),
     fReset: $("#f-reset"),
     fieldAccount: $("#field-account"),
+    fieldScope: $("#field-scope"),
+    fScope: $("#f-scope"),
     filterBox: $("#filter-box"),
     filterBadge: $("#filter-badge"),
 
@@ -153,6 +162,10 @@
     cursorTrendHint: $("#cursor-trend-hint"),
     cursorTrendMetrics: $("#cursor-trend-metrics"),
     cursorTrend: $("#cursor-trend"),
+    usageChartCaption: $("#usage-chart-caption"),
+    usageChartLegend: $("#usage-chart-legend"),
+    usageChartGranularity: $("#usage-chart-granularity"),
+    usageChart: $("#usage-chart"),
 
     modelsHead: $("#models-head"),
     modelsBody: $("#models-body"),
@@ -173,9 +186,13 @@
 
     tabCursor: $("#tab-cursor"),
     tabDoubao: $("#tab-doubao"),
+    tabCompare: $("#tab-compare"),
+    tabQuota: $("#tab-quota"),
     doubaoTabCount: $("#doubao-tab-count"),
     cursorView: $("#cursor-view"),
     doubaoView: $("#doubao-view"),
+    compareView: $("#compare-view"),
+    quotaView: $("#quota-view"),
 
     doubaoDateTrigger: $("#doubao-date-trigger"),
     doubaoDateValue: $("#doubao-date-value"),
@@ -208,6 +225,50 @@
     doubaoEmpty: $("#doubao-empty-state"),
     doubaoEmptyText: $("#doubao-empty-text"),
     doubaoEmptyReset: $("#doubao-empty-reset"),
+
+    compareHint: $("#compare-hint"),
+    compareMeta: $("#compare-meta"),
+    compareExportBtn: $("#compare-export-btn"),
+    compareWrap: $("#compare-wrap"),
+
+    cursorQuotaHint: $("#cursor-quota-hint"),
+    cursorQuotaSummary: $("#cursor-quota-summary"),
+    cursorQuotaGrid: $("#cursor-quota-grid"),
+    doubaoQuotaHint: $("#doubao-quota-hint"),
+    doubaoQuotaGrid: $("#doubao-quota-grid"),
+    doubaoQuotaNote: $("#doubao-quota-note"),
+
+    authExtra: $("#auth-extra"),
+    authExtraTitle: $("#auth-extra-title"),
+    authExtraClose: $("#auth-extra-close"),
+    registerForm: $("#register-form"),
+    verifyForm: $("#verify-form"),
+    registerFeedback: $("#register-feedback"),
+    resetRequestForm: $("#reset-request-form"),
+    resetConfirmForm: $("#reset-confirm-form"),
+    resetFeedback: $("#reset-feedback"),
+    resendForm: $("#resend-form"),
+    resendFeedback: $("#resend-feedback"),
+
+    settingsModal: $("#settings-modal"),
+    settingsClose: $("#settings-close"),
+    costForm: $("#cost-form"),
+    costMonthly: $("#cost-monthly"),
+    costRate: $("#cost-rate"),
+    costFeedback: $("#cost-feedback"),
+    accountsManage: $("#accounts-manage"),
+    accountsFeedback: $("#accounts-feedback"),
+    cloudEmailNote: $("#cloud-email-note"),
+    passwordForm: $("#password-form"),
+    pwOld: $("#pw-old"),
+    pwNew: $("#pw-new"),
+    passwordFeedback: $("#password-feedback"),
+    cloudDeleteBtn: $("#cloud-delete-btn"),
+    cloudDeleteBox: $("#cloud-delete-box"),
+    cloudDeletePassword: $("#cloud-delete-password"),
+    cloudDeleteCancel: $("#cloud-delete-cancel"),
+    cloudDeleteConfirm: $("#cloud-delete-confirm"),
+    cloudDeleteFeedback: $("#cloud-delete-feedback"),
   };
 
   const state = {
@@ -215,18 +276,24 @@
     accounts: [],
     allEvents: [],
     eventsByAccount: new Map(),
+    allTeamEvents: [],
+    teamEventsByAccount: new Map(),
+    teamAvailable: false,
     activeAccountId: "",
     filters: Object.assign({}, INITIAL_CURSOR_QUERY.filters),
     search: INITIAL_CURSOR_QUERY.search,
     sort: Object.assign({}, INITIAL_CURSOR_QUERY.sort),
     cursorTrendMetric: INITIAL_CURSOR_QUERY.trendMetric,
     cursorTrend: null,
+    chartHourly: INITIAL_CURSOR_QUERY.chartHourly === true,
+    chartHiddenModels: INITIAL_CURSOR_QUERY.chartHiddenModels.slice(),
+    usageChart: null,
     modelNames: [],
     current: null,
     desktop: false,
     syncing: false,
     exportingCount: 0,
-    view: SAVED_QUERY && SAVED_QUERY.view === "doubao" ? "doubao" : "cursor",
+    view: ["cursor", "doubao", "compare", "quota"].includes(SAVED_QUERY && SAVED_QUERY.view) ? SAVED_QUERY.view : "cursor",
     doubaoAccounts: [],
     doubaoRecords: [],
     doubaoFilters: Object.assign({}, INITIAL_DOUBAO_QUERY.filters),
@@ -236,6 +303,9 @@
     doubaoTrend: null,
     doubaoModelNames: [],
     doubaoCurrent: { records: [] },
+    compareReport: null,
+    doubaoQuotaAccounts: [],
+    settingsOpen: false,
   };
 
   const rangePickers = { cursor: null, doubao: null };
@@ -248,7 +318,14 @@
       payload = JSON.stringify({
         version: 1,
         view: state.view,
-        cursor: { filters: state.filters, search: state.search, sort: state.sort, trendMetric: state.cursorTrendMetric },
+        cursor: {
+          filters: state.filters,
+          search: state.search,
+          sort: state.sort,
+          trendMetric: state.cursorTrendMetric,
+          chartHourly: state.chartHourly,
+          chartHiddenModels: state.chartHiddenModels,
+        },
         doubao: { filters: state.doubaoFilters, search: state.doubaoSearch, sort: state.doubaoSort, trendMetric: state.doubaoTrendMetric },
       });
     } catch (_) {
@@ -789,6 +866,7 @@
       const acc = state.accounts.find((item) => item.id === f.account);
       parts.push(filterChipHtml("account", "账号", acc ? acc.label || acc.id : f.account, true));
     }
+    if (state.teamAvailable && f.scope === "team") parts.push(filterChipHtml("scope", "范围", "全员", true));
     if (f.kind) parts.push(filterChipHtml("kind", "类型", CURSOR_KIND_LABELS[f.kind] || f.kind, true));
     if (f.category) parts.push(filterChipHtml("category", "额度", CURSOR_CATEGORY_LABELS[f.category] || f.category, true));
     if (f.model) parts.push(filterChipHtml("model", "模型", f.model, true));
@@ -825,6 +903,10 @@
     } else if (key === "account") {
       f.account = "all";
       el.fAccount.value = "all";
+      rebuildModelOptions();
+    } else if (key === "scope") {
+      f.scope = "mine";
+      if (el.fScope) el.fScope.value = "mine";
       rebuildModelOptions();
     } else if (key === "kind") {
       f.kind = "";
@@ -937,8 +1019,13 @@
 
   function showLogin() {
     if (el.loadingView) el.loadingView.classList.add("hidden");
-    el.appView.classList.add("hidden");
-    el.loginView.classList.remove("hidden");
+    if (el.appView) el.appView.classList.add("hidden");
+    if (el.loginView) el.loginView.classList.remove("hidden");
+    if (el.settingsModal) el.settingsModal.classList.add("hidden");
+    if (el.authExtra) el.authExtra.classList.add("hidden");
+    if (el.logoutBtn) el.logoutBtn.classList.add("hidden");
+    if (el.settingsBtn) el.settingsBtn.classList.add("hidden");
+    if (el.syncBtn) el.syncBtn.classList.add("hidden");
     setTimeout(() => { try { el.loginEmail.focus(); } catch (err) { /* ignore */ } }, 30);
   }
 
@@ -967,6 +1054,384 @@
     } finally {
       el.loginBtn.disabled = false;
       el.loginBtn.textContent = "登录";
+    }
+  }
+
+  /* ---------- 登录扩展：注册 / 验证 / 找回密码 / 重发验证 ---------- */
+
+  const AUTH_PANEL_TITLES = { register: "注册云同步账号", reset: "忘记密码", resend: "重发验证邮件" };
+
+  function setFeedback(node, message, kind) {
+    if (!node) return;
+    if (!message) {
+      node.textContent = "";
+      node.classList.add("hidden");
+      node.classList.remove("ok", "error");
+      return;
+    }
+    node.textContent = message;
+    node.classList.remove("hidden", "ok", "error");
+    if (kind) node.classList.add(kind);
+  }
+
+  function openAuthPanel(mode) {
+    if (!el.authExtra || !AUTH_PANEL_TITLES[mode]) return;
+    el.authExtraTitle.textContent = AUTH_PANEL_TITLES[mode];
+    el.authExtra.querySelectorAll("[data-auth-panel]").forEach((panel) => {
+      panel.classList.toggle("hidden", panel.getAttribute("data-auth-panel") !== mode);
+    });
+    setFeedback(el.registerFeedback, "");
+    setFeedback(el.resetFeedback, "");
+    setFeedback(el.resendFeedback, "");
+    el.authExtra.classList.remove("hidden");
+  }
+
+  function closeAuthPanel() {
+    if (el.authExtra) el.authExtra.classList.add("hidden");
+  }
+
+  async function submitAuthForm(form, path, payload, feedback, okMessage, onSuccess) {
+    const btn = form.querySelector('button[type="submit"]');
+    const oldText = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "处理中…"; }
+    setFeedback(feedback, "");
+    try {
+      const data = await api(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(payload),
+      });
+      setFeedback(feedback, (data && data.message) || okMessage, "ok");
+      if (onSuccess) onSuccess(data || {});
+      return true;
+    } catch (err) {
+      setFeedback(feedback, err.message || "操作失败", "error");
+      return false;
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = oldText; }
+    }
+  }
+
+  async function onRegisterSubmit(ev) {
+    ev.preventDefault();
+    const email = $("#register-email").value.trim();
+    const password = $("#register-password").value;
+    if (!email || !password) {
+      setFeedback(el.registerFeedback, "请输入邮箱和密码", "error");
+      return;
+    }
+    await submitAuthForm(el.registerForm, "/api/register", { email, password }, el.registerFeedback, "验证邮件已发送，请查收邮箱验证码", () => {
+      const verifyEmail = $("#verify-email");
+      if (verifyEmail) verifyEmail.value = email;
+      const verifyCode = $("#verify-code");
+      if (verifyCode) verifyCode.focus();
+    });
+  }
+
+  async function onVerifySubmit(ev) {
+    ev.preventDefault();
+    const email = $("#verify-email").value.trim();
+    const code = $("#verify-code").value.trim();
+    if (!email || !code) {
+      setFeedback(el.registerFeedback, "请输入邮箱和验证码", "error");
+      return;
+    }
+    await submitAuthForm(el.verifyForm, "/api/verify-email", { email, code }, el.registerFeedback, "邮箱验证成功，请登录", () => {
+      el.loginEmail.value = email;
+      const password = $("#register-password");
+      if (password) el.loginPassword.value = password.value;
+    });
+  }
+
+  async function onResetRequestSubmit(ev) {
+    ev.preventDefault();
+    const email = $("#reset-email").value.trim();
+    if (!email) {
+      setFeedback(el.resetFeedback, "请输入注册邮箱", "error");
+      return;
+    }
+    await submitAuthForm(el.resetRequestForm, "/api/password-reset/request", { email }, el.resetFeedback, "如果该邮箱已注册并验证，密码重置邮件将发送到该邮箱", () => {
+      const confirmEmail = $("#reset-confirm-email");
+      if (confirmEmail) confirmEmail.value = email;
+      const code = $("#reset-code");
+      if (code) code.focus();
+    });
+  }
+
+  async function onResetConfirmSubmit(ev) {
+    ev.preventDefault();
+    const email = $("#reset-confirm-email").value.trim();
+    const code = $("#reset-code").value.trim();
+    const newPassword = $("#reset-password").value;
+    if (!email || !code || !newPassword) {
+      setFeedback(el.resetFeedback, "请填写邮箱、验证码和新密码", "error");
+      return;
+    }
+    await submitAuthForm(el.resetConfirmForm, "/api/password-reset/confirm", { email, code, new_password: newPassword }, el.resetFeedback, "密码已重置，请重新登录", () => {
+      el.loginEmail.value = email;
+      el.loginPassword.value = "";
+      el.loginPassword.focus();
+    });
+  }
+
+  async function onResendSubmit(ev) {
+    ev.preventDefault();
+    const email = $("#resend-email").value.trim();
+    const password = $("#resend-password").value;
+    if (!email || !password) {
+      setFeedback(el.resendFeedback, "请输入邮箱和密码", "error");
+      return;
+    }
+    await submitAuthForm(el.resendForm, "/api/resend-verification", { email, password }, el.resendFeedback, "如果账号需要验证，验证邮件将发送到该邮箱");
+  }
+
+  /* ---------- 设置弹窗：成本参数 / 账号管理 / 云账号 ---------- */
+
+  function compactAccountId(raw) {
+    const aid = String(raw || "").trim();
+    if (aid.startsWith("user_") && aid.length > 18) {
+      let body = aid.slice(5);
+      if (body.startsWith("01")) body = body.slice(2);
+      return body.slice(0, 5) + "…" + body.slice(-2);
+    }
+    if (aid.length > 14) return aid.slice(0, 12) + "…";
+    return aid || "未命名账号";
+  }
+
+  function accountDisplayName(acc) {
+    const label = String((acc && acc.label) || "").trim();
+    return label || compactAccountId((acc && acc.id) || "");
+  }
+
+  function showSettingsFeedback(node, message, kind) {
+    setFeedback(node, message, kind);
+  }
+
+  function renderSettingsContent() {
+    if (!state.snap) return;
+    const settings = state.snap.settings || {};
+    if (el.costMonthly) el.costMonthly.value = settings.monthly_plan_usd === undefined || settings.monthly_plan_usd === null ? "" : String(settings.monthly_plan_usd);
+    if (el.costRate) el.costRate.value = settings.usd_cny_rate === undefined || settings.usd_cny_rate === null ? "" : String(settings.usd_cny_rate);
+    if (el.cloudEmailNote) {
+      el.cloudEmailNote.textContent = state.desktop
+        ? "桌面端通过原生设置管理云账号。"
+        : state.snap.storage === "local"
+          ? "本地演示模式，不连接云账号；成本参数和账号管理仅在本进程内生效。"
+          : `已登录云同步账号：${state.snap.email || "—"}`;
+    }
+    if (el.accountsManage) {
+      if (!state.accounts.length) {
+        el.accountsManage.innerHTML = '<div class="quota-empty">还没有 Cursor 账号。</div>';
+      } else {
+        el.accountsManage.innerHTML = state.accounts.map((acc) => {
+          const active = acc.id === state.activeAccountId;
+          const actual = acc.actual_cny === undefined || acc.actual_cny === null ? 0 : acc.actual_cny;
+          return (
+            `<div class="account-manage-row" data-account-id="${escapeHtml(acc.id)}">` +
+              '<div class="account-manage-head">' +
+                `<strong>${escapeHtml(acc.label || compactAccountId(acc.id))}</strong>` +
+                `<span class="quota-badge">${escapeHtml(R.formatMembershipType(acc.membership_type))}</span>` +
+                (active ? '<span class="quota-badge active">当前默认</span>' : "") +
+                `<span class="account-manage-id">${escapeHtml(acc.id)}</span>` +
+              "</div>" +
+              '<div class="account-manage-fields">' +
+                `<label class="settings-field">账号名称<input data-field="label" type="text" maxlength="40" value="${escapeHtml(acc.label || "")}"></label>` +
+                `<label class="settings-field">实际月费（元，0=按套餐）<input data-field="actual" type="number" min="0" step="0.01" inputmode="decimal" value="${escapeHtml(actual)}"></label>` +
+              "</div>" +
+              '<div class="account-manage-actions">' +
+                '<button type="button" class="btn small" data-action="save-account">保存</button>' +
+                (active ? "" : '<button type="button" class="btn small" data-action="make-active">设为默认</button>') +
+                '<button type="button" class="btn small danger" data-action="delete-account">从云端移除</button>' +
+              "</div>" +
+            "</div>"
+          );
+        }).join("");
+      }
+    }
+  }
+
+  function openSettings() {
+    if (!state.snap || state.desktop || !el.settingsModal) return;
+    state.settingsOpen = true;
+    setFeedback(el.costFeedback, "");
+    setFeedback(el.accountsFeedback, "");
+    setFeedback(el.passwordFeedback, "");
+    setFeedback(el.cloudDeleteFeedback, "");
+    if (el.pwOld) el.pwOld.value = "";
+    if (el.pwNew) el.pwNew.value = "";
+    if (el.cloudDeletePassword) el.cloudDeletePassword.value = "";
+    if (el.cloudDeleteBox) el.cloudDeleteBox.classList.add("hidden");
+    renderSettingsContent();
+    el.settingsModal.classList.remove("hidden");
+  }
+
+  function closeSettings() {
+    state.settingsOpen = false;
+    if (el.settingsModal) el.settingsModal.classList.add("hidden");
+    if (el.cloudDeleteBox) el.cloudDeleteBox.classList.add("hidden");
+  }
+
+  function applyMutationSnapshot(snap) {
+    if (!snap || typeof snap !== "object") return;
+    enterApp(snap, true);
+    renderSettingsContent();
+  }
+
+  async function onCostSubmit(ev) {
+    ev.preventDefault();
+    const monthly = Number(el.costMonthly.value);
+    const rate = Number(el.costRate.value);
+    if (!Number.isFinite(monthly) || monthly < 0 || monthly > 10000) {
+      showSettingsFeedback(el.costFeedback, "月费必须在 0～10000 美元之间", "error");
+      return;
+    }
+    if (!Number.isFinite(rate) || rate < 0.1 || rate > 100) {
+      showSettingsFeedback(el.costFeedback, "美元汇率必须在 0.1～100 之间", "error");
+      return;
+    }
+    const btn = el.costForm.querySelector('button[type="submit"]');
+    const old = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
+    try {
+      const snap = await api("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ monthly_plan_usd: monthly, usd_cny_rate: rate }),
+      });
+      applyMutationSnapshot(snap);
+      showSettingsFeedback(el.costFeedback, "成本参数已保存并同步到云端", "ok");
+      toast("成本参数已保存");
+    } catch (err) {
+      if (err.status === 401) { closeSettings(); state.snap = null; showLogin(); return; }
+      showSettingsFeedback(el.costFeedback, err.message || "保存失败", "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = old; }
+    }
+  }
+
+  async function onAccountsManageClick(ev) {
+    const btn = ev.target.closest("[data-action]");
+    if (!btn) return;
+    const row = btn.closest(".account-manage-row");
+    if (!row) return;
+    const accountId = row.getAttribute("data-account-id") || "";
+    const action = btn.getAttribute("data-action");
+    if (!accountId) return;
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    try {
+      let snap;
+      if (action === "save-account") {
+        const labelInput = row.querySelector('[data-field="label"]');
+        const actualInput = row.querySelector('[data-field="actual"]');
+        const label = labelInput ? labelInput.value.trim() : "";
+        const actual = Number(actualInput ? actualInput.value : 0);
+        if (!label) {
+          showSettingsFeedback(el.accountsFeedback, "账号名称不能为空", "error");
+          return;
+        }
+        if (!Number.isFinite(actual) || actual < 0) {
+          showSettingsFeedback(el.accountsFeedback, "实际月费必须是不小于 0 的数字", "error");
+          return;
+        }
+        snap = await api(`/api/accounts/${encodeURIComponent(accountId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ label, actual_cny: actual }),
+        });
+        applyMutationSnapshot(snap);
+        showSettingsFeedback(el.accountsFeedback, `已保存账号「${label}」`, "ok");
+        toast("账号已保存");
+      } else if (action === "make-active") {
+        snap = await api(`/api/accounts/${encodeURIComponent(accountId)}/active`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: "{}",
+        });
+        applyMutationSnapshot(snap);
+        showSettingsFeedback(el.accountsFeedback, "默认账号已切换", "ok");
+        toast("默认账号已切换");
+      } else if (action === "delete-account") {
+        const acc = state.accounts.find((item) => item.id === accountId);
+        const name = acc ? accountDisplayName(acc) : accountId;
+        if (!window.confirm(`确认从云端移除账号「${name}」？\n移除后桌面端同步也会删除该账号及其用量明细。`)) {
+          return;
+        }
+        snap = await api(`/api/accounts/${encodeURIComponent(accountId)}`, {
+          method: "DELETE",
+          headers: { Accept: "application/json" },
+          body: "{}",
+        });
+        applyMutationSnapshot(snap);
+        showSettingsFeedback(el.accountsFeedback, `已移除账号「${name}」`, "ok");
+        toast("账号已移除");
+      } else {
+        return;
+      }
+    } catch (err) {
+      if (err.status === 401) { closeSettings(); state.snap = null; showLogin(); return; }
+      showSettingsFeedback(el.accountsFeedback, err.message || "操作失败", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
+    }
+  }
+
+  async function onPasswordSubmit(ev) {
+    ev.preventDefault();
+    const oldPassword = el.pwOld ? el.pwOld.value : "";
+    const newPassword = el.pwNew ? el.pwNew.value : "";
+    if (!oldPassword || !newPassword) {
+      showSettingsFeedback(el.passwordFeedback, "请输入原密码和新密码", "error");
+      return;
+    }
+    const btn = el.passwordForm.querySelector('button[type="submit"]');
+    const oldText = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "修改中…"; }
+    try {
+      const data = await api("/api/cloud/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+      });
+      if (el.pwOld) el.pwOld.value = "";
+      if (el.pwNew) el.pwNew.value = "";
+      showSettingsFeedback(el.passwordFeedback, (data && data.message) || "登录密码已修改", "ok");
+      toast("登录密码已修改");
+    } catch (err) {
+      if (err.status === 401) { closeSettings(); state.snap = null; showLogin(); return; }
+      showSettingsFeedback(el.passwordFeedback, err.message || "修改失败", "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = oldText; }
+    }
+  }
+
+  async function onCloudDeleteConfirm() {
+    const password = el.cloudDeletePassword ? el.cloudDeletePassword.value : "";
+    if (!password) {
+      showSettingsFeedback(el.cloudDeleteFeedback, "请输入登录密码确认注销", "error");
+      return;
+    }
+    if (!window.confirm("确认注销云账号？云端同步数据将被永久删除，不可恢复。")) return;
+    const btn = el.cloudDeleteConfirm;
+    const oldText = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "注销中…"; }
+    try {
+      await api("/api/cloud/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      closeSettings();
+      state.snap = null;
+      state.allEvents = [];
+      state.eventsByAccount = new Map();
+      showLogin();
+      toast("云账号已注销");
+    } catch (err) {
+      showSettingsFeedback(el.cloudDeleteFeedback, err.message || "注销失败", "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = oldText; }
     }
   }
 
@@ -1000,6 +1465,30 @@
       state.eventsByAccount.set(row.account_id, list);
       for (const ev of list) state.allEvents.push(ev);
     }
+    state.allTeamEvents = [];
+    state.teamEventsByAccount = new Map();
+    for (const acc of state.accounts) state.teamEventsByAccount.set(acc.id, []);
+    const teamRows = [];
+    for (const row of snap.usage || []) {
+      if (row && row.account_id && Array.isArray(row.team_events) && row.team_events.length) {
+        teamRows.push({ account_id: row.account_id, events: row.team_events });
+      }
+    }
+    for (const row of snap.team_events || []) teamRows.push(row);
+    for (const row of teamRows) {
+      if (!row || !state.teamEventsByAccount.has(row.account_id)) continue;
+      const label = labelById.get(row.account_id) || row.account_id;
+      const list = (row.events || []).map((ev) => Object.assign({}, ev, { _accountId: row.account_id, _accountLabel: label }));
+      state.teamEventsByAccount.set(row.account_id, list);
+      for (const ev of list) state.allTeamEvents.push(ev);
+    }
+    const hasTeamMembership = state.accounts.some((acc) => {
+      const m = String(acc.membership_type || "").trim().toLowerCase();
+      return m === "team" || m === "teams" || m === "business" || m === "enterprise" || m === "enterprise_trial";
+    });
+    state.teamAvailable = state.allTeamEvents.length > 0 || hasTeamMembership;
+    if (!state.teamAvailable) state.filters.scope = "mine";
+
     loadDoubaoData(snap);
     rebuildDoubaoAccountOptions();
 
@@ -1010,6 +1499,7 @@
       state.accounts.map((acc) => `<option value="${escapeHtml(acc.id)}">${escapeHtml(acc.label || acc.id)}</option>`).join("");
 
     el.logoutBtn.classList.toggle("hidden", state.desktop || snap.storage === "local");
+    el.settingsBtn.classList.toggle("hidden", Boolean(state.desktop));
     el.syncBtn.classList.toggle("hidden", !state.desktop);
     el.userEmail.textContent = state.desktop
       ? snap.email || "桌面端"
@@ -1045,6 +1535,14 @@
     el.fCategory.value = state.filters.category;
     el.fCloud.value = state.filters.cloud;
     el.fSearch.value = state.search;
+    if (el.fieldScope) el.fieldScope.classList.toggle("hidden", !state.teamAvailable);
+    if (!state.teamAvailable) state.filters.scope = "mine";
+    if (el.fScope) {
+      el.fScope.innerHTML =
+        '<option value="mine">仅自己</option>' +
+        (state.teamAvailable ? '<option value="team">全员</option>' : "");
+      el.fScope.value = state.filters.scope;
+    }
     syncDateTrigger("cursor");
     rebuildModelOptions();
 
@@ -1069,14 +1567,24 @@
     el.fCategory.value = state.filters.category;
     el.fCloud.value = state.filters.cloud;
     el.fSearch.value = state.search;
+    if (el.fieldScope) el.fieldScope.classList.toggle("hidden", !state.teamAvailable);
+    if (!state.teamAvailable) state.filters.scope = "mine";
+    if (el.fScope) {
+      el.fScope.innerHTML =
+        '<option value="mine">仅自己</option>' +
+        (state.teamAvailable ? '<option value="team">全员</option>' : "");
+      el.fScope.value = state.filters.scope;
+    }
     syncDateTrigger("cursor");
     rebuildModelOptions();
     persistQueryState();
   }
 
   function scopeEventsForAccountFilter() {
-    if (state.filters.account === "all") return state.allEvents;
-    return state.eventsByAccount.get(state.filters.account) || [];
+    const team = state.teamAvailable && state.filters.scope === "team";
+    if (state.filters.account === "all") return team ? state.allTeamEvents : state.allEvents;
+    const map = team ? state.teamEventsByAccount : state.eventsByAccount;
+    return map.get(state.filters.account) || [];
   }
 
   function rebuildModelOptions() {
@@ -1160,6 +1668,7 @@
     const f = state.filters;
     if (!isCurrentMonthRange(f.startDate, f.endDate)) n++;
     if (f.account !== "all") n++;
+    if (state.teamAvailable && f.scope === "team") n++;
     if (f.kind) n++;
     if (f.category) n++;
     if (f.model) n++;
@@ -1175,13 +1684,15 @@
     el.filterBadge.classList.toggle("active", filterCount > 0);
     renderCursorFilterChips();
     const accountFilter = state.filters.account;
+    const teamScope = state.teamAvailable && state.filters.scope === "team";
     let scopeEvents;
     let scopeAccount;
     if (accountFilter === "all") {
-      scopeEvents = state.allEvents;
+      scopeEvents = teamScope ? state.allTeamEvents : state.allEvents;
       scopeAccount = state.accounts.find((acc) => acc.id === state.activeAccountId) || state.accounts[0] || null;
     } else {
-      scopeEvents = state.eventsByAccount.get(accountFilter) || [];
+      const map = teamScope ? state.teamEventsByAccount : state.eventsByAccount;
+      scopeEvents = map.get(accountFilter) || [];
       scopeAccount = state.accounts.find((acc) => acc.id === accountFilter) || null;
     }
     const { spend, allocation } = currentSpendAndAllocation(scopeAccount);
@@ -1197,12 +1708,14 @@
     };
     const report = R.buildReport(scopeEvents, filter, spend, allocation, Date.now());
     const sorted = applySort(report.events.slice(), state.sort);
-    const hasUser = scopeEvents.some((ev) => String(ev.user_email || "").trim() !== "");
-    state.current = { report, events: sorted, scopeAccount, hasUser };
+    const hasUser = teamScope || scopeEvents.some((ev) => String(ev.user_email || "").trim() !== "");
+    state.current = { report, events: sorted, scopeAccount, hasUser, teamScope };
 
     renderKpi(report);
     renderMeta(report);
     renderCursorTrend(report);
+    state.usageChart = R.buildUsageChart(report.events, state.chartHourly, state.chartHiddenModels);
+    renderUsageChart(state.usageChart);
     renderModels(report);
     renderDetails(report, sorted, hasUser);
   }
@@ -1213,6 +1726,8 @@
     let banner = "";
     if (snap.storage === "envelope") {
       banner = "当前云同步是端到端加密信封模式，服务器读不到明细。请到桌面端设置里把「服务器保存明细」打开后再刷新。";
+    } else if (state.view === "compare" || state.view === "quota") {
+      banner = "";
     } else if (state.view === "doubao") {
       if (!state.doubaoRecords.length) {
         banner = state.desktop
@@ -1221,6 +1736,8 @@
       }
     } else if (!state.accounts.length) {
       banner = "还没有可查看的 Cursor 账号，先在桌面端添加账号。";
+    } else if (state.current && state.current.teamScope && !state.current.report.events.length) {
+      banner = "当前云端快照还没有「全员」用量明细；桌面端同步团队用量后会自动显示。";
     } else if (!state.allEvents.length) {
       banner = state.desktop
         ? "本机还没有用量明细，点右上角「同步」拉取一次。"
@@ -1244,7 +1761,7 @@
       ? ["Web 版", "豆包明细来自云同步快照（最多保留约 120 天）· 消耗积分按「消耗」列数值汇总 · Token 为对话积分参考估算"]
       : ["Web 版", "数据来自云同步快照（最多保留约 120 天）"];
     if (fetchedMs) parts.push("拉取于 " + R.formatTime(fetchedMs));
-    parts.push("同步与账号管理仍在桌面端");
+    parts.push("数据管理、账号管理和成本参数可在右上角「设置」中修改并同步");
     el.footNote.textContent = parts.join(" · ");
   }
 
@@ -1612,6 +2129,478 @@
       const date = hit.getAttribute("data-trend-date");
       if (trend && trend.onPick && date) trend.onPick(date);
     });
+  }
+
+  /* ---------- 模型用量堆叠图（按日 / 按小时） ---------- */
+
+  const USAGE_CHART_COLORS = [
+    "#4f7cff", "#22c55e", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4",
+    "#ef4444", "#84cc16", "#f97316", "#6366f1", "#14b8a6", "#a855f7",
+  ];
+
+  function usageChartColor(series, modelName) {
+    const idx = Math.max(0, (series.models || []).indexOf(modelName));
+    return USAGE_CHART_COLORS[idx % USAGE_CHART_COLORS.length];
+  }
+
+  function renderUsageChart(series) {
+    if (!el.usageChart || !series) return;
+    const hidden = new Set(state.chartHiddenModels || []);
+    el.usageChartCaption.textContent = series.caption || "按日 Token（本地时间）";
+    if (el.usageChartLegend) {
+      el.usageChartLegend.innerHTML = (series.models || []).map((name) => {
+        const color = usageChartColor(series, name);
+        const off = hidden.has(name);
+        const label = R.chartModelLabel(name);
+        return (
+          `<button type="button" class="chart-legend-item${off ? " off" : ""}" data-chart-model="${escapeHtml(name)}" title="${escapeHtml(off ? `点击显示 ${label}` : `点击隐藏 ${label}`)}" aria-pressed="${off ? "false" : "true"}">` +
+            `<span class="swatch" style="background:${color}"></span>` +
+            `<span class="legend-name">${escapeHtml(label)}</span>` +
+          "</button>"
+        );
+      }).join("");
+    }
+    if (el.usageChartGranularity) {
+      el.usageChartGranularity.querySelectorAll(".seg-btn").forEach((btn) => {
+        const active = (btn.getAttribute("data-hourly") === "1") === Boolean(series.hourly);
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+    }
+    const buckets = series.buckets || [];
+    const peak = buckets.reduce((max, bucket) => Math.max(max, Number(bucket.tokens) || 0), 0);
+    if (!buckets.length) {
+      el.usageChart.innerHTML = '<div class="trend-empty">当前筛选暂无数据</div>';
+      return;
+    }
+    if (!(peak > 0)) {
+      el.usageChart.innerHTML = '<div class="trend-empty">当前筛选暂无 Token 消耗</div>';
+      return;
+    }
+    const width = Math.max(280, Math.round(el.usageChart.clientWidth || 0) || 800);
+    const height = 232;
+    const padL = 50;
+    const padR = 14;
+    const padT = 16;
+    const padB = 30;
+    const plotW = Math.max(120, width - padL - padR);
+    const plotH = height - padT - padB;
+    const yMax = niceCeil(peak);
+    const parts = [];
+    const aria = `${series.caption}，峰值 ${R.formatTokenCount(peak)} Token`;
+    parts.push(`<svg class="trend-svg usage-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(aria)}">`);
+    for (let g = 0; g <= 4; g++) {
+      const val = (yMax * g) / 4;
+      const y = padT + plotH - (val / yMax) * plotH;
+      parts.push(`<line class="trend-grid${g === 0 ? " base" : ""}" x1="${padL}" y1="${y.toFixed(2)}" x2="${width - padR}" y2="${y.toFixed(2)}"></line>`);
+      parts.push(`<text class="trend-axis-text" x="${padL - 8}" y="${(y + 4).toFixed(2)}" text-anchor="end">${escapeHtml(formatTrendAxis(val, "tokens"))}</text>`);
+    }
+    const n = buckets.length;
+    const slot = plotW / n;
+    const barW = Math.min(38, Math.max(2, slot * 0.68));
+    for (let i = 0; i < n; i++) {
+      const bucket = buckets[i];
+      let yCursor = padT + plotH;
+      for (const slice of bucket.slices || []) {
+        const value = Number(slice.tokens) || 0;
+        if (!(value > 0)) continue;
+        const h = Math.max(1, (value / yMax) * plotH);
+        const y = yCursor - h;
+        const x = padL + i * slot + (slot - barW) / 2;
+        const color = usageChartColor(series, slice.model);
+        parts.push(`<rect class="usage-bar-slice" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barW.toFixed(2)}" height="${h.toFixed(2)}" fill="${color}"></rect>`);
+        yCursor = y;
+      }
+    }
+    const labelIndexes = [];
+    const maxLabels = width < 460 ? 5 : 8;
+    const step = Math.max(1, Math.ceil(n / maxLabels));
+    for (let i = 0; i < n; i += step) labelIndexes.push(i);
+    if (labelIndexes[labelIndexes.length - 1] !== n - 1) {
+      if (labelIndexes.length > 1 && (n - 1 - labelIndexes[labelIndexes.length - 1]) < step * 0.6) labelIndexes.pop();
+      labelIndexes.push(n - 1);
+    }
+    labelIndexes.forEach((i) => {
+      const cx = padL + i * slot + slot / 2;
+      let anchor = "middle";
+      let tx = cx;
+      if (n > 1 && i === 0) { anchor = "start"; tx = padL; }
+      else if (n > 1 && i === n - 1) { anchor = "end"; tx = width - padR; }
+      const label = buckets[i].label || "";
+      parts.push(`<text class="trend-axis-text" x="${tx.toFixed(2)}" y="${height - 9}" text-anchor="${anchor}">${escapeHtml(label)}</text>`);
+    });
+    for (let i = 0; i < n; i++) {
+      const hx = padL + i * slot;
+      const label = `${buckets[i].label || buckets[i].key}，${R.formatTokenCount(buckets[i].tokens || 0)} Token`;
+      parts.push(`<rect class="usage-bar-hit" data-chart-idx="${i}" x="${hx.toFixed(2)}" y="${padT}" width="${slot.toFixed(2)}" height="${plotH}" aria-label="${escapeHtml(label)}"></rect>`);
+    }
+    parts.push("</svg>");
+    parts.push('<div class="trend-tip usage-tip" aria-hidden="true"></div>');
+    el.usageChart.innerHTML = `<div class="trend-chart">${parts.join("")}</div>`;
+  }
+
+  function wireUsageChartEvents() {
+    if (!el.usageChart) return;
+    el.usageChart.addEventListener("pointermove", (ev) => {
+      const series = state.usageChart;
+      const tip = el.usageChart.querySelector(".usage-tip");
+      if (!series || !tip) return;
+      const hit = ev.target && ev.target.closest ? ev.target.closest(".usage-bar-hit") : null;
+      if (!hit) { tip.classList.remove("show"); return; }
+      const idx = Number(hit.getAttribute("data-chart-idx"));
+      const bucket = (series.buckets || [])[idx];
+      if (!bucket) { tip.classList.remove("show"); return; }
+      const rows = (bucket.slices || []).slice().sort((a, b) => (Number(b.tokens) || 0) - (Number(a.tokens) || 0)).map((slice) => {
+        const color = usageChartColor(series, slice.model);
+        return (
+          `<div class="trend-tip-row">` +
+            `<span class="tip-dot" style="background:${color}"></span>` +
+            `<span class="tip-model">${escapeHtml(R.chartModelLabel(slice.model))}</span>` +
+            `<span>${escapeHtml(R.formatTokenCount(Number(slice.tokens) || 0))} · ${escapeHtml(R.formatCny((Number(slice.cents) || 0) / 100))}</span>` +
+          "</div>"
+        );
+      }).join("");
+      tip.innerHTML =
+        `<div class="trend-tip-date">${escapeHtml(bucket.key || bucket.label || "")}</div>` +
+        `<div class="trend-tip-main">${escapeHtml(R.formatTokenCount(Number(bucket.tokens) || 0) + " Token · " + R.formatCny((Number(bucket.cents) || 0) / 100))}</div>` +
+        `<div class="trend-tip-sub">${escapeHtml(`${Number(bucket.count) || 0} 次请求`)}</div>` +
+        (rows ? `<div class="trend-tip-sub">${rows}</div>` : "");
+      tip.classList.add("show");
+      const rect = tip.parentElement.getBoundingClientRect();
+      const tw = tip.offsetWidth || 170;
+      let x = ev.clientX - rect.left;
+      const minX = Math.min(tw / 2 + 4, rect.width / 2);
+      const maxX = Math.max(rect.width - tw / 2 - 4, rect.width / 2);
+      x = Math.max(minX, Math.min(maxX, x));
+      tip.style.left = x.toFixed(1) + "px";
+      tip.style.top = Math.min(rect.height - 2, Math.max(70, ev.clientY - rect.top - 10)).toFixed(1) + "px";
+    });
+    el.usageChart.addEventListener("pointerleave", () => {
+      const tip = el.usageChart.querySelector(".usage-tip");
+      if (tip) tip.classList.remove("show");
+    });
+  }
+
+  /* ---------- 账号对比 ---------- */
+
+  function compareCountText(value) {
+    return Math.round(Number(value) || 0).toLocaleString("en-US");
+  }
+
+  function compareMoneyText(value) {
+    if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+    return R.formatCny(Number(value));
+  }
+
+  function compareTokensText(value) {
+    return R.formatTokenCount(Number(value) || 0);
+  }
+
+  function compareDaysText(value) {
+    const days = Number(value) || 0;
+    if (!(days > 0)) return "—";
+    return `${days.toFixed(Math.abs(days - Math.round(days)) < 1e-6 ? 0 : 1)} 天`;
+  }
+
+  function compareCategoryBest(rows, key) {
+    const values = (rows || [])
+      .filter((row) => row && row[key] && row[key].cny_per_million !== null && Number(row[key].tokens) > 0 && R.compareBestEligible(row))
+      .map((row) => Number(row[key].cny_per_million));
+    return values.length ? Math.min(...values) : null;
+  }
+
+  function compareUnitCell(value, best, extraClass) {
+    const hasValue = value !== null && value !== undefined && Number.isFinite(Number(value));
+    const cls = "num" + (hasValue && best !== null && Math.abs(Number(value) - Number(best)) < 1e-9 ? " compare-best" : "") + (extraClass ? " " + extraClass : "");
+    return `<td class="${cls}">${hasValue ? escapeHtml(compareMoneyText(value)) : "—"}</td>`;
+  }
+
+  function renderCompareView() {
+    if (!el.compareWrap) return;
+    const items = state.accounts.map((acc) => {
+      const { spend } = currentSpendAndAllocation(acc);
+      return {
+        account: acc,
+        account_id: acc.id,
+        events: state.eventsByAccount.get(acc.id) || [],
+        spend,
+        has_token: acc.has_token,
+        last_error: acc.last_error || "",
+      };
+    });
+    const report = R.buildAccountCompare(items, Date.now());
+    state.compareReport = report;
+    if (el.compareMeta) el.compareMeta.textContent = report.rows.length ? `${report.rows.length} 个账号 · ${report.groups.length} 个渠道` : "";
+    if (!report.rows.length) {
+      if (el.compareHint) el.compareHint.textContent = "还没有可对比的 Cursor 账号。";
+      el.compareWrap.innerHTML = '<div class="compare-empty">还没有可对比的 Cursor 账号</div>';
+      return;
+    }
+    const mixed = R.compareWindowsMixed(report.rows);
+    const baseHint = "仅统计「仅自己」明细；日均持有按 30 天持有折算，窗口实付按当前计费周期、临时有效期或近 30 天计算。";
+    const mobileHint = window.matchMedia && window.matchMedia("(max-width: 760px)").matches ? " 小屏可左右滑动查看全部列。" : "";
+    if (el.compareHint) el.compareHint.textContent = (mixed ? "注意：各账号窗口不同，¥/百万 Token 与 ¥/次 仅作同口径参考。" : "") + baseHint + mobileHint;
+    const best = R.compareBestPerMillion(report.rows);
+    const bestCat = {
+      first_party: compareCategoryBest(report.rows, "first_party"),
+      api: compareCategoryBest(report.rows, "api"),
+      grok_bot: compareCategoryBest(report.rows, "grok_bot"),
+    };
+    const head =
+      "<thead><tr>" +
+        "<th>账号</th><th>渠道</th><th>套餐</th><th>窗口</th>" +
+        '<th class="num">日均持有</th><th class="num">窗口实付</th><th class="num">请求</th><th class="num">Token</th>' +
+        '<th class="num">¥/百万Token</th><th class="num">¥/次</th>' +
+      "</tr></thead>";
+    const body = [];
+    for (const group of report.groups) {
+      body.push(
+        '<tr class="compare-group-row">' +
+          `<td><div class="compare-name-cell"><span class="compare-name-text">${escapeHtml(group.channel_label)}合计</span><span class="compare-sub">${group.rows.length} 个账号</span></div></td>` +
+          `<td>${escapeHtml(group.channel_label)}</td><td></td><td></td>` +
+          `<td class="num">${escapeHtml(compareMoneyText(group.daily_holding_cny))}</td>` +
+          `<td class="num">${escapeHtml(compareMoneyText(group.total_cny))}</td>` +
+          `<td class="num">${escapeHtml(compareCountText(group.event_count))}</td>` +
+          `<td class="num">${escapeHtml(compareTokensText(group.total_tokens))}</td>` +
+          `<td class="num">${group.total_tokens > 0 ? escapeHtml(compareMoneyText(group.total_cny / (group.total_tokens / 1000000))) : "—"}</td>` +
+          `<td class="num">${group.event_count > 0 ? escapeHtml(compareMoneyText(group.total_cny / group.event_count)) : "—"}</td>` +
+        "</tr>"
+      );
+      for (const row of group.rows) {
+        const note = R.compareRowNote(row, row.has_token, row.last_error);
+        body.push(
+          '<tr class="compare-account-row">' +
+            `<td><div class="compare-name-cell"><span class="compare-name-text" title="${escapeHtml(row.label)}">${escapeHtml(row.label)}</span>` +
+              (note ? `<span class="compare-sub">${escapeHtml(note)}</span>` : "") +
+            "</div></td>" +
+            `<td>${escapeHtml(group.channel_label)}</td>` +
+            `<td>${escapeHtml(R.formatMembershipType(row.membership_type))}</td>` +
+            `<td>${escapeHtml(row.window_label)}（${escapeHtml(compareDaysText(row.window_days))}）</td>` +
+            `<td class="num">${escapeHtml(compareMoneyText(row.daily_holding_cny))}</td>` +
+            `<td class="num">${escapeHtml(compareMoneyText(row.total_cny))}</td>` +
+            `<td class="num">${escapeHtml(compareCountText(row.event_count))}</td>` +
+            `<td class="num">${escapeHtml(compareTokensText(row.total_tokens))}</td>` +
+            compareUnitCell(Number(row.total_tokens) > 0 ? row.cny_per_million : null, best) +
+            compareUnitCell(Number(row.event_count) > 0 ? row.cny_per_request : null, null) +
+          "</tr>"
+        );
+        for (const [key, label] of [["first_party", "First-party"], ["api", "API"], ["grok_bot", "Grok Bot"]]) {
+          const cat = row[key] || { count: 0, tokens: 0, cny: 0, cny_per_million: null, cny_per_request: null };
+          if (!cat.count && !cat.tokens && !cat.cny) continue;
+          body.push(
+            '<tr class="compare-cat-row">' +
+              `<td>└ ${escapeHtml(label)}</td><td></td><td></td><td></td><td></td>` +
+              `<td class="num">${escapeHtml(compareMoneyText(cat.cny))}</td>` +
+              `<td class="num">${escapeHtml(compareCountText(cat.count))}</td>` +
+              `<td class="num">${escapeHtml(compareTokensText(cat.tokens))}</td>` +
+              compareUnitCell(cat.cny_per_million, bestCat[key]) +
+              compareUnitCell(cat.cny_per_request, null) +
+            "</tr>"
+          );
+        }
+      }
+    }
+    el.compareWrap.innerHTML = `<table class="compare-table">${head}<tbody>${body.join("")}</tbody></table>`;
+  }
+
+  function exportCompareCsv() {
+    const report = state.compareReport;
+    if (!report || !report.rows.length) return;
+    const csv = "\ufeff" + R.buildAccountCompareCsv(report, "\r\n");
+    const day = R.eventDate(Date.now()).replace(/-/g, "");
+    const filename = `cursor-account-compare-${day}.csv`;
+    if (bridge) {
+      state.exportingCount = report.rows.length;
+      bridge.send({ type: "export_csv", filename, content: csv });
+      return;
+    }
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast(`已导出账号对比（${report.rows.length} 个账号）`);
+  }
+
+  /* ---------- 额度总览 ---------- */
+
+  function quotaDatePart(raw) {
+    const match = String(raw || "").match(/\d{4}-\d{2}-\d{2}/);
+    return match ? match[0] : "";
+  }
+
+  function quotaDaysLeft(raw) {
+    const part = quotaDatePart(raw);
+    if (!part) return null;
+    const bits = part.split("-").map(Number);
+    const endMs = new Date(bits[0], bits[1] - 1, bits[2], 23, 59, 59).getTime();
+    if (!Number.isFinite(endMs)) return null;
+    return Math.max(0, Math.ceil((endMs - Date.now()) / R.MS_DAY));
+  }
+
+  function quotaStatus(remaining) {
+    if (remaining === null || !Number.isFinite(remaining)) return { text: "等待刷新", cls: "" };
+    if (remaining >= 50) return { text: "状态良好", cls: "good" };
+    if (remaining >= 20) return { text: "余量偏低", cls: "warn" };
+    if (remaining > 0) return { text: "即将耗尽", cls: "bad" };
+    return { text: "已耗尽", cls: "bad" };
+  }
+
+  function quotaCardHtml(acc, options) {
+    options = options || {};
+    const rawRemaining = acc.last_remaining;
+    const remaining = rawRemaining === null || rawRemaining === undefined || !Number.isFinite(Number(rawRemaining))
+      ? null : Math.max(0, Math.min(100, Number(rawRemaining)));
+    const status = quotaStatus(remaining);
+    const width = remaining === null ? 0 : remaining;
+    const isActive = Boolean(options.active);
+    const meta = [];
+    const period = options.period;
+    if (period) meta.push(`<span><b>周期</b> ${escapeHtml(period)}${options.daysLeft !== null && options.daysLeft !== undefined ? ` · ${escapeHtml(`${options.daysLeft} 天后重置`)}` : ""}</span>`);
+    if (options.usageText) meta.push(`<span><b>用量</b> ${escapeHtml(options.usageText)}</span>`);
+    if (options.updatedText) meta.push(`<span><b>更新</b> ${escapeHtml(options.updatedText)}</span>`);
+    else meta.push('<span><b>更新</b> 尚未刷新</span>');
+    if (options.quotaSourceText) meta.push(`<span>${escapeHtml(options.quotaSourceText)}</span>`);
+    return (
+      `<article class="quota-item${isActive ? " is-active" : ""}">` +
+        '<div class="quota-top">' +
+          `<span class="quota-name" title="${escapeHtml(acc.label || acc.id)}">${escapeHtml(acc.label || compactAccountId(acc.id))}</span>` +
+          (isActive ? '<span class="quota-badge active">默认</span>' : "") +
+          `<span class="quota-badge">${escapeHtml(R.formatMembershipType(acc.membership_type || ""))}</span>` +
+          (options.channelLabel ? `<span class="quota-badge">${escapeHtml(options.channelLabel)}</span>` : "") +
+          (options.hasError ? '<span class="quota-badge error">有错误</span>' : "") +
+        "</div>" +
+        '<div class="quota-percent-line">' +
+          `<span class="quota-percent">${remaining === null ? "—" : escapeHtml(`${Math.round(remaining * 10) / 10}%`)}</span>` +
+          `<span class="quota-status ${status.cls}">${escapeHtml(status.text)}</span>` +
+        "</div>" +
+        `<div class="quota-bar ${status.cls === "bad" ? "bad" : status.cls === "warn" ? "warn" : ""}" role="img" aria-label="剩余额度 ${remaining === null ? "未知" : escapeHtml(String(Math.round(remaining))) + "%"}"><i style="width:${width.toFixed(1)}%"></i></div>` +
+        `<div class="quota-meta">${meta.join("")}</div>` +
+        (options.errorText ? `<div class="quota-error">${escapeHtml(options.errorText)}</div>` : "") +
+        (options.actionHtml ? `<div class="quota-actions">${options.actionHtml}</div>` : "") +
+      "</article>"
+    );
+  }
+
+  function formatQuotaUpdated(raw) {
+    const ms = R.parseIsoMs(raw);
+    return ms ? R.formatTime(ms) : "";
+  }
+
+  function renderQuotaView() {
+    if (!state.snap || !el.cursorQuotaGrid) return;
+    // Cursor
+    const cursorAccounts = state.accounts;
+    const remainingValues = cursorAccounts
+      .map((acc) => acc.last_remaining)
+      .filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v)))
+      .map((v) => Number(v));
+    const avg = remainingValues.length ? remainingValues.reduce((a, b) => a + b, 0) / remainingValues.length : null;
+    const lowestAcc = cursorAccounts
+      .filter((acc) => acc.last_remaining !== null && acc.last_remaining !== undefined && Number.isFinite(Number(acc.last_remaining)))
+      .sort((a, b) => Number(a.last_remaining) - Number(b.last_remaining))[0];
+    const activeAcc = cursorAccounts.find((acc) => acc.id === state.activeAccountId) || cursorAccounts[0] || null;
+    if (el.cursorQuotaHint) {
+      el.cursorQuotaHint.textContent = cursorAccounts.length ? "余量来自桌面端最近一次刷新，进度条按剩余百分比显示" : "";
+    }
+    if (el.cursorQuotaSummary) {
+      if (!cursorAccounts.length) {
+        el.cursorQuotaSummary.innerHTML = "";
+      } else {
+        el.cursorQuotaSummary.innerHTML =
+          `<span>账号 <b>${cursorAccounts.length}</b> 个</span>` +
+          `<span>平均余量 <b>${avg === null ? "—" : `${avg.toFixed(1)}%`}</b></span>` +
+          `<span>最低 <b>${lowestAcc ? `${escapeHtml(accountDisplayName(lowestAcc))} ${escapeHtml(`${Math.round(Number(lowestAcc.last_remaining))}%`)}` : "—"}</b></span>` +
+          `<span>默认 <b>${activeAcc ? escapeHtml(accountDisplayName(activeAcc)) : "—"}</b></span>`;
+      }
+    }
+    if (!cursorAccounts.length) {
+      el.cursorQuotaGrid.innerHTML = '<div class="quota-empty">还没有 Cursor 账号。</div>';
+    } else {
+      el.cursorQuotaGrid.innerHTML = cursorAccounts.map((acc) => {
+        const start = quotaDatePart(acc.billing_cycle_start);
+        const end = quotaDatePart(acc.billing_cycle_end);
+        let period = "";
+        if (start || end) period = `${start || "—"} → ${end || "—"}`;
+        else if (acc.temp_start_at) period = `临时额度 · ${acc.temp_start_at}`;
+        const daysLeft = quotaDaysLeft(acc.billing_cycle_end || acc.temp_start_at);
+        const channelLabel = R.channelLabel(acc.channel);
+        return quotaCardHtml(acc, {
+          active: acc.id === state.activeAccountId,
+          channelLabel,
+          period,
+          daysLeft,
+          updatedText: formatQuotaUpdated(acc.usage_updated_at),
+          errorText: acc.last_error || "",
+          hasError: Boolean(String(acc.last_error || "").trim()),
+          actionHtml: `<button type="button" class="btn small" data-quota-account="${escapeHtml(acc.id)}">查看该账号用量</button>`,
+        });
+      }).join("");
+    }
+
+    // 豆包
+    const doubaoQuota = Array.isArray(state.snap.doubao_accounts) ? state.snap.doubao_accounts : [];
+    if (!doubaoQuota.length) {
+      el.doubaoQuotaHint.textContent = "";
+      el.doubaoQuotaGrid.innerHTML = '<div class="quota-empty">云端快照暂未包含豆包额度信息；桌面端同步最近一次额度后会自动显示。</div>';
+      if (el.doubaoQuotaNote) {
+        el.doubaoQuotaNote.textContent = "当前已同步豆包使用明细，额度余量需要桌面端同步新字段。仍可在「豆包使用明细」页查看积分消耗与每日走势。";
+        el.doubaoQuotaNote.classList.remove("hidden");
+      }
+      return;
+    }
+    el.doubaoQuotaHint.textContent = "余量来自桌面端最近一次刷新；消耗积分按使用明细累计";
+    const monthRange = R.currentMonthRange(Date.now());
+    el.doubaoQuotaGrid.innerHTML = doubaoQuota.map((acc) => {
+      let usageText = "";
+      const records = state.doubaoRecords.filter((rec) => {
+        if (!rec || rec._accountId !== acc.id) return false;
+        const ts = Number(rec.timestamp_ms);
+        if (!Number.isFinite(ts)) return false;
+        const day = R.eventDate(ts);
+        return day >= monthRange.start && day <= monthRange.end;
+      });
+      if (records.length) {
+        const points = records.reduce((sum, rec) => sum + (Number(rec.points) || 0), 0);
+        usageText = `本月 ${records.length.toLocaleString("en-US")} 次 · 消耗 ${R.formatPoints(points)} 积分`;
+      }
+      let quotaSourceText = "";
+      if (acc.last_remaining !== null && acc.last_remaining !== undefined && Number.isFinite(Number(acc.last_remaining))) {
+        const estRemainingPoints = Math.max(0, Math.round(R.DOUBAO_TOKEN_ESTIMATE.planPoints * Number(acc.last_remaining) / 100));
+        quotaSourceText = `按 9,000 积分套餐估算剩余约 ${estRemainingPoints.toLocaleString("en-US")} 积分`;
+      }
+      return quotaCardHtml(acc, {
+        active: false,
+        usageText,
+        updatedText: formatQuotaUpdated(acc.usage_updated_at),
+        errorText: acc.last_error || "",
+        hasError: Boolean(String(acc.last_error || "").trim()),
+        quotaSourceText,
+      });
+    }).join("");
+    if (el.doubaoQuotaNote) {
+      el.doubaoQuotaNote.textContent = "豆包积分余量按桌面端最近一次刷新的百分比同步；剩余积分按 9,000 积分套餐参考估算，Token 估算口径见「豆包使用明细」页。";
+      el.doubaoQuotaNote.classList.remove("hidden");
+    }
+  }
+
+  function openQuotaAccount(accountId) {
+    if (!state.accounts.some((acc) => acc.id === accountId)) return;
+    state.filters.account = accountId;
+    state.filters.scope = "mine";
+    const current = R.currentMonthRange(Date.now());
+    state.filters.startDate = current.start;
+    state.filters.endDate = current.end;
+    if (el.fAccount) el.fAccount.value = accountId;
+    if (el.fScope) el.fScope.value = "mine";
+    syncDateTrigger("cursor");
+    rebuildModelOptions();
+    persistQueryState();
+    switchView("cursor");
   }
 
   function renderModels(report) {
@@ -2071,18 +3060,23 @@
   }
 
   function switchView(view) {
-    state.view = view === "doubao" ? "doubao" : "cursor";
-    const isDoubao = state.view === "doubao";
-    el.cursorView.classList.toggle("hidden", isDoubao);
-    el.doubaoView.classList.toggle("hidden", !isDoubao);
-    el.tabCursor.classList.toggle("active", !isDoubao);
-    el.tabDoubao.classList.toggle("active", isDoubao);
-    el.tabCursor.setAttribute("aria-selected", String(!isDoubao));
-    el.tabDoubao.setAttribute("aria-selected", String(isDoubao));
+    if (!["cursor", "doubao", "compare", "quota"].includes(view)) view = "cursor";
+    state.view = view;
+    const views = { cursor: el.cursorView, doubao: el.doubaoView, compare: el.compareView, quota: el.quotaView };
+    const tabs = { cursor: el.tabCursor, doubao: el.tabDoubao, compare: el.tabCompare, quota: el.tabQuota };
+    for (const key of Object.keys(views)) {
+      if (views[key]) views[key].classList.toggle("hidden", key !== view);
+      if (tabs[key]) {
+        tabs[key].classList.toggle("active", key === view);
+        tabs[key].setAttribute("aria-selected", String(key === view));
+      }
+    }
     persistQueryState();
     renderBanner();
     renderFootNote();
-    if (isDoubao) renderDoubao();
+    if (view === "doubao") renderDoubao();
+    else if (view === "compare") renderCompareView();
+    else if (view === "quota") renderQuotaView();
     else render();
   }
 
@@ -2175,8 +3169,52 @@
     el.loginForm.addEventListener("submit", onLoginSubmit);
     el.logoutBtn.addEventListener("click", onLogout);
 
+    if (el.authExtra) {
+      el.authExtra.querySelectorAll("[data-auth-open]").forEach((btn) => {
+        btn.addEventListener("click", () => openAuthPanel(btn.getAttribute("data-auth-open")));
+      });
+    }
+    document.querySelectorAll("[data-auth-open]").forEach((btn) => {
+      btn.addEventListener("click", () => openAuthPanel(btn.getAttribute("data-auth-open")));
+    });
+    if (el.authExtraClose) el.authExtraClose.addEventListener("click", closeAuthPanel);
+    if (el.registerForm) el.registerForm.addEventListener("submit", onRegisterSubmit);
+    if (el.verifyForm) el.verifyForm.addEventListener("submit", onVerifySubmit);
+    if (el.resetRequestForm) el.resetRequestForm.addEventListener("submit", onResetRequestSubmit);
+    if (el.resetConfirmForm) el.resetConfirmForm.addEventListener("submit", onResetConfirmSubmit);
+    if (el.resendForm) el.resendForm.addEventListener("submit", onResendSubmit);
+
+    if (el.settingsBtn) el.settingsBtn.addEventListener("click", openSettings);
+    if (el.settingsClose) el.settingsClose.addEventListener("click", closeSettings);
+    if (el.settingsModal) {
+      el.settingsModal.addEventListener("click", (ev) => {
+        if (ev.target && ev.target.matches && ev.target.matches("[data-close-settings]")) closeSettings();
+      });
+    }
+    if (el.costForm) el.costForm.addEventListener("submit", onCostSubmit);
+    if (el.accountsManage) el.accountsManage.addEventListener("click", onAccountsManageClick);
+    if (el.passwordForm) el.passwordForm.addEventListener("submit", onPasswordSubmit);
+    if (el.cloudDeleteBtn) {
+      el.cloudDeleteBtn.addEventListener("click", () => {
+        if (el.cloudDeleteBox) el.cloudDeleteBox.classList.remove("hidden");
+        if (el.cloudDeletePassword) el.cloudDeletePassword.focus();
+      });
+    }
+    if (el.cloudDeleteCancel) {
+      el.cloudDeleteCancel.addEventListener("click", () => {
+        if (el.cloudDeleteBox) el.cloudDeleteBox.classList.add("hidden");
+        setFeedback(el.cloudDeleteFeedback, "");
+      });
+    }
+    if (el.cloudDeleteConfirm) el.cloudDeleteConfirm.addEventListener("click", onCloudDeleteConfirm);
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && state.settingsOpen) closeSettings();
+    });
+
     el.tabCursor.addEventListener("click", () => switchView("cursor"));
     el.tabDoubao.addEventListener("click", () => switchView("doubao"));
+    if (el.tabCompare) el.tabCompare.addEventListener("click", () => switchView("compare"));
+    if (el.tabQuota) el.tabQuota.addEventListener("click", () => switchView("quota"));
 
     if (el.filterChips) {
       el.filterChips.addEventListener("click", (ev) => {
@@ -2199,6 +3237,14 @@
       persistQueryState();
       render();
     });
+    if (el.fScope) {
+      el.fScope.addEventListener("change", () => {
+        state.filters.scope = el.fScope.value === "team" && state.teamAvailable ? "team" : "mine";
+        rebuildModelOptions();
+        persistQueryState();
+        render();
+      });
+    }
     el.fKind.addEventListener("change", () => {
       state.filters.kind = el.fKind.value;
       persistQueryState();
@@ -2284,6 +3330,40 @@
     }
     wireTrendEvents(el.cursorTrend, () => state.cursorTrend);
     wireTrendEvents(el.doubaoTrend, () => state.doubaoTrend);
+    wireUsageChartEvents();
+
+    if (el.usageChartLegend) {
+      el.usageChartLegend.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("[data-chart-model]");
+        if (!btn) return;
+        const name = btn.getAttribute("data-chart-model") || "";
+        if (!name) return;
+        const idx = state.chartHiddenModels.indexOf(name);
+        if (idx >= 0) state.chartHiddenModels.splice(idx, 1);
+        else state.chartHiddenModels.push(name);
+        persistQueryState();
+        if (state.view === "cursor") render();
+      });
+    }
+    if (el.usageChartGranularity) {
+      el.usageChartGranularity.addEventListener("click", (ev) => {
+        const btn = ev.target.closest(".seg-btn");
+        if (!btn) return;
+        const hourly = btn.getAttribute("data-hourly") === "1";
+        if (state.chartHourly === hourly) return;
+        state.chartHourly = hourly;
+        persistQueryState();
+        if (state.view === "cursor") render();
+      });
+    }
+    if (el.compareExportBtn) el.compareExportBtn.addEventListener("click", exportCompareCsv);
+    if (el.cursorQuotaGrid) {
+      el.cursorQuotaGrid.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("[data-quota-account]");
+        if (!btn) return;
+        openQuotaAccount(btn.getAttribute("data-quota-account") || "");
+      });
+    }
 
     let resizeTimer = 0;
     window.addEventListener("resize", () => {
@@ -2291,6 +3371,8 @@
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
         if (state.view === "doubao") renderDoubao();
+        else if (state.view === "compare") renderCompareView();
+        else if (state.view === "quota") renderQuotaView();
         else render();
       }, 140);
     });

@@ -221,9 +221,18 @@ struct SettingsRootView: View {
             Button("检查状态") { store.requestRefresh() }
                 .controlSize(.small)
                 .disabled(store.config.accounts.isEmpty || !store.accountCheckStatus.isEmpty)
+            Button("云端管理") { openCloudWeb() }
+                .controlSize(.small)
+                .help("账号改名、默认账号、成本参数和云账号管理已迁到 remain.harker.cn")
             Button("添加账号") { addOpen = true }
                 .controlSize(.small)
                 .buttonStyle(.borderedProminent)
+        }
+    }
+
+    func openCloudWeb() {
+        if let url = URL(string: "https://remain.harker.cn/") {
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -245,7 +254,7 @@ struct SettingsRootView: View {
             if store.config.doubaoAccounts.isEmpty {
                 HStack(spacing: 8) {
                     Text("豆包账号").font(.callout).fontWeight(.semibold)
-                    InfoHint(text: "额度只在本机读取；Cookie 加密保存，不参与云同步。刷新最短 5 分钟。")
+                    InfoHint(text: "Cookie 只存本机，不参与云同步；额度概要与使用明细会同步到云端。刷新最短 5 分钟。")
                     Spacer()
                     Button("登录豆包账号") { loginDoubaoAccount(existing: nil) }
                         .controlSize(.small)
@@ -272,7 +281,7 @@ struct SettingsRootView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("豆包账号").font(.headline)
-                InfoHint(text: "Cookie 只存本机，不参与云同步；额度只在本机读取。")
+                InfoHint(text: "Cookie 只存本机，不参与云同步；额度概要和明细会同步到云端。")
                 Spacer()
                 Button("登录新账号") { loginDoubaoAccount(existing: nil) }
                     .disabled(doubaoLoginRunning)
@@ -450,19 +459,6 @@ struct SettingsRootView: View {
                 }
             }
 
-            SettingsSection("成本估算") {
-                SettingsRow(
-                    "月费（美元）",
-                    hint: "填 0 时按套餐预填：Plus $8 / Premium $30 / Super $100 / Ultra $200，旧 Pro $20 / Pro+ $60；年付填折合月费。实际成本在「账户」按账号填写。"
-                ) {
-                    fieldWidth(TextField("20", text: $planUsdText).textFieldStyle(.plain), max: 96)
-                }
-                SettingsRowDivider()
-                SettingsRow("美元兑人民币") {
-                    fieldWidth(TextField("7.5", text: $cnyRateText).textFieldStyle(.plain), max: 96)
-                }
-            }
-
             SettingsSection("提醒") {
                 SettingsRow("告警阈值", hint: "剩余额度跌破每一档时提醒一次，逗号分隔，例如 50,20,5。") {
                     fieldWidth(TextField("50,20,5", text: $thresholdText).textFieldStyle(.plain), max: 160)
@@ -607,18 +603,6 @@ struct SettingsRootView: View {
         settingsPage(spacing: 16) {
             Text("云同步").font(.title3.bold())
 
-            SettingsSection("同步") {
-                SettingsRow("同步方式", hint: storageHint(for: store.config.syncStorage)) {
-                    Picker("", selection: storageBinding) {
-                        Text("服务器保存明细").tag("server")
-                        Text("本机加密信封").tag("envelope")
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
-                }
-            }
-
             SettingsSection("云账号") {
                 if store.config.cloudLoggedIn {
                     syncLoggedInRows
@@ -644,62 +628,15 @@ struct SettingsRootView: View {
                 .font(.system(size: 12, weight: .semibold))
         }
         SettingsRowDivider()
+        SettingsRow("管理", hint: "注册、找回密码、修改密码、注销账号和云端数据管理请到 remain.harker.cn 登录后操作。") {
+            Button("打开管理页") { openCloudWeb() }
+                .controlSize(.small)
+        }
+        SettingsRowDivider()
         SettingsRow("") {
             FlowRow(spacing: 8) {
                 Button("立即同步") { syncNow() }
                 Button("退出登录") { logoutCloud() }
-                Button("修改密码") { showChangePassword.toggle() }
-                if store.config.syncStorage == "envelope" {
-                    Button("更改数据加密口令") { showChangeDataPassphrase.toggle() }
-                }
-                Button("注销账号") { showDeleteConfirm.toggle() }
-                Button("导出…") { exportFile() }
-                Button("导入…") { importFile() }
-            }
-        }
-        if showChangePassword {
-            SettingsRowDivider()
-            SettingsRow("当前密码") {
-                fieldWidth(SecureField("", text: $oldCloudPassword), max: 200)
-            }
-            SettingsRowDivider()
-            SettingsRow("新密码", hint: "至少 8 位。") {
-                fieldWidth(SecureField("", text: $newCloudPassword), max: 200)
-            }
-            SettingsRowDivider()
-            SettingsRow("确认新密码") {
-                fieldWidth(SecureField("", text: $confirmCloudPassword), max: 200)
-            }
-            SettingsRowDivider()
-            SettingsRow("") {
-                Button("确认修改") { changePassword() }
-            }
-        }
-        if showChangeDataPassphrase {
-            SettingsRowDivider()
-            SettingsRow("新数据加密口令", hint: "至少 16 位随机短语。") {
-                fieldWidth(SecureField("", text: $newDataPassphrase), max: 200)
-            }
-            SettingsRowDivider()
-            SettingsRow("确认新口令") {
-                fieldWidth(SecureField("", text: $confirmDataPassphrase), max: 200)
-            }
-            SettingsRowDivider()
-            SettingsRow("") {
-                Button("重封云端数据") { changeDataPassphrase() }
-            }
-        }
-        if showDeleteConfirm {
-            SettingsRowDivider()
-            SettingsRow(
-                "注销",
-                hint: "将删除云端账号和加密数据，本机账号不受影响。忘记密码也不能恢复云端数据。"
-            ) {
-                fieldWidth(SecureField("登录密码", text: $deletePassword), max: 200)
-            }
-            SettingsRowDivider()
-            SettingsRow("") {
-                Button("确认注销") { deleteCloudAccount() }
             }
         }
     }
@@ -712,64 +649,16 @@ struct SettingsRootView: View {
         SettingsRow("登录密码", hint: "至少 8 位。") {
             fieldWidth(SecureField("", text: $cloudPassword), max: 200)
         }
-        if store.config.syncStorage == "envelope" {
-            SettingsRowDivider()
-            SettingsRow("数据加密口令", hint: "至少 16 位随机短语，两台设备要用同一个。") {
-                fieldWidth(SecureField("", text: $cloudDataPassphrase), max: 200)
-            }
-            SettingsRowDivider()
-            SettingsRow("确认加密口令") {
-                fieldWidth(SecureField("", text: $cloudDataPassphraseConfirm), max: 200)
-            }
-        }
         SettingsRowDivider()
         SettingsRow("") {
             FlowRow(spacing: 8) {
                 Button("登录") { authCloud(register: false) }
-                Button("注册") { authCloud(register: true) }
-                if store.config.syncStorage == "envelope" {
-                    Button("生成随机加密口令") { generateDataPassphrase() }
-                }
-                Button("忘记密码") { requestPasswordReset() }
-                Button("导出…") { exportFile() }
-                Button("导入…") { importFile() }
+                Button("打开管理页") { openCloudWeb() }
             }
         }
-        if !generatedDataPassphrase.isEmpty {
-            SettingsRowDivider()
-            SettingsRow("口令") {
-                Text(generatedDataPassphrase)
-                    .font(.system(size: 11, design: .monospaced))
-                    .textSelection(.enabled)
-                    .multilineTextAlignment(.trailing)
-            }
-        }
-        if showVerification {
-            SettingsRowDivider()
-            SettingsRow("验证码", hint: "邮件中的 6 位验证码。") {
-                fieldWidth(TextField("", text: $verificationCode), max: 120)
-            }
-            SettingsRowDivider()
-            SettingsRow("") {
-                FlowRow(spacing: 8) {
-                    Button("验证邮箱并登录") { verifyCloudEmail() }
-                    Button("重发验证邮件") { resendVerificationEmail() }
-                }
-            }
-        }
-        if showPasswordReset {
-            SettingsRowDivider()
-            SettingsRow("重置码", hint: "邮件中的 6 位重置码。") {
-                fieldWidth(TextField("", text: $resetCode), max: 120)
-            }
-            SettingsRowDivider()
-            SettingsRow("新登录密码") {
-                fieldWidth(SecureField("", text: $resetNewPassword), max: 200)
-            }
-            SettingsRowDivider()
-            SettingsRow("") {
-                Button("重置登录密码") { confirmPasswordReset() }
-            }
+        SettingsRowDivider()
+        SettingsRow("提示", hint: "首次使用请先在管理页注册并验证邮箱；忘记密码、改密码、注销账号也在管理页完成。") {
+            EmptyView()
         }
     }
 
@@ -812,10 +701,6 @@ struct SettingsRootView: View {
                 let rows = store.config.accounts.filter { !$0.isDoubao }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { pair in
                     accountRow(pair.element)
-                    if pair.element.id == store.config.activeAccountId && accountEditorOpen {
-                        accountEditor
-                        AccountRowLine()
-                    }
                     if pair.offset < rows.count - 1 {
                         AccountRowLine()
                     }
@@ -839,7 +724,6 @@ struct SettingsRootView: View {
             Text("账号").frame(maxWidth: .infinity, alignment: .leading)
             Text("额度").frame(width: AccountTableLayout.quota, alignment: .leading)
             Text("状态").frame(width: AccountTableLayout.status, alignment: .leading)
-            Text("操作").frame(width: AccountTableLayout.action, alignment: .trailing)
         }
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -851,7 +735,6 @@ struct SettingsRootView: View {
         let isActive = account.isDoubao
             ? account.id == store.config.activeDoubaoAccountId
             : account.id == store.config.activeAccountId
-        let isEditing = isActive && accountEditorOpen && !account.isDoubao
         return HStack(spacing: 10) {
             AccountAvatar(account: account, active: isActive)
             VStack(alignment: .leading, spacing: 2) {
@@ -873,18 +756,6 @@ struct SettingsRootView: View {
                 .frame(width: AccountTableLayout.quota, alignment: .leading)
             AccountStatusCell(account: account, active: isActive)
                 .frame(width: AccountTableLayout.status, alignment: .leading)
-            Button(isEditing ? "收起" : "编辑") {
-                if !isActive {
-                    if account.isDoubao { store.switchDoubaoAccount(account.id) } else { activeBinding.wrappedValue = account.id }
-                }
-                accountEditorOpen = isEditing ? false : true
-            }
-            .buttonStyle(.plain)
-            .font(.caption)
-            .foregroundStyle(Color.accentColor)
-            .frame(width: AccountTableLayout.action, alignment: .trailing)
-            .disabled(account.isDoubao)
-            .opacity(account.isDoubao ? 0.3 : 1)
         }
         .padding(.horizontal, AccountTableLayout.horizontalPadding)
         .frame(height: AccountTableLayout.rowHeight)
@@ -897,16 +768,6 @@ struct SettingsRootView: View {
                     }
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if account.isDoubao {
-                if !isActive { store.switchDoubaoAccount(account.id) }
-                return
-            }
-            if !isActive { activeBinding.wrappedValue = account.id }
-            accountEditorOpen = true
-        }
-        .accessibilityAddTraits(.isButton)
     }
 
     var accountEditor: some View {
@@ -1369,16 +1230,6 @@ struct SettingsRootView: View {
         let before = AccountSync.snapshotSettings(cfg)
         if let n = Int(intervalText.trimmingCharacters(in: .whitespaces)), n >= 1 {
             cfg.refreshIntervalMinutes = n
-        }
-        if let plan = parseDecimal(planUsdText) {
-            cfg.monthlyPlanUsd = UsageEvents.clampMonthlyPlanUsd(plan)
-        }
-        if let actual = parseDecimal(actualCnyText), let acc = cfg.activeAccount {
-            _ = cfg.setActualCny(acc.id, actual)
-            _ = cfg.setChannel(acc.id, channel)
-        }
-        if let rate = parseDecimal(cnyRateText) {
-            cfg.usdCnyRate = UsageEvents.clampUsdCnyRate(rate)
         }
         cfg.alertThresholds = ConfigStore.parseThresholds(thresholdText)
         var added = 0

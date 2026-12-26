@@ -67,6 +67,7 @@ public sealed class SyncSnapshot
     public SyncSettings? Settings { get; set; }
     public List<SyncUsage>? Usage { get; set; }
     public List<SyncDoubaoUsage>? DoubaoUsage { get; set; }
+    public List<SyncDoubaoAccount>? DoubaoAccounts { get; set; }
 }
 
 public sealed class SyncStatus
@@ -551,7 +552,24 @@ public static class AccountSync
             Settings = SnapshotSettings(cfg),
             Usage = SnapshotUsageFromFiles(accounts.Select(a => a.Id), directory),
             DoubaoUsage = DoubaoUsageStore.Rows(cfg, directory),
+            DoubaoAccounts = cfg.DoubaoAccounts.Select(a => new SyncDoubaoAccount
+            {
+                Id = a.Id,
+                Label = a.DisplayLabel,
+                MembershipType = a.MembershipType,
+                LastRemaining = a.LastRemaining,
+                UsageUpdatedAt = a.UsageUpdatedAt,
+                LastError = a.LastError,
+                HasToken = !string.IsNullOrWhiteSpace(a.Token),
+            }).ToList(),
         };
+    }
+
+    public static string DoubaoAccountsIdentity(List<SyncDoubaoAccount>? rows)
+    {
+        if (rows is null || rows.Count == 0) return "";
+        return string.Join("|", rows.OrderBy(r => r.Id, StringComparer.Ordinal).Select(r =>
+            $"{r.Id}\n{r.Label}\n{r.MembershipType}\n{r.LastRemaining}\n{r.UsageUpdatedAt}\n{r.LastError}\n{r.HasToken}"));
     }
 
     public static string SnapshotIdentity(SyncSnapshot snap)
@@ -560,7 +578,7 @@ public static class AccountSync
             .Select(a => $"{a.Id}\n{a.Label}\n{a.Email}\n{a.Password}\n{a.Token}\n{a.MembershipType}\n{a.AccountKind}\n{a.TempStartAt}\n{a.TempValidDays}\n{a.TempValidHours}\n{a.ActualCny}\n{a.Channel}\n{a.SyncUpdatedAt}\n{a.LabelUpdatedAt}\n{a.LastRemaining}\n{a.LastError}\n{a.UsageUpdatedAt}\n{a.BillingCycleStart}\n{a.BillingCycleEnd}");
         var deleted = snap.Deleted.OrderBy(d => d.Id, StringComparer.Ordinal)
             .Select(d => $"{d.Id}\n{d.DeletedAt}");
-        return $"{snap.ActiveAccountId}\n{string.Join("|", accounts)}\n{string.Join("|", deleted)}\n{SettingsIdentity(snap.Settings)}\n{UsageIdentity(snap.Usage)}\n{DoubaoUsageStore.Identity(snap.DoubaoUsage)}";
+        return $"{snap.ActiveAccountId}\n{string.Join("|", accounts)}\n{string.Join("|", deleted)}\n{SettingsIdentity(snap.Settings)}\n{UsageIdentity(snap.Usage)}\n{DoubaoUsageStore.Identity(snap.DoubaoUsage)}\n{DoubaoAccountsIdentity(snap.DoubaoAccounts)}";
     }
 
     public static SyncSnapshot MergeSnapshots(SyncSnapshot local, SyncSnapshot remote)
@@ -608,6 +626,16 @@ public static class AccountSync
             account_id = u.AccountId,
             label = u.Label,
             records = u.Records.Select(r => r.ToDict()),
+        }),
+        doubao_accounts = snap.DoubaoAccounts?.Select(a => new
+        {
+            id = a.Id,
+            label = a.Label,
+            membership_type = a.MembershipType,
+            last_remaining = a.LastRemaining,
+            usage_updated_at = a.UsageUpdatedAt,
+            last_error = a.LastError,
+            has_token = a.HasToken,
         }),
     };
 
@@ -704,8 +732,30 @@ public static class AccountSync
         var usageChanged = ApplyUsageToFiles(snap.Usage, ids, directory);
         var doubaoIds = cfg.DoubaoAccounts.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
         var doubaoChanged = DoubaoUsageStore.ApplyToFiles(snap.DoubaoUsage, doubaoIds, directory);
+        ApplyDoubaoAccounts(snap.DoubaoAccounts, cfg);
         cfg.SyncLegacyFields();
         return before != Before() || beforeSettings != SettingsIdentity(SnapshotSettings(cfg)) || usageChanged || doubaoChanged;
+    }
+
+    static void ApplyDoubaoAccounts(List<SyncDoubaoAccount>? rows, AppConfig cfg)
+    {
+        if (rows is null || rows.Count == 0) return;
+        var byId = rows.GroupBy(r => r.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        foreach (var acc in cfg.DoubaoAccounts)
+        {
+            if (!byId.TryGetValue(acc.Id, out var row)) continue;
+            if (!string.IsNullOrWhiteSpace(row.MembershipType)) acc.MembershipType = row.MembershipType;
+            if (string.IsNullOrWhiteSpace(acc.Label) && !string.IsNullOrWhiteSpace(row.Label)) acc.Label = row.Label;
+            var localAt = acc.UsageUpdatedAt ?? "";
+            var remoteAt = row.UsageUpdatedAt ?? "";
+            var cmp = string.CompareOrdinal(remoteAt, localAt);
+            if (cmp > 0 || (cmp == 0 && acc.LastRemaining is null && row.LastRemaining is not null))
+            {
+                acc.LastRemaining = row.LastRemaining;
+                acc.UsageUpdatedAt = remoteAt;
+                acc.LastError = row.LastError ?? "";
+            }
+        }
     }
 
     /// <summary>
@@ -861,8 +911,19 @@ public static class AccountSync
             }));
             doubaoUsage = $",\"doubao_usage\":[{packed}]";
         }
+        var doubaoAccounts = "";
+        if (snap.DoubaoAccounts is { Count: > 0 } daRows)
+        {
+            var packed = string.Join(",", daRows.OrderBy(r => r.Id, StringComparer.Ordinal).Select(row =>
+            {
+                var remaining = row.LastRemaining is { } v ? CanonicalNumber(v) : "null";
+                var tokenFlag = row.HasToken ? "true" : "false";
+                return $"{{\"has_token\":{tokenFlag},\"id\":{Q(row.Id)},\"label\":{Q(row.Label)},\"last_error\":{Q(row.LastError)},\"last_remaining\":{remaining},\"membership_type\":{Q(row.MembershipType)},\"usage_updated_at\":{Q(row.UsageUpdatedAt)}}}";
+            }));
+            doubaoAccounts = $",\"doubao_accounts\":[{packed}]";
+        }
         var activeAt = string.IsNullOrWhiteSpace(snap.ActiveAccountUpdatedAt) ? "" : $",\"active_account_updated_at\":{Q(snap.ActiveAccountUpdatedAt)}";
-        return $"{{\"accounts\":[{accounts}],\"active_account_id\":{Q(snap.ActiveAccountId)}{activeAt},\"deleted\":[{deleted}],\"device_id\":{Q(snap.DeviceId)}{doubaoUsage}{settings},\"updated_at\":{Q(snap.UpdatedAt)}{usage},\"version\":{snap.Version}}}";
+        return $"{{\"accounts\":[{accounts}],\"active_account_id\":{Q(snap.ActiveAccountId)}{activeAt},\"deleted\":[{deleted}],\"device_id\":{Q(snap.DeviceId)}{doubaoAccounts}{doubaoUsage}{settings},\"updated_at\":{Q(snap.UpdatedAt)}{usage},\"version\":{snap.Version}}}";
     }
 
     static string CanonicalDoubaoRecord(DoubaoUsageRecord r)
@@ -1310,6 +1371,26 @@ public static class AccountSync
                 rows.Add(new SyncDoubaoUsage { AccountId = aid, Label = Str(item, "label"), Records = records });
             }
             snap.DoubaoUsage = rows;
+        }
+        if (raw.TryGetProperty("doubao_accounts", out var doubaoAccountsEl) && doubaoAccountsEl.ValueKind == JsonValueKind.Array)
+        {
+            var rows = new List<SyncDoubaoAccount>();
+            foreach (var item in doubaoAccountsEl.EnumerateArray())
+            {
+                var aid = Str(item, "id").Trim();
+                if (aid.Length == 0) continue;
+                rows.Add(new SyncDoubaoAccount
+                {
+                    Id = aid,
+                    Label = Str(item, "label").Trim(),
+                    MembershipType = Str(item, "membership_type").Trim(),
+                    LastRemaining = item.TryGetProperty("last_remaining", out var lr) && lr.ValueKind == JsonValueKind.Number ? lr.GetDouble() : null,
+                    UsageUpdatedAt = Str(item, "usage_updated_at").Trim(),
+                    LastError = Str(item, "last_error"),
+                    HasToken = item.TryGetProperty("has_token", out var ht) && ht.ValueKind == JsonValueKind.True,
+                });
+            }
+            snap.DoubaoAccounts = rows;
         }
         return snap;
     }

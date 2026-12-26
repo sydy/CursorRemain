@@ -134,6 +134,7 @@ public struct SyncSnapshot: Equatable, Sendable {
     public var settings: SyncSettings?
     public var usage: [SyncUsage]?
     public var doubaoUsage: [SyncDoubaoUsage]?
+    public var doubaoAccounts: [SyncDoubaoAccount]?
     public init(
         version: Int = 1,
         updatedAt: String = "",
@@ -144,7 +145,8 @@ public struct SyncSnapshot: Equatable, Sendable {
         deleted: [DeletedAccount] = [],
         settings: SyncSettings? = nil,
         usage: [SyncUsage]? = nil,
-        doubaoUsage: [SyncDoubaoUsage]? = nil
+        doubaoUsage: [SyncDoubaoUsage]? = nil,
+        doubaoAccounts: [SyncDoubaoAccount]? = nil
     ) {
         self.version = version
         self.updatedAt = updatedAt
@@ -156,6 +158,7 @@ public struct SyncSnapshot: Equatable, Sendable {
         self.settings = settings
         self.usage = usage
         self.doubaoUsage = doubaoUsage
+        self.doubaoAccounts = doubaoAccounts
     }
 }
 
@@ -618,6 +621,17 @@ public enum AccountSync {
             accounts.append(row)
         }
         let doubaoRows = DoubaoUsageStore.rows(config: cfg, directory: directory)
+        let doubaoAccounts = cfg.doubaoAccounts.map { acc in
+            SyncDoubaoAccount(
+                id: acc.id,
+                label: acc.displayLabel,
+                membershipType: acc.membershipType,
+                lastRemaining: acc.lastRemaining,
+                usageUpdatedAt: acc.usageUpdatedAt,
+                lastError: acc.lastError,
+                hasToken: !acc.token.trimmingCharacters(in: .whitespaces).isEmpty
+            )
+        }
         return SyncSnapshot(
             updatedAt: cfg.syncLastAt,
             deviceId: cfg.syncDeviceId,
@@ -627,8 +641,16 @@ public enum AccountSync {
             deleted: sanitizeDeleted(cfg.deletedAccounts),
             settings: snapshotSettings(cfg),
             usage: snapshotUsageFromFiles(accounts.map(\.id), directory: directory),
-            doubaoUsage: doubaoRows.isEmpty ? nil : doubaoRows
+            doubaoUsage: doubaoRows.isEmpty ? nil : doubaoRows,
+            doubaoAccounts: doubaoAccounts.isEmpty ? nil : doubaoAccounts
         )
+    }
+
+    public static func doubaoAccountsIdentity(_ rows: [SyncDoubaoAccount]?) -> String {
+        guard let rows, !rows.isEmpty else { return "" }
+        return rows.sorted { $0.id < $1.id }.map { row in
+            "\(row.id)\n\(row.label)\n\(row.membershipType)\n\(row.lastRemaining ?? -1)\n\(row.usageUpdatedAt)\n\(row.lastError)\n\(row.hasToken)"
+        }.joined(separator: "|")
     }
 
     public static func snapshotIdentity(_ snap: SyncSnapshot) -> String {
@@ -636,7 +658,7 @@ public enum AccountSync {
             "\($0.id)\n\($0.label)\n\($0.email)\n\($0.password)\n\($0.token)\n\($0.membershipType)\n\($0.accountKind)\n\($0.tempStartAt)\n\($0.tempValidDays)\n\($0.tempValidHours)\n\($0.actualCny)\n\($0.channel)\n\($0.syncUpdatedAt)\n\($0.labelUpdatedAt)\n\($0.lastRemaining ?? -1)\n\($0.lastError)\n\($0.usageUpdatedAt)\n\($0.billingCycleStart)\n\($0.billingCycleEnd)"
         }.joined(separator: "|")
         let deleted = snap.deleted.sorted { $0.id < $1.id }.map { "\($0.id)\n\($0.deletedAt)" }.joined(separator: "|")
-        return "\(snap.activeAccountId)\n\(accounts)\n\(deleted)\n\(settingsIdentity(snap.settings))\n\(usageIdentity(snap.usage))\n\(DoubaoUsageStore.identity(snap.doubaoUsage))"
+        return "\(snap.activeAccountId)\n\(accounts)\n\(deleted)\n\(settingsIdentity(snap.settings))\n\(usageIdentity(snap.usage))\n\(DoubaoUsageStore.identity(snap.doubaoUsage))\n\(doubaoAccountsIdentity(snap.doubaoAccounts))"
     }
 
     public static func mergeSnapshots(_ local: SyncSnapshot, _ remote: SyncSnapshot) -> SyncSnapshot {
@@ -688,6 +710,17 @@ public enum AccountSync {
                     "label": row.label,
                     "records": row.records.map(\.dict),
                 ]
+            } as Any,
+            "doubao_accounts": snap.doubaoAccounts?.map { row in
+                [
+                    "id": row.id,
+                    "label": row.label,
+                    "membership_type": row.membershipType,
+                    "last_remaining": row.lastRemaining as Any,
+                    "usage_updated_at": row.usageUpdatedAt,
+                    "last_error": row.lastError,
+                    "has_token": row.hasToken,
+                ] as [String: Any]
             } as Any,
         ]
     }
@@ -782,9 +815,33 @@ public enum AccountSync {
         let usageChanged = applyUsageToFiles(snap.usage, keepIds: ids, directory: directory)
         let doubaoIds = Set(cfg.accounts.filter(\.isDoubao).map(\.id))
         let doubaoChanged = DoubaoUsageStore.applyToFiles(snap.doubaoUsage, knownIds: doubaoIds, directory: directory)
+        applyDoubaoAccounts(snap.doubaoAccounts, to: &cfg)
         cfg.syncLegacyFields()
         let after = cfg.accounts.map { "\($0.id)\n\($0.token)\n\($0.label)\n\($0.labelUpdatedAt)\n\($0.email)\n\($0.password)\n\($0.membershipType)\n\($0.accountKind)\n\($0.tempStartAt)\n\($0.tempValidDays)\n\($0.tempValidHours)\n\($0.actualCny)\n\($0.channel)\n\($0.syncUpdatedAt)\n\($0.lastRemaining ?? -1)\n\($0.usageUpdatedAt)\n\($0.billingCycleStart)\n\($0.billingCycleEnd)" }.joined(separator: "|")
         return before != after || beforeSettings != settingsIdentity(snapshotSettings(cfg)) || usageChanged || doubaoChanged
+    }
+
+    /// 把云端合并后的豆包额度元数据写回本机账号（只更新比本机更新的额度快照；Cookie 永远只留在本机）。
+    static func applyDoubaoAccounts(_ rows: [SyncDoubaoAccount]?, to cfg: inout AppConfig) {
+        guard let rows, !rows.isEmpty else { return }
+        let byId = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        for idx in cfg.accounts.indices where cfg.accounts[idx].isDoubao {
+            let id = cfg.accounts[idx].id
+            guard let row = byId[id] else { continue }
+            if !row.membershipType.isEmpty {
+                cfg.accounts[idx].membershipType = row.membershipType
+            }
+            if cfg.accounts[idx].label.trimmingCharacters(in: .whitespaces).isEmpty, !row.label.isEmpty {
+                cfg.accounts[idx].label = row.label
+            }
+            let localAt = cfg.accounts[idx].usageUpdatedAt
+            let remoteAt = row.usageUpdatedAt
+            if remoteAt > localAt || (remoteAt == localAt && cfg.accounts[idx].lastRemaining == nil && row.lastRemaining != nil) {
+                cfg.accounts[idx].lastRemaining = row.lastRemaining
+                cfg.accounts[idx].usageUpdatedAt = remoteAt
+                cfg.accounts[idx].lastError = row.lastError
+            }
+        }
     }
 
     /// Fold a finished sync back onto the config the user has open.
@@ -966,8 +1023,17 @@ public enum AccountSync {
             }.joined(separator: ",")
             doubaoUsage = ",\"doubao_usage\":[\(packed)]"
         }
+        var doubaoAccounts = ""
+        if let rows = snap.doubaoAccounts, !rows.isEmpty {
+            let packed = rows.sorted { $0.id < $1.id }.map { row -> String in
+                let remaining = row.lastRemaining.map(canonicalNumber) ?? "null"
+                let tokenFlag = row.hasToken ? "true" : "false"
+                return "{\"has_token\":\(tokenFlag),\"id\":\(q(row.id)),\"label\":\(q(row.label)),\"last_error\":\(q(row.lastError)),\"last_remaining\":\(remaining),\"membership_type\":\(q(row.membershipType)),\"usage_updated_at\":\(q(row.usageUpdatedAt))}"
+            }.joined(separator: ",")
+            doubaoAccounts = ",\"doubao_accounts\":[\(packed)]"
+        }
         let activeAt = snap.activeAccountUpdatedAt.isEmpty ? "" : ",\"active_account_updated_at\":\(q(snap.activeAccountUpdatedAt))"
-        return "{\"accounts\":[\(accounts)],\"active_account_id\":\(q(snap.activeAccountId))\(activeAt),\"deleted\":[\(deleted)],\"device_id\":\(q(snap.deviceId))\(doubaoUsage)\(settings),\"updated_at\":\(q(snap.updatedAt))\(usage),\"version\":\(snap.version)}"
+        return "{\"accounts\":[\(accounts)],\"active_account_id\":\(q(snap.activeAccountId))\(activeAt),\"deleted\":[\(deleted)],\"device_id\":\(q(snap.deviceId))\(doubaoAccounts)\(doubaoUsage)\(settings),\"updated_at\":\(q(snap.updatedAt))\(usage),\"version\":\(snap.version)}"
     }
 
     static func canonicalDoubaoRecord(_ r: DoubaoUsageRecord, q: (String) -> String) -> String {
@@ -1277,6 +1343,21 @@ public enum AccountSync {
                 usdCnyRate: num(rawSettings["usd_cny_rate"]) ?? UsageEvents.defaultUsdCnyRate,
                 fieldUpdatedAt: fields
             )
+        }
+        if let rawDoubaoAccounts = raw["doubao_accounts"] as? [[String: Any]] {
+            snap.doubaoAccounts = rawDoubaoAccounts.compactMap { row -> SyncDoubaoAccount? in
+                let aid = str(row["id"]).trimmingCharacters(in: .whitespaces)
+                if aid.isEmpty { return nil }
+                return SyncDoubaoAccount(
+                    id: aid,
+                    label: str(row["label"]).trimmingCharacters(in: .whitespaces),
+                    membershipType: str(row["membership_type"]).trimmingCharacters(in: .whitespaces),
+                    lastRemaining: num(row["last_remaining"]),
+                    usageUpdatedAt: str(row["usage_updated_at"]).trimmingCharacters(in: .whitespaces),
+                    lastError: str(row["last_error"]),
+                    hasToken: (row["has_token"] as? Bool) ?? (row["has_token"] as? NSNumber)?.boolValue ?? false
+                )
+            }
         }
         if let rawDoubao = raw["doubao_usage"] as? [[String: Any]] {
             snap.doubaoUsage = rawDoubao.compactMap { row -> SyncDoubaoUsage? in

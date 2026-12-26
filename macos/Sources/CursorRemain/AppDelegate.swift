@@ -93,10 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch action {
         case .settings:
             store.openSettings()
-        case .report:
-            store.openReport()
-        case .webReport:
-            store.openWebReport()
+        case .report, .webReport:
+            store.openCloudWeb()
         }
     }
 

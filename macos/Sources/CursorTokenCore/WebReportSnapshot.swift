@@ -39,6 +39,17 @@ public enum WebReportSnapshot {
                 "records": row.records.map(\.dict),
             ]
         }
+        let doubaoAccounts: [[String: Any]] = config.doubaoAccounts.map { acc in
+            [
+                "id": acc.id,
+                "label": acc.displayLabel,
+                "membership_type": acc.membershipType,
+                "last_remaining": acc.lastRemaining.map { $0 as Any } ?? NSNull(),
+                "usage_updated_at": acc.usageUpdatedAt,
+                "last_error": acc.lastError,
+                "has_token": !acc.token.trimmingCharacters(in: .whitespaces).isEmpty,
+            ]
+        }
 
         return [
             "revision": 0,
@@ -49,6 +60,7 @@ public enum WebReportSnapshot {
             "settings": settings,
             "usage": usage,
             "doubao_usage": doubaoUsage,
+            "doubao_accounts": doubaoAccounts,
             "email": "本地数据",
             "storage": "local",
             "desktop": true,
@@ -68,6 +80,9 @@ public enum WebReportSnapshot {
             "temp_start_at": acc.tempStartAt,
             "temp_valid_days": acc.tempValidDays,
             "temp_valid_hours": acc.tempValidHours,
+            "has_token": !acc.token.trimmingCharacters(in: .whitespaces).isEmpty,
+            "last_error": acc.lastError,
+            "usage_updated_at": acc.usageUpdatedAt,
         ]
         if let remaining = acc.lastRemaining {
             row["last_remaining"] = remaining

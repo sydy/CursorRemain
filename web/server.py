@@ -15,10 +15,13 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
+import math
 import mimetypes
 import os
 import posixpath
+import re
 import sys
 import time
 import urllib.error
@@ -44,8 +47,18 @@ ACCOUNT_FIELDS = (
     "temp_valid_days",
     "temp_valid_hours",
     "last_remaining",
+    "last_error",
+    "usage_updated_at",
 )
 SETTING_FIELDS = ("monthly_plan_usd", "usd_cny_rate", "actual_cny")
+DOUBAO_QUOTA_FIELDS = (
+    "id",
+    "label",
+    "membership_type",
+    "last_remaining",
+    "usage_updated_at",
+    "last_error",
+)
 DOUBAO_USAGE_FIELDS = (
     "id",
     "timestamp_ms",
@@ -121,12 +134,34 @@ def clean_doubao_usage(rows):
     return out
 
 
+def clean_doubao_accounts(rows) -> list[dict]:
+    out = []
+    if not isinstance(rows, list):
+        return out
+    for raw in rows:
+        if not isinstance(raw, dict) or not raw.get("id"):
+            continue
+        acc = pick(raw, DOUBAO_QUOTA_FIELDS)
+        acc["has_token"] = bool(str(raw.get("token") or "").strip()) or raw.get("has_token") is True or raw.get("has_token") == 1
+        if isinstance(acc.get("last_error"), str):
+            acc["last_error"] = acc["last_error"][:240]
+        out.append(acc)
+    return out
+
+
 def sanitize_snapshot(payload: dict, email: str, storage: str) -> dict:
     snap = payload.get("snapshot") if isinstance(payload, dict) else None
     if not isinstance(snap, dict):
         snap = {}
-    accounts = [pick(a, ACCOUNT_FIELDS) for a in (snap.get("accounts") or []) if isinstance(a, dict)]
-    accounts = [a for a in accounts if a.get("id")]
+    accounts = []
+    for raw_account in snap.get("accounts") or []:
+        if not isinstance(raw_account, dict) or not raw_account.get("id"):
+            continue
+        acc = pick(raw_account, ACCOUNT_FIELDS)
+        acc["has_token"] = bool(str(raw_account.get("token") or "").strip()) or bool(raw_account.get("has_token"))
+        if isinstance(acc.get("last_error"), str):
+            acc["last_error"] = acc["last_error"][:240]
+        accounts.append(acc)
     usage = []
     for row in snap.get("usage") or []:
         if not isinstance(row, dict) or not row.get("account_id"):
@@ -147,6 +182,7 @@ def sanitize_snapshot(payload: dict, email: str, storage: str) -> dict:
         "settings": pick(snap.get("settings") or {}, SETTING_FIELDS),
         "usage": usage,
         "doubao_usage": clean_doubao_usage(snap.get("doubao_usage")),
+        "doubao_accounts": clean_doubao_accounts(snap.get("doubao_accounts")),
         "email": email,
         "storage": storage,
     }
@@ -187,7 +223,7 @@ class Upstream:
                     detail = str(parsed["detail"])
             except Exception:
                 pass
-            raise ApiError(exc.code if exc.code in (400, 401, 403, 404, 409, 413) else 502, detail)
+            raise ApiError(exc.code if 400 <= exc.code < 500 else 502, detail)
         except Exception:
             raise ApiError(502, "云端同步服务暂不可用")
 
@@ -200,6 +236,30 @@ class Upstream:
     def store(self, token: str) -> dict:
         return self.request("GET", "/v1/store", token=token)
 
+    def put_store(self, token: str, revision: int, snapshot: dict) -> dict:
+        return self.request("PUT", "/v1/store", {"revision": revision, "snapshot": snapshot}, token=token)
+
+    def register(self, email: str, password: str) -> dict:
+        return self.request("POST", "/v1/auth/register", {"email": email, "password": password})
+
+    def verify_email(self, email: str, code: str) -> dict:
+        return self.request("POST", "/v1/auth/verify-email", {"email": email, "code": code})
+
+    def resend_verification(self, email: str, password: str) -> dict:
+        return self.request("POST", "/v1/auth/verification-email", {"email": email, "password": password})
+
+    def request_password_reset(self, email: str) -> dict:
+        return self.request("POST", "/v1/auth/password-reset/request", {"email": email})
+
+    def confirm_password_reset(self, email: str, code: str, new_password: str) -> dict:
+        return self.request("POST", "/v1/auth/password-reset/confirm", {"email": email, "code": code, "new_password": new_password})
+
+    def change_password(self, token: str, old_password: str, new_password: str) -> dict:
+        return self.request("POST", "/v1/auth/password", {"old_password": old_password, "new_password": new_password}, token=token)
+
+    def delete_account(self, token: str, password: str) -> dict:
+        return self.request("DELETE", "/v1/me", {"password": password}, token=token)
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "CursorRemainWeb/0.1"
@@ -211,6 +271,7 @@ class Handler(BaseHTTPRequestHandler):
     upstream: Upstream | None = None
     snapshot_path = ""
     secure_cookie = False
+    local_snapshot = None
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[%s] %s\n" % (time.strftime("%H:%M:%S"), fmt % args))
@@ -310,6 +371,63 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/logout":
                 self._json(200, {"ok": True}, {"Set-Cookie": self._cookie_header("", 0)})
                 return
+            if path == "/api/register":
+                self._handle_auth_register()
+                return
+            if path == "/api/verify-email":
+                self._handle_auth_verify_email()
+                return
+            if path == "/api/resend-verification":
+                self._handle_auth_resend_verification()
+                return
+            if path == "/api/password-reset/request":
+                self._handle_password_reset_request()
+                return
+            if path == "/api/password-reset/confirm":
+                self._handle_password_reset_confirm()
+                return
+            if path == "/api/cloud/password":
+                self._handle_cloud_password()
+                return
+            if path == "/api/cloud/logout":
+                self._json(200, {"ok": True}, {"Set-Cookie": self._cookie_header("", 0)})
+                return
+            m = re.fullmatch(r"/api/accounts/([^/]+)/active", path)
+            if m:
+                self._handle_account_active(urllib.parse.unquote(m.group(1)))
+                return
+            self._error(404, "接口不存在")
+        except ApiError as exc:
+            self._error(exc.status, exc.detail)
+        except BrokenPipeError:
+            pass
+
+    def do_PATCH(self):
+        path = posixpath.normpath(urllib.parse.urlsplit(self.path).path)
+        try:
+            if path == "/api/settings":
+                self._handle_patch_settings()
+                return
+            m = re.fullmatch(r"/api/accounts/([^/]+)", path)
+            if m:
+                self._handle_patch_account(urllib.parse.unquote(m.group(1)))
+                return
+            self._error(404, "接口不存在")
+        except ApiError as exc:
+            self._error(exc.status, exc.detail)
+        except BrokenPipeError:
+            pass
+
+    def do_DELETE(self):
+        path = posixpath.normpath(urllib.parse.urlsplit(self.path).path)
+        try:
+            if path == "/api/cloud/account":
+                self._handle_cloud_delete()
+                return
+            m = re.fullmatch(r"/api/accounts/([^/]+)", path)
+            if m:
+                self._handle_delete_account(urllib.parse.unquote(m.group(1)))
+                return
             self._error(404, "接口不存在")
         except ApiError as exc:
             self._error(exc.status, exc.detail)
@@ -317,6 +435,8 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _load_local_snapshot(self) -> dict:
+        if Handler.local_snapshot is not None:
+            return copy.deepcopy(Handler.local_snapshot)
         if not self.snapshot_path:
             raise ApiError(500, "未配置本地快照文件")
         try:
@@ -332,7 +452,262 @@ class Handler(BaseHTTPRequestHandler):
         snap.setdefault("usage", [])
         snap.setdefault("accounts", [])
         snap.setdefault("settings", {})
+        Handler.local_snapshot = copy.deepcopy(snap)
         return snap
+
+    def _require_proxy(self):
+        if self.mode == "local":
+            raise ApiError(400, "本地演示模式不支持云账号操作")
+
+    def _require_token(self) -> str:
+        token = self._token()
+        if not token:
+            raise ApiError(401, "未登录")
+        return token
+
+    def _mutate_store(self, mutator):
+        """在服务端读取最新原始快照（保留 token/password），就地修改后带 revision 写回。"""
+        if self.mode == "local":
+            snap = self._load_local_snapshot()
+            mutator(snap)
+            snap["updated_at"] = utc_now_iso()
+            snap["revision"] = int(snap.get("revision") or 0) + 1
+            Handler.local_snapshot = copy.deepcopy(snap)
+            return sanitize_snapshot(
+                {"revision": snap.get("revision", 0), "updated_at": snap.get("updated_at", ""), "snapshot": snap},
+                "本地演示",
+                "local",
+            )
+        token = self._require_token()
+        me = self.upstream.me(token)
+        email = me.get("email", "")
+        storage = me.get("sync_storage", "server")
+        for attempt in range(3):
+            payload = self.upstream.store(token)
+            revision = int(payload.get("revision") or 0)
+            snap = copy.deepcopy(payload.get("snapshot") or {})
+            mutator(snap)
+            try:
+                written = self.upstream.put_store(token, revision, snap)
+                return sanitize_snapshot(written, email, storage)
+            except ApiError as exc:
+                if exc.status == 409 and attempt < 2:
+                    time.sleep(0.08)
+                    continue
+                if exc.status == 409:
+                    raise ApiError(409, "云端数据刚被其他设备更新，请重试")
+                raise
+
+    @staticmethod
+    def _number(value, name: str, minimum: float, maximum: float) -> float:
+        if isinstance(value, bool):
+            raise ApiError(400, f"{name}格式不正确")
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise ApiError(400, f"{name}格式不正确")
+        if not math.isfinite(number) or number < minimum or number > maximum:
+            raise ApiError(400, f"{name}超出允许范围")
+        return number
+
+    @staticmethod
+    def _find_account(snap: dict, account_id: str):
+        accounts = snap.get("accounts")
+        if not isinstance(accounts, list):
+            return -1, None
+        for idx, acc in enumerate(accounts):
+            if isinstance(acc, dict) and acc.get("id") == account_id:
+                return idx, acc
+        return -1, None
+
+    # ---------- 账号/设置修改 ----------
+
+    def _handle_patch_settings(self):
+        body = self._read_json()
+        changes = {}
+        if "monthly_plan_usd" in body:
+            changes["monthly_plan_usd"] = round(
+                self._number(body.get("monthly_plan_usd"), "月费", 0.0, 10000.0), 2
+            )
+        if "usd_cny_rate" in body:
+            changes["usd_cny_rate"] = round(
+                self._number(body.get("usd_cny_rate"), "美元汇率", 0.1, 100.0), 4
+            )
+        if not changes:
+            raise ApiError(400, "没有可保存的修改")
+
+        def mutate(snap: dict):
+            settings = snap.get("settings") if isinstance(snap.get("settings"), dict) else {}
+            settings = copy.deepcopy(settings)
+            stamps = settings.get("field_updated_at")
+            stamps = copy.deepcopy(stamps) if isinstance(stamps, dict) else {}
+            now = utc_now_iso()
+            for key, value in changes.items():
+                settings[key] = value
+                stamps[key] = now
+            settings["field_updated_at"] = stamps
+            snap["settings"] = settings
+
+        self._json(200, self._mutate_store(mutate))
+
+    def _handle_patch_account(self, account_id: str):
+        body = self._read_json()
+        changes = {}
+        if "label" in body:
+            label = str(body.get("label") or "").strip()
+            if not label:
+                raise ApiError(400, "账号名称不能为空")
+            if len(label) > 40:
+                raise ApiError(400, "账号名称不能超过 40 个字")
+            changes["label"] = label
+        if "actual_cny" in body:
+            changes["actual_cny"] = round(
+                self._number(body.get("actual_cny"), "实际月费", 0.0, 10000000.0), 2
+            )
+        if not changes:
+            raise ApiError(400, "没有可保存的修改")
+
+        def mutate(snap: dict):
+            idx, acc = self._find_account(snap, account_id)
+            if idx < 0:
+                raise ApiError(404, "账号不存在")
+            acc = copy.deepcopy(acc)
+            now = utc_now_iso()
+            if "label" in changes:
+                acc["label"] = changes["label"]
+                acc["label_updated_at"] = now
+            if "actual_cny" in changes:
+                acc["actual_cny"] = changes["actual_cny"]
+                # 实际月费随 sync_updated_at 合并，刷新后云端与客户端都会采用这次修改
+                acc["sync_updated_at"] = now
+            snap["accounts"][idx] = acc
+
+        self._json(200, self._mutate_store(mutate))
+
+    def _handle_account_active(self, account_id: str):
+        def mutate(snap: dict):
+            idx, _ = self._find_account(snap, account_id)
+            if idx < 0:
+                raise ApiError(404, "账号不存在")
+            snap["active_account_id"] = account_id
+            snap["active_account_updated_at"] = utc_now_iso()
+
+        self._json(200, self._mutate_store(mutate))
+
+    def _handle_delete_account(self, account_id: str):
+        def mutate(snap: dict):
+            idx, _ = self._find_account(snap, account_id)
+            if idx < 0:
+                raise ApiError(404, "账号不存在")
+            now = utc_now_iso()
+            accounts = [a for a in snap.get("accounts") or [] if isinstance(a, dict)]
+            remaining = [a for a in accounts if a.get("id") != account_id]
+            snap["accounts"] = remaining
+            deleted = [d for d in (snap.get("deleted") or []) if isinstance(d, dict) and d.get("id") != account_id]
+            deleted.append({"id": account_id, "deleted_at": now})
+            snap["deleted"] = deleted
+            usage = snap.get("usage")
+            if isinstance(usage, list):
+                snap["usage"] = [
+                    row for row in usage
+                    if not (isinstance(row, dict) and row.get("account_id") == account_id)
+                ]
+            if snap.get("active_account_id") == account_id:
+                snap["active_account_id"] = remaining[0].get("id", "") if remaining else ""
+                snap["active_account_updated_at"] = now
+
+        self._json(200, self._mutate_store(mutate))
+
+    # ---------- 云账号注册 / 验证 / 找回密码 / 改密 / 注销 ----------
+
+    @staticmethod
+    def _auth_ok(result, fallback: str = "操作成功") -> dict:
+        if isinstance(result, dict):
+            message = result.get("message") or fallback
+            out = {"ok": True, "message": str(message)}
+            if result.get("email"):
+                out["email"] = str(result["email"])
+            return out
+        return {"ok": True, "message": fallback}
+
+    def _handle_auth_register(self):
+        self._require_proxy()
+        body = self._read_json()
+        email = str(body.get("email") or "").strip().lower()
+        password = str(body.get("password") or "")
+        if not email or not password:
+            raise ApiError(400, "请输入邮箱和密码")
+        result = self.upstream.register(email, password)
+        self._json(200, self._auth_ok(result, "验证邮件已发送，请查收邮箱验证码"))
+
+    def _handle_auth_verify_email(self):
+        self._require_proxy()
+        body = self._read_json()
+        email = str(body.get("email") or "").strip().lower()
+        code = str(body.get("code") or "").strip()
+        if not email or not code:
+            raise ApiError(400, "请输入邮箱和验证码")
+        result = self.upstream.verify_email(email, code)
+        self._json(200, self._auth_ok(result, "邮箱验证成功，请登录"))
+
+    def _handle_auth_resend_verification(self):
+        self._require_proxy()
+        body = self._read_json()
+        email = str(body.get("email") or "").strip().lower()
+        password = str(body.get("password") or "")
+        if not email or not password:
+            raise ApiError(400, "请输入邮箱和密码")
+        result = self.upstream.resend_verification(email, password)
+        self._json(200, self._auth_ok(result, "如果账号需要验证，验证邮件将发送到该邮箱"))
+
+    def _handle_password_reset_request(self):
+        self._require_proxy()
+        body = self._read_json()
+        email = str(body.get("email") or "").strip().lower()
+        if not email:
+            raise ApiError(400, "请输入邮箱")
+        result = self.upstream.request_password_reset(email)
+        self._json(200, self._auth_ok(result, "如果该邮箱已注册并验证，密码重置邮件将发送到该邮箱"))
+
+    def _handle_password_reset_confirm(self):
+        self._require_proxy()
+        body = self._read_json()
+        email = str(body.get("email") or "").strip().lower()
+        code = str(body.get("code") or "").strip()
+        new_password = str(body.get("new_password") or "")
+        if not email or not code or not new_password:
+            raise ApiError(400, "请输入邮箱、验证码和新密码")
+        result = self.upstream.confirm_password_reset(email, code, new_password)
+        self._json(200, self._auth_ok(result, "密码已重置，请重新登录"))
+
+    def _handle_cloud_password(self):
+        self._require_proxy()
+        token = self._require_token()
+        body = self._read_json()
+        old_password = str(body.get("old_password") or "")
+        new_password = str(body.get("new_password") or "")
+        if not old_password or not new_password:
+            raise ApiError(400, "请输入原密码和新密码")
+        result = self.upstream.change_password(token, old_password, new_password)
+        headers = None
+        new_token = str(result.get("access_token") or "") if isinstance(result, dict) else ""
+        if new_token:
+            headers = {"Set-Cookie": self._cookie_header(new_token, 315360000)}
+        self._json(200, {"ok": True, "message": "登录密码已修改"}, headers)
+
+    def _handle_cloud_delete(self):
+        self._require_proxy()
+        token = self._require_token()
+        body = self._read_json()
+        password = str(body.get("password") or "")
+        if not password:
+            raise ApiError(400, "请输入密码确认注销")
+        self.upstream.delete_account(token, password)
+        self._json(
+            200,
+            {"ok": True, "message": "云账号已注销"},
+            {"Set-Cookie": self._cookie_header("", 0)},
+        )
 
     def _handle_me(self):
         if self.mode == "local":

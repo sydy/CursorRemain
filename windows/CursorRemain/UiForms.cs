@@ -6,7 +6,7 @@ namespace CursorRemain;
 sealed class SettingsForm : Form
 {
     // 豆包卡片上唯一的说明句：只留「只在本地、不同步、拉取间隔」这三点，当前账号由状态与账号行体现。
-    const string DoubaoHintText = "豆包额度只在本机显示，Cookie 加密保存、不参与云同步 · 拉取间隔最短 5 分钟";
+    const string DoubaoHintText = "Cookie 只存本机，不参与云同步；额度概要与使用明细会同步到云端 · 拉取间隔最短 5 分钟";
 
     readonly TableLayoutPanel _root = new()
     {
@@ -161,6 +161,9 @@ sealed class SettingsForm : Form
         "每行一个 Token。",
         "每行一个 Token；已在 Cursor 登录时点「从 Cursor 导入」即可。");
     readonly Button _cloudMore = ActionButton("更多");
+    readonly Button _cloudOpenWeb = ActionButton("打开管理页");
+    readonly Button _accountManage = ActionButton("云端管理");
+    readonly ComboBox _trayAccount = new FlatCombo { Width = 220 };
     AppConfig _cfg;
     readonly Action<AppConfig, bool> _onSaved;
     readonly Func<string?, Task<ImportResult>> _import;
@@ -212,27 +215,13 @@ sealed class SettingsForm : Form
         _cloudPasswordRow = FieldRow("登录密码", _cloudPassword);
         _cloudDataPassphraseRow = FieldRow("数据加密口令", _cloudDataPassphrase);
         _cloudDataPassphraseConfirmRow = FieldRow("确认加密口令", _cloudDataPassphraseConfirm);
-        _cloudAuth.Controls.AddRange([_cloudLogin, _cloudRegister, _cloudVerify, _cloudResendVerify, _cloudForgot, _cloudGenerateKey]);
-        _cloudActions.Controls.AddRange([_syncNow, _cloudMore]);
+        _cloudOpenWeb.Click += (_, _) => OpenCloudWeb();
+        _accountManage.Click += (_, _) => OpenCloudWeb();
+        _cloudAuth.Controls.AddRange([_cloudLogin]);
+        _cloudActions.Controls.AddRange([_syncNow, _cloudLogout]);
         _cloudAuthRow = FieldRow("", _cloudAuth);
         _cloudActionsRow = FieldRow("操作", _cloudActions);
         _cloudAccountRow = FieldRow("账号", _cloudAccount);
-        var cloudMenu = new ContextMenuStrip();
-        UiChrome.StyleMenu(cloudMenu);
-        cloudMenu.Items.Add("退出登录", null, (_, _) => _cloudLogout.PerformClick());
-        cloudMenu.Items.Add("修改密码", null, (_, _) => _cloudChangePassword.PerformClick());
-        var changeDataKey = new ToolStripMenuItem("更改数据加密口令", null, (_, _) => _cloudChangeDataKey.PerformClick());
-        cloudMenu.Items.Add(changeDataKey);
-        cloudMenu.Items.Add("注销账号", null, (_, _) => _cloudDelete.PerformClick());
-        cloudMenu.Items.Add(new ToolStripSeparator());
-        cloudMenu.Items.Add("导出…", null, (_, _) => _syncExport.PerformClick());
-        cloudMenu.Items.Add("导入…", null, (_, _) => _syncImport.PerformClick());
-        _cloudMore.Click += (_, _) =>
-        {
-            changeDataKey.Visible = _cfg.SyncStorage == "envelope";
-            UiChrome.StyleMenu(cloudMenu);
-            cloudMenu.Show(_cloudMore, new Point(0, _cloudMore.Height));
-        };
         _tokenFrame = UiChrome.Frame(_token, 90);
         _tokenFrame.Padding = new Padding(8, 6, 8, 6);
         _tokenFrame.MinimumSize = new Size(0, 88);
@@ -270,10 +259,7 @@ sealed class SettingsForm : Form
         };
         _accountHeading.Margin = Padding.Empty;
         _accountMeta.Margin = new Padding(10, 5, 0, 0);
-        _accountHeader = new AccountHeaderRow(_accountHeading, _accountMeta, _accountCheck, _addToggle);
-        _accountCard.RowSelected += SelectAccountRow;
-        _accountCard.RowToggleClicked += ToggleAccountRow;
-        _accountCard.RowTrayClicked += MarkTraySource;
+        _accountHeader = new AccountHeaderRow(_accountHeading, _accountMeta, _accountCheck, _accountManage, _addToggle);
         _doubaoCard = new DoubaoCard(UiChrome.Heading("豆包账号"), _doubaoState, _doubaoHint,
             Flow(_doubaoAdd, _doubaoPaste, _doubaoRelogin, _doubaoDelete));
         _tabs.AddPage(SettingsLayout.AccountTab, MakeTab(
@@ -285,10 +271,6 @@ sealed class SettingsForm : Form
             UiChrome.Heading("刷新与通知", first: true),
             SectionCaption("刷新"),
             FieldRow("刷新间隔（分钟）", _interval, FormTone.FieldWidthShort, _intervalInfo),
-            SectionCaption("成本估算"),
-            FieldRow("月费（美元）", _planUsd, FormTone.FieldWidthShort, _spendInfo),
-            DividerRow(),
-            FieldRow("美元兑人民币", _cnyRate, FormTone.FieldWidthShort),
             SectionCaption("提醒"),
             FieldRow("告警阈值", _thresholds, FormTone.FieldWidthMedium, _thresholdInfo),
             DividerRow(),
@@ -303,6 +285,9 @@ sealed class SettingsForm : Form
             FieldRow("颜色", _appearance, AppearanceSegment.DesignWidth),
             SectionCaption("菜单栏图标"),
             FieldRow("图标样式", ImportRow(_mode, _trayPreview), FormTone.FieldWidthCombo + 40),
+            FieldRow("展示账号", _trayAccount, FormTone.FieldWidthCombo + 40,
+                UiChrome.Hint("固定用某个账号的额度画菜单栏图标和浮窗；「跟随当前账号」则随切换变化。只影响展示，不改当前账号。",
+                    "固定用某个账号的额度画菜单栏图标和浮窗；「跟随当前账号」则随切换变化。只影响展示，不改当前账号。")),
             SectionCaption("启动与更新"),
             FieldRow("开机自启", ImportRow(_autostartNote, _auto)),
             DividerRow(),
@@ -313,17 +298,16 @@ sealed class SettingsForm : Form
             FieldRow("版本", _updateVersion)));
         _tabs.AddPage(SettingsLayout.SyncTab, MakeTab(
             UiChrome.Heading("云同步", first: true),
-            SectionCaption("同步"),
-            _syncStorageRow,
             SectionCaption("云账号"),
             _cloudAccountRow,
             _cloudEmailRow,
             _cloudPasswordRow,
-            _cloudDataPassphraseRow,
-            _cloudDataPassphraseConfirmRow,
             _cloudAuthRow,
             _cloudActionsDivider,
             _cloudActionsRow,
+            FieldRow("管理", _cloudOpenWeb, FormTone.FieldWidthCombo,
+                UiChrome.Hint("注册、找回密码、修改密码、注销账号和云端数据管理请到 remain.harker.cn 登录后操作。",
+                    "注册、找回密码、修改密码、注销账号和云端数据管理请到 remain.harker.cn 登录后操作。")),
             _syncStatusDivider,
             FieldRow("状态", _syncStatus)));
         var cancel = ActionButton("取消");
@@ -374,6 +358,15 @@ sealed class SettingsForm : Form
         cancel.Click += (_, _) => Close();
         apply.Click += (_, _) => Persist(false);
         save.Click += (_, _) => { Persist(true); Close(); };
+        _trayAccount.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loading) return;
+            var idx = _trayAccount.SelectedIndex;
+            var id = idx > 0 && idx - 1 < _cfg.CursorAccounts.Count ? _cfg.CursorAccounts[idx - 1].Id : "";
+            if (!_cfg.SetTrayAccount(id)) return;
+            RefreshTrayPreview();
+            NotifySaved(reconcile: false);
+        };
         _cloudLogin.Click += async (_, _) => await DoCloudAuth(register: false);
         _cloudRegister.Click += async (_, _) => await DoCloudAuth(register: true);
         _cloudVerify.Click += async (_, _) => await DoVerifyEmail();
@@ -1355,28 +1348,18 @@ sealed class SettingsForm : Form
             // 刷新时保留用户选中的行，避免视线和选中行被「当前 Cursor 账号」抢走。
             if (_selectedId.Length > 0 && !_cfg.Accounts.Any(a => a.Id == _selectedId))
                 _selectedId = "";
-            var selected = DisplaySelection();
             var rows = _cfg.Accounts
                 .Where(a => !a.IsDoubao)
                 .Concat(_cfg.DoubaoAccounts)
-                .Select(a => RowModel(a, selected))
+                .Select(a => RowModel(a, null))
                 .ToList();
-            // 同样的行状态反复刷新（保存回调会再来一遍）时别再重建一遍控件。
+            // 账号列表只读展示：改名、默认账号、成本和删除都在 remain.harker.cn 操作。
             var signature = string.Join("|", rows.Select(r =>
-                $"{r.Account.Id}:{r.Percent}:{r.Selected}:{r.Expanded}:{r.Tray}:{r.StatusText}")) + "#" + (_expanded ? 1 : 0);
+                $"{r.Account.Id}:{r.Percent}:{r.Selected}:{r.Expanded}:{r.Tray}:{r.StatusText}"));
             if (signature != _rowSignature || _accountCard.RowCount == 0)
             {
                 _rowSignature = signature;
-                _accountCard.SetContent(rows, _expanded && selected is not null ? _accountEditor : null);
-            }
-            else if (_accountCard.EditorMounted != (_expanded && selected is not null))
-            {
-                _accountCard.SetContent(rows, _expanded && selected is not null ? _accountEditor : null);
-            }
-            if (selected is not null)
-            {
-                _accountEditor.SetAccount(selected, selected.IsDoubao);
-                _accountEditor.SetTemporary(selected.IsTemporary);
+                _accountCard.SetContent(rows, null);
             }
             UpdateAccountMeta();
             UpdateAccountButtons();
@@ -1409,6 +1392,11 @@ sealed class SettingsForm : Form
             _notify.Checked = cfg.NotifyEnabled;
             _exhaust.Checked = cfg.NotifyExhaustionRisk;
             _mode.SelectedIndex = cfg.TrayDisplayMode switch { "number" => 1, "dot" => 2, _ => 0 };
+            _trayAccount.Items.Clear();
+            _trayAccount.Items.Add("跟随当前账号");
+            foreach (var acc in cfg.CursorAccounts) _trayAccount.Items.Add(acc.DisplayLabel);
+            var trayIdx = cfg.CursorAccounts.FindIndex(a => a.Id == cfg.TrayAccountId);
+            _trayAccount.SelectedIndex = trayIdx >= 0 ? trayIdx + 1 : 0;
             _appearance.Value = cfg.ColorMode;
             _auto.Checked = cfg.AutostartEnabled;
             _autoUpdate.Checked = cfg.AutoUpdateEnabled;
@@ -1443,15 +1431,9 @@ sealed class SettingsForm : Form
             _cloudAuth.Visible = !cfg.CloudLoggedIn;
             _cloudAuthRow.Visible = !cfg.CloudLoggedIn;
             _cloudActionsRow.Visible = cfg.CloudLoggedIn;
-            // 「操作」这一行只在登录后存在，它上面那条分隔线得跟着一起收，否则未登录时
-            // 会和「状态」上面那条挤成双线。
             _cloudActionsDivider.Visible = cfg.CloudLoggedIn;
             _cloudLogout.Visible = cfg.CloudLoggedIn;
-            _cloudChangePassword.Visible = cfg.CloudLoggedIn;
-            _cloudChangeDataKey.Visible = cfg.CloudLoggedIn;
-            _cloudDelete.Visible = cfg.CloudLoggedIn;
             _syncNow.Visible = cfg.CloudLoggedIn;
-            _cloudMore.Visible = cfg.CloudLoggedIn;
             _syncStatus.Text = SyncStatusText(cfg);
             WriteKindFrom(cfg.ActiveAccount);
             UpdateAccountButtons();
@@ -1638,6 +1620,15 @@ sealed class SettingsForm : Form
         if (decrypt.Length > 0) return decrypt;
         if (text.Length > 0) return text;
         return cfg.CloudLoggedIn ? "尚未同步" : "";
+    }
+
+    static void OpenCloudWeb()
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://remain.harker.cn/") { UseShellExecute = true });
+        }
+        catch { }
     }
 
     void LoginDoubao(string? existingId)
@@ -1952,20 +1943,15 @@ sealed class SettingsForm : Form
         CopyRuntimeFromDisk();
         var beforeSettings = AccountSync.SnapshotSettings(_cfg);
         if (int.TryParse(_interval.Text, out var n) && n >= 1) _cfg.RefreshIntervalMinutes = n;
-        if (TryParseDecimal(_planUsd.Text, out var planUsd))
-            _cfg.MonthlyPlanUsd = UsageEvents.ClampMonthlyPlanUsd(planUsd);
-        ReadActualCnyInto(_cfg.ActiveAccount);
-        ReadChannelInto(_cfg.ActiveAccount);
-        if (TryParseDecimal(_cnyRate.Text, out var rate))
-            _cfg.UsdCnyRate = UsageEvents.ClampUsdCnyRate(rate);
         _cfg.AlertThresholds = ConfigStore.ParseThresholds(_thresholds.Text);
         _cfg.NotifyEnabled = _notify.Checked;
         _cfg.NotifyExhaustionRisk = _exhaust.Checked;
         _cfg.ColorMode = _appearance.Value;
         _cfg.TrayDisplayMode = _mode.SelectedIndex switch { 1 => "number", 2 => "dot", _ => "ring" };
+        var trayIdx = _trayAccount.SelectedIndex;
+        _cfg.SetTrayAccount(trayIdx > 0 && trayIdx - 1 < _cfg.CursorAccounts.Count ? _cfg.CursorAccounts[trayIdx - 1].Id : "");
         _cfg.AutostartEnabled = _auto.Checked;
         _cfg.AutoUpdateEnabled = _autoUpdate.Checked;
-        ReadKindInto(_cfg.ActiveAccount);
         var added = 0;
         var failed = 0;
         foreach (var token in CursorAccountPaste.TokenValues(_token.Text))

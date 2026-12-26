@@ -98,6 +98,35 @@ public struct SyncDoubaoUsage: Equatable, Sendable {
     }
 }
 
+/// 豆包账号的额度元数据（不含 Cookie），用于云端额度总览。
+public struct SyncDoubaoAccount: Equatable, Sendable {
+    public var id: String
+    public var label: String
+    public var membershipType: String
+    public var lastRemaining: Double?
+    public var usageUpdatedAt: String
+    public var lastError: String
+    public var hasToken: Bool
+
+    public init(
+        id: String = "",
+        label: String = "",
+        membershipType: String = "",
+        lastRemaining: Double? = nil,
+        usageUpdatedAt: String = "",
+        lastError: String = "",
+        hasToken: Bool = false
+    ) {
+        self.id = id
+        self.label = label
+        self.membershipType = membershipType
+        self.lastRemaining = lastRemaining
+        self.usageUpdatedAt = usageUpdatedAt
+        self.lastError = lastError
+        self.hasToken = hasToken
+    }
+}
+
 public struct DoubaoUsageSyncResult: Sendable {
     public var fetched: Int
     public var stored: Int

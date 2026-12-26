@@ -241,8 +241,6 @@ sealed partial class TrayContext : ApplicationContext
     string? _updated;
     SettingsForm? _settings;
     FlyoutForm? _flyout;
-    ReportForm? _report;
-    CompareForm? _compare;
     CancellationTokenSource _cts = new();
     CancellationTokenSource? _delayCts;
     readonly SemaphoreSlim _reconcileGate = new(1, 1);
@@ -285,7 +283,7 @@ sealed partial class TrayContext : ApplicationContext
             _iconKey = null;
             UpdateUi();
         };
-        _sync.OpenReportRequested += OpenReport;
+        _sync.OpenReportRequested += OpenCloudWeb;
         _sync.OpenSettingsRequested += () => OpenSettings(false, false);
         UiChrome.ThemeChanged += OnSystemThemeChanged;
         _sync.BeginInvoke(() =>
@@ -295,7 +293,7 @@ sealed partial class TrayContext : ApplicationContext
             Task.Run(() => UsageHistory.PruneAll());
             _ = LoopAsync(_cts.Token);
             _ = UpdateLoopAsync(_cts.Token);
-            if (Program.LaunchReport) OpenReport();
+            if (Program.LaunchReport) OpenCloudWeb();
             if (Program.LaunchSettings) OpenSettings(false, false);
         });
     }
@@ -320,8 +318,7 @@ sealed partial class TrayContext : ApplicationContext
         _dashboardItem.Click -= DashboardClick;
         _dashboardItem.Click += DashboardClick;
         _menu.Items.Add(_dashboardItem);
-        _menu.Items.Add("用量报表…", null, (_, _) => OpenReport());
-        _menu.Items.Add("账号对比…", null, (_, _) => OpenCompare());
+        _menu.Items.Add("云端用量明细…", null, (_, _) => OpenCloudWeb());
         _menu.Items.Add(_switcher);
         _doubaoItem.Click -= DoubaoClick;
         _doubaoItem.Click += DoubaoClick;
@@ -474,8 +471,7 @@ sealed partial class TrayContext : ApplicationContext
                         }
                         catch { }
                     },
-                    OpenReport,
-                    OpenCompare,
+                    OpenCloudWeb,
                     ReloginDoubao);
                 var hist = UsageHistory.LoadRecent(7, _config.DisplayAccount?.Id, maxPoints: 500);
                 _flyout.Render(_usage, _error, _updated, _config, hist, UsageHistory.DailyAvgBurn(hist),
@@ -510,6 +506,11 @@ sealed partial class TrayContext : ApplicationContext
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
 
+    void OpenCloudWeb()
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://remain.harker.cn/") { UseShellExecute = true }); } catch { }
+    }
+
     void OpenDoubaoSubscription()
     {
         var url = DoubaoClient.SubscriptionUrl;
@@ -529,92 +530,6 @@ sealed partial class TrayContext : ApplicationContext
                 result.Ok ? ToolTipIcon.Info : ToolTipIcon.Warning));
         }
         catch (Exception ex) { CrashLog.Write(ex); }
-    }
-
-    void OpenCompare()
-    {
-        OnUi(() =>
-        {
-            try
-            {
-                _flyout?.Hide();
-                if (_compare is { IsDisposed: false })
-                {
-                    _compare.Reload();
-                    _compare.Show();
-                    _compare.Activate();
-                    return;
-                }
-                _compare = new CompareForm(_client, () => new CompareForm.CompareState(
-                    _config.CursorAccounts.ToList(),
-                    _config.ActiveAccountId,
-                    _config.MonthlyPlanUsd,
-                    _config.UsdCnyRate,
-                    (id, membership, start, end) =>
-                    {
-                        var authoritativeIds = _config.Accounts.Select(a => a.Id).ToList();
-                        _config = ConfigStore.Update(live =>
-                        {
-                            live.ApplySnapshot(id, membershipType: membership, billingCycleStart: start, billingCycleEnd: end);
-                        }, liveAccountIds: authoritativeIds);
-                    }));
-                _compare.FormClosed += (_, _) => _compare = null;
-                _compare.Show();
-            }
-            catch (Exception ex) { CrashLog.Write(ex); }
-        });
-    }
-
-    void OpenReport()
-    {
-        OnUi(() =>
-        {
-            try
-            {
-                _flyout?.Hide();
-                if (_report is { IsDisposed: false })
-                {
-                    _report.Show();
-                    _report.Activate();
-                    _report.RequestSync();
-                    return;
-                }
-                _report = new ReportForm(_client, () =>
-                {
-                    // 报表跟着悬浮窗主卡走（就是展示账号），否则卡片上是 A 的数字、报表拉的是 B 的账单。
-                    var usage = _usage;
-                    var owner = _config.DisplayAccount;
-                    var membership = usage?.MembershipType ?? owner?.MembershipType;
-                    // 账号下拉要列全部 Cursor 账号：报表默认合并所有账号，再按需单选。
-                    var accounts = _config.CursorAccounts
-                        .Select(acc => new ReportForm.ReportAccount(
-                            acc.Id,
-                            acc.DisplayLabel,
-                            acc.Id == owner?.Id ? (owner?.Token ?? _config.SessionToken) : acc.Token))
-                        .ToList();
-                    return new ReportForm.ReportState(
-                        owner?.Token ?? _config.SessionToken,
-                        owner?.Id ?? "",
-                        usage,
-                        usage?.IsTeamAccount == true,
-                        _config.SpendSettings(usage?.MembershipType),
-                        owner?.ReportStartDate ?? "",
-                        owner?.ReportEndDate ?? "",
-                        ReportAllocationWindow.FromAccount(owner, usage),
-                        owner?.DisplayLabel ?? "",
-                        usage?.IsXSubscription == true || UsageParser.IsXMembership(membership),
-                        owner?.LastRemaining,
-                        accounts);
-                }, (id, start, end) =>
-                {
-                    var authoritativeIds = _config.Accounts.Select(a => a.Id).ToList();
-                    _config = ConfigStore.Update(live => live.SetReportRange(id, start, end), liveAccountIds: authoritativeIds);
-                });
-                _report.FormClosed += (_, _) => _report = null;
-                _report.Show();
-            }
-            catch (Exception ex) { CrashLog.Write(ex); }
-        });
     }
 
     public void OpenSettings(bool focusToken, bool startImport)
@@ -666,8 +581,6 @@ sealed partial class TrayContext : ApplicationContext
         {
             UiChrome.StyleMenu(_menu);
             if (_settings is { IsDisposed: false }) _settings.RefreshChrome();
-            if (_report is { IsDisposed: false }) UiChrome.Apply(_report);
-            if (_compare is { IsDisposed: false }) _compare.RefreshTheme();
             _flyout?.RefreshChrome();
         }
         if (_sync is { IsDisposed: false, InvokeRequired: true }) OnUi(Paint);
@@ -682,8 +595,6 @@ sealed partial class TrayContext : ApplicationContext
         if (prevAuto != cfg.AutostartEnabled) Autostart.Apply(cfg.AutostartEnabled);
         if (refresh) RequestRefresh();
         UpdateUi();
-        if (_report is { IsDisposed: false }) _report.RequestSync();
-        if (_compare is { IsDisposed: false }) _compare.Reload();
         if (reconcile)
         {
             _ = PersistAndSyncAsync(cfg);
@@ -831,8 +742,6 @@ sealed partial class TrayContext : ApplicationContext
         _icon.Dispose();
         _menu.Dispose();
         _flyout?.Dispose();
-        _report?.Dispose();
-        _compare?.Dispose();
         _settings?.Dispose();
         _sync.Dispose();
         Application.Exit();

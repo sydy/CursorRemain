@@ -551,17 +551,9 @@ struct FlyoutView: View {
             Spacer(minLength: 0)
             toolButton("复制", "doc.on.doc") { store.copySummary() }
             toolButton("刷新", "arrow.clockwise") { store.requestRefresh() }
-            toolButton("报表", "chart.bar") {
-                FlyoutWindowController.shared.close()
-                store.openReport()
-            }
             toolButton("明细", "list.bullet.rectangle") {
                 FlyoutWindowController.shared.close()
-                store.openWebReport()
-            }
-            toolButton("对比", "tablecells") {
-                FlyoutWindowController.shared.close()
-                store.openCompare()
+                store.openCloudWeb()
             }
             toolButton(StatusText.flyoutSettingsTitle(store.errorMessage), "gearshape") {
                 FlyoutWindowController.shared.close()

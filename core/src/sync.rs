@@ -55,6 +55,13 @@ pub fn parse_snapshot(raw: &Value) -> Value {
             .filter_map(parse_doubao_usage_row)
             .collect::<Vec<_>>()
     });
+    let doubao_accounts = raw.get("doubao_accounts").filter(|v| v.is_array()).map(|rows| {
+        rows.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(parse_doubao_account_row)
+            .collect::<Vec<_>>()
+    });
     json!({
         "version": 1,
         "updated_at": text(raw, "updated_at"),
@@ -66,6 +73,7 @@ pub fn parse_snapshot(raw: &Value) -> Value {
         "settings": settings,
         "usage": usage,
         "doubao_usage": doubao_usage,
+        "doubao_accounts": doubao_accounts,
     })
 }
 
@@ -132,6 +140,7 @@ pub fn merge_snapshots(local: &Value, remote: &Value) -> Value {
         "settings": settings,
         "usage": merge_usage(local.get("usage"), remote.get("usage"), &keep),
         "doubao_usage": merge_doubao_usage(local.get("doubao_usage"), remote.get("doubao_usage")),
+        "doubao_accounts": merge_doubao_accounts(local.get("doubao_accounts"), remote.get("doubao_accounts")),
     })
 }
 
@@ -274,6 +283,60 @@ fn merge_doubao_usage(local: Option<&Value>, remote: Option<&Value>) -> Option<V
                 "account_id": id,
                 "label": label,
                 "records": records,
+            }));
+        } else {
+            rows.insert(id, row);
+        }
+    }
+    Some(rows.into_values().collect())
+}
+
+fn parse_doubao_account_row(item: &Value) -> Option<Value> {
+    if !item.is_object() {
+        return None;
+    }
+    let id = text(item, "id");
+    if id.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "id": id,
+        "label": text(item, "label"),
+        "membership_type": text(item, "membership_type"),
+        "last_remaining": num_opt(item, "last_remaining"),
+        "usage_updated_at": text(item, "usage_updated_at"),
+        "last_error": text(item, "last_error").chars().take(240).collect::<String>(),
+        "has_token": item.get("has_token").and_then(Value::as_bool).unwrap_or(false),
+    }))
+}
+
+fn merge_doubao_accounts(local: Option<&Value>, remote: Option<&Value>) -> Option<Vec<Value>> {
+    if local.is_none() && remote.is_none() {
+        return None;
+    }
+    let mut rows: BTreeMap<String, Value> = BTreeMap::new();
+    for src in local.and_then(Value::as_array).into_iter().flatten().chain(remote.and_then(Value::as_array).into_iter().flatten()) {
+        let Some(row) = parse_doubao_account_row(src) else { continue };
+        let id = row["id"].as_str().unwrap_or("").to_string();
+        if let Some(prev) = rows.get(&id).cloned() {
+            let prev_at = prev["usage_updated_at"].as_str().unwrap_or("");
+            let next_at = row["usage_updated_at"].as_str().unwrap_or("");
+            let cmp = compare_iso(next_at, prev_at);
+            let row_is_newer = cmp > 0 || (cmp == 0 && prev["last_remaining"].is_null() && !row["last_remaining"].is_null());
+            let (usage_row, other) = if row_is_newer { (&row, &prev) } else { (&prev, &row) };
+            let pick_text = |key: &str| {
+                let primary = usage_row[key].as_str().unwrap_or("");
+                if primary.is_empty() { other[key].as_str().unwrap_or("").to_string() } else { primary.to_string() }
+            };
+            let has_token = prev["has_token"].as_bool().unwrap_or(false) || row["has_token"].as_bool().unwrap_or(false);
+            rows.insert(id.clone(), json!({
+                "id": id,
+                "label": pick_text("label"),
+                "membership_type": pick_text("membership_type"),
+                "last_remaining": usage_row["last_remaining"].clone(),
+                "usage_updated_at": usage_row["usage_updated_at"].clone(),
+                "last_error": usage_row["last_error"].clone(),
+                "has_token": has_token,
             }));
         } else {
             rows.insert(id, row);

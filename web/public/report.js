@@ -692,6 +692,333 @@
     return "\ufeff" + lines.join("\r\n") + "\r\n";
   }
 
+  /* ---------- 账号对比（对齐 core/src/events.rs build_account_compare） ---------- */
+
+  function sanitizeChannel(raw) {
+    const key = String(raw || "").trim().toLowerCase().replace(/[-\s]/g, "");
+    if (key === "self_pay" || key === "self" || key === "selfpay" || raw === "自费") return "self_pay";
+    if (key === "third_party" || key === "third" || key === "thirdparty" || raw === "第三方") return "third_party";
+    return "";
+  }
+
+  function channelLabel(channel) {
+    const key = sanitizeChannel(channel);
+    if (key === "self_pay") return "自费";
+    if (key === "third_party") return "第三方";
+    return "未标";
+  }
+
+  function compareWindowMeta(source) {
+    if (source === "cycle") return "本周期";
+    if (source === "validity") return "有效期";
+    return "近30天";
+  }
+
+  function compareRowNote(row, hasToken, lastError) {
+    const error = String(lastError || "").trim();
+    if (error.includes("解密")) return "Token 解不开";
+    if (hasToken === false) return "未配置 Token";
+    if (error && (error.includes("过期") || error.includes("无效") || error.includes("未配置"))) {
+      return error.includes("未配置") ? "未配置 Token" : "登录已过期";
+    }
+    if (Number(row.plan_cny) <= 0 && Number(row.window_plan_cny) <= 0) return "未填成本";
+    return "";
+  }
+
+  function compareCategory(count, tokens, cny) {
+    const denom = tokens > 0 ? tokens / 1000000 : 0;
+    return {
+      count,
+      tokens,
+      cny,
+      cny_per_million: denom > 1e-12 ? Math.max(0, cny) / denom : null,
+      cny_per_request: count > 0 ? Math.max(0, cny) / count : null,
+    };
+  }
+
+  function buildAccountCompare(items, nowMs) {
+    const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const rows = (Array.isArray(items) ? items : []).map((item) => {
+      const acc = item && item.account || {};
+      const spend = item && item.spend || {};
+      const win = compareWindow(acc, now);
+      const days = windowDays(win.start, win.end);
+      const events = (Array.isArray(item && item.events) ? item.events : []).filter((ev) => {
+        const ts = Number(ev && ev.timestamp_ms);
+        return Number.isFinite(ts) && ts >= win.start && ts <= win.end;
+      });
+      const rate = clampRate(spend.usd_cny_rate === undefined ? DEFAULT_RATE : spend.usd_cny_rate);
+      const monthly = resolveMonthly(spend.monthly_plan_usd, spend.membership_type || acc.membership_type);
+      const actual = clampActual(spend.actual_cny === undefined ? acc.actual_cny : spend.actual_cny);
+      const usesActual = actual > 0;
+      const plan = usesActual ? actual : monthly * rate;
+      const daily = plan > 0 ? plan / HOLDING_DAYS : 0;
+      let windowPlan = daily * days;
+      if (usesActual) windowPlan = Math.min(windowPlan, actual);
+      const pool = events.filter((ev) => costPool(ev.kind, usesActual));
+      const includedSum = pool.reduce((sum, ev) => sum + costCents(ev), 0);
+      const cats = {
+        first_party: { count: 0, tokens: 0, cny: 0 },
+        api: { count: 0, tokens: 0, cny: 0 },
+        grok_bot: { count: 0, tokens: 0, cny: 0 },
+      };
+      let onDemandCny = 0;
+      let totalCny = 0;
+      let totalTokens = 0;
+      for (const ev of events) {
+        const amount = allocateEvent(ev, includedSum, pool.length, windowPlan, rate, usesActual);
+        totalCny += amount;
+        totalTokens += Number(ev.tokens) || 0;
+        if (String(ev.kind || "") === "on_demand") onDemandCny += amount;
+        const bucket = modelCategory(ev.model);
+        const row = cats[bucket] || (cats[bucket] = { count: 0, tokens: 0, cny: 0 });
+        row.count += 1;
+        row.tokens += Number(ev.tokens) || 0;
+        row.cny += amount;
+      }
+      const category = (name) => compareCategory(cats[name].count, cats[name].tokens, cats[name].cny);
+      const denom = totalTokens > 0 ? totalTokens / 1000000 : 0;
+      const channel = sanitizeChannel(acc.channel);
+      const labelText = String(acc.label || "").trim();
+      const accountId = String(acc.id || item && item.account_id || "");
+      return {
+        account_id: accountId,
+        label: labelText || accountId,
+        channel,
+        channel_label: channelLabel(channel),
+        membership_type: String(acc.membership_type || ""),
+        window_label: compareWindowMeta(win.source),
+        window_source: win.source,
+        window_days: days,
+        plan_cny: plan,
+        daily_holding_cny: daily,
+        window_plan_cny: windowPlan,
+        on_demand_cny: onDemandCny,
+        total_cny: totalCny,
+        event_count: events.length,
+        total_tokens: totalTokens,
+        cny_per_million: denom > 1e-12 ? Math.max(0, totalCny) / denom : 0,
+        cny_per_request: events.length ? Math.max(0, totalCny) / events.length : 0,
+        first_party: category("first_party"),
+        api: category("api"),
+        grok_bot: category("grok_bot"),
+        has_token: item.has_token !== false,
+        last_error: item.last_error || "",
+      };
+    });
+    const groups = [];
+    for (const channel of ["self_pay", "third_party", ""]) {
+      const bucket = rows.filter((row) => row.channel === channel);
+      if (!bucket.length) continue;
+      const sumCat = (name) => compareCategory(
+        bucket.reduce((sum, row) => sum + row[name].count, 0),
+        bucket.reduce((sum, row) => sum + row[name].tokens, 0),
+        bucket.reduce((sum, row) => sum + row[name].cny, 0)
+      );
+      groups.push({
+        channel,
+        channel_label: channelLabel(channel),
+        rows: bucket,
+        daily_holding_cny: bucket.reduce((sum, row) => sum + row.daily_holding_cny, 0),
+        total_cny: bucket.reduce((sum, row) => sum + row.total_cny, 0),
+        event_count: bucket.reduce((sum, row) => sum + row.event_count, 0),
+        total_tokens: bucket.reduce((sum, row) => sum + row.total_tokens, 0),
+        first_party: sumCat("first_party"),
+        api: sumCat("api"),
+        grok_bot: sumCat("grok_bot"),
+      });
+    }
+    return { rows, groups, holding_days: HOLDING_DAYS };
+  }
+
+  function compareBestEligible(row) {
+    return Boolean(row) && Number(row.total_tokens) > 0 && Number.isFinite(Number(row.cny_per_million)) &&
+      row.cny_per_million !== null &&
+      (Number(row.plan_cny) > 0 || Number(row.window_plan_cny) > 0);
+  }
+
+  function compareBestPerMillion(rows) {
+    const values = (rows || []).filter(compareBestEligible).map((row) => Number(row.cny_per_million));
+    return values.length ? Math.min(...values) : null;
+  }
+
+  function compareWindowsMixed(rows) {
+    const sources = new Set();
+    for (const row of rows || []) {
+      if (compareBestEligible(row)) sources.add(String(row.window_source || ""));
+    }
+    return sources.size > 1;
+  }
+
+  const COMPARE_CSV_HEADER = "账号,渠道,套餐,窗口,窗口天数,日均持有,窗口实付,请求,Token,¥/百万Token,¥/次,First-party次数,First-party Token,First-party实付,First-party ¥/百万,First-party ¥/次,API次数,API Token,API实付,API ¥/百万,API ¥/次,Grok Bot次数,Grok Bot Token,Grok Bot实付,Grok Bot ¥/百万,Grok Bot ¥/次";
+
+  function optionalMoney4(row, key) {
+    const value = row ? row[key] : null;
+    return value === null || value === undefined || !Number.isFinite(Number(value)) ? "" : Number(value).toFixed(4);
+  }
+
+  function compareCategoryCells(row) {
+    const cat = row || { count: 0, tokens: 0, cny: 0 };
+    return [
+      String(Number(cat.count) || 0),
+      String(Number(cat.tokens) || 0),
+      (Number(cat.cny) || 0).toFixed(4),
+      optionalMoney4(cat, "cny_per_million"),
+      optionalMoney4(cat, "cny_per_request"),
+    ];
+  }
+
+  function compareCsvLine(row, isGroup) {
+    const name = isGroup ? `${row.channel_label || ""}合计` : (row.label || "");
+    const days = isGroup || Number(row.window_days) <= 0 ? "" : Number(row.window_days).toFixed(2);
+    const cells = [
+      csvCell(name),
+      csvCell(row.channel_label || ""),
+      csvCell(isGroup ? "" : row.membership_type || ""),
+      csvCell(isGroup ? "" : row.window_label || ""),
+      days,
+      Number(row.daily_holding_cny || 0).toFixed(4),
+      Number(row.total_cny || 0).toFixed(4),
+      String(Number(row.event_count) || 0),
+      String(Number(row.total_tokens) || 0),
+      isGroup ? "" : (Number.isFinite(Number(row.cny_per_million)) ? Number(row.cny_per_million).toFixed(4) : ""),
+      isGroup ? "" : (Number.isFinite(Number(row.cny_per_request)) ? Number(row.cny_per_request).toFixed(4) : ""),
+    ];
+    for (const key of ["first_party", "api", "grok_bot"]) cells.push(...compareCategoryCells(row[key]));
+    return cells.join(",");
+  }
+
+  function buildAccountCompareCsv(report, newline) {
+    const nl = newline === "\n" ? "\n" : "\r\n";
+    const lines = [COMPARE_CSV_HEADER];
+    for (const row of (report && report.rows) || []) lines.push(compareCsvLine(row, false));
+    for (const group of (report && report.groups) || []) lines.push(compareCsvLine(group, true));
+    return lines.join(nl) + nl;
+  }
+
+  function formatMembershipType(raw) {
+    const key = String(raw || "").trim();
+    if (!key) return "未知";
+    switch (key.toLowerCase()) {
+      case "pro": return "Pro";
+      case "pro_plus": case "pro+": return "Pro+";
+      case "ultra": return "Ultra";
+      case "free": case "unpaid": return "Free";
+      case "hobby": return "Hobby";
+      case "enterprise": case "enterprise_trial": return "Enterprise";
+      case "team": case "teams": return "Team";
+      case "business": return "Business";
+      case "plus": case "x_plus": return "Plus";
+      case "premium": case "x_premium": return "Premium";
+      case "super": case "x_super": return "Super";
+      case "x_ultra": case "x-ultra": return "Ultra";
+      default: return key;
+    }
+  }
+
+  /* ---------- 按日 / 按小时模型堆叠图（对齐 core/src/events.rs build_chart） ---------- */
+
+  function chartModelLabel(name) {
+    const text = String(name || "").trim();
+    return text.startsWith("cursor-") ? text.slice(7) : text;
+  }
+
+  function hourFloor(ts) {
+    return Math.floor(Math.max(0, Number(ts) || 0) / MS_HOUR) * MS_HOUR;
+  }
+
+  function dayFloor(ts) {
+    const local = Math.max(0, Number(ts) || 0) + TZ_OFFSET_MS;
+    return Math.floor(local / MS_DAY) * MS_DAY - TZ_OFFSET_MS;
+  }
+
+  function eventHourKey(ts) {
+    const p = parts8h(ts);
+    return `${eventDate(ts)} ${String(p.hour).padStart(2, "0")}:00`;
+  }
+
+  function chartCaption(hourly, keys) {
+    const kind = hourly ? "按小时 Token" : "按日 Token";
+    if (!keys.length) return `${kind}（本地时间）`;
+    const first = keys[0];
+    const last = keys[keys.length - 1];
+    if (first === last) return `${kind}（本地时间 · ${first}）`;
+    if (hourly && first.slice(0, 10) === last.slice(0, 10)) {
+      return `${kind}（本地时间 · ${first.slice(0, 10)} ${first.slice(11)}–${last.slice(11)}）`;
+    }
+    return `${kind}（本地时间 · ${first} 至 ${last}）`;
+  }
+
+  function buildUsageChart(events, hourly, hiddenModels) {
+    const list = Array.isArray(events) ? events : [];
+    const hidden = new Set(Array.isArray(hiddenModels) ? hiddenModels : []);
+    const totals = new Map();
+    for (const ev of list) {
+      const name = String(ev.model || "").trim() || "—";
+      const row = totals.get(name) || { name, tokens: 0, cents: 0, count: 0 };
+      row.tokens += Number(ev.tokens) || 0;
+      row.cents += costCents(ev);
+      row.count += 1;
+      totals.set(name, row);
+    }
+    const models = Array.from(totals.values()).sort(
+      (a, b) => b.tokens - a.tokens || b.cents - a.cents || b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+    ).map((row) => row.name);
+    if (!list.length) return { hourly: Boolean(hourly), caption: chartCaption(hourly, []), models, buckets: [] };
+    const visible = models.filter((name) => !hidden.has(name));
+    const stamps = list.map((ev) => Number(ev.timestamp_ms) || 0);
+    const minTs = Math.min(...stamps);
+    const maxTs = Math.max(...stamps);
+    let keys;
+    if (hourly) {
+      const last = hourFloor(maxTs);
+      let first = hourFloor(minTs);
+      if ((last - first) / MS_HOUR + 1 > 48) first = last - 47 * MS_HOUR;
+      keys = [];
+      for (let t = first; t <= last; t += MS_HOUR) keys.push(eventHourKey(t));
+    } else {
+      const last = dayFloor(maxTs);
+      const first = dayFloor(minTs);
+      keys = [];
+      for (let t = first; t <= last; t += MS_DAY) keys.push(eventDate(t));
+    }
+    const keySet = new Set(keys);
+    const cells = new Map();
+    for (const ev of list) {
+      const key = hourly ? eventHourKey(ev.timestamp_ms) : eventDate(ev.timestamp_ms);
+      if (!keySet.has(key)) continue;
+      const name = String(ev.model || "").trim() || "—";
+      if (!visible.includes(name)) continue;
+      const cellKey = key + "\u0000" + name;
+      const cell = cells.get(cellKey) || { tokens: 0, cents: 0, count: 0 };
+      cell.tokens += Number(ev.tokens) || 0;
+      cell.cents += costCents(ev);
+      cell.count += 1;
+      cells.set(cellKey, cell);
+    }
+    const multiDay = hourly && keys[0].slice(0, 10) !== keys[keys.length - 1].slice(0, 10);
+    const buckets = keys.map((key) => {
+      const slices = [];
+      let tokens = 0, cents = 0, count = 0;
+      for (const name of visible) {
+        const cell = cells.get(key + "\u0000" + name);
+        if (!cell || !(cell.tokens > 0 || cell.cents > 0 || cell.count > 0)) continue;
+        slices.push({ model: name, tokens: cell.tokens, cents: cell.cents, count: cell.count });
+        tokens += cell.tokens;
+        cents += cell.cents;
+        count += cell.count;
+      }
+      let label;
+      if (!hourly) label = key.length >= 10 ? key.slice(5) : key;
+      else {
+        const hour = key.length >= 13 ? key.slice(11, 13) : key;
+        label = multiDay ? `${key.slice(5, 10)} ${hour}` : hour;
+      }
+      return { key, label, tokens, cents, count, slices };
+    });
+    return { hourly: Boolean(hourly), caption: chartCaption(hourly, keys), models, buckets };
+  }
+
   /* 与桌面端导出文件名近似：cursor-usage-<账号>-<yyyymmdd>.csv */
   function exportFilename(label, day) {
     const slug = String(label || "all")
@@ -737,5 +1064,17 @@
     eventsToCsv,
     exportFilename,
     parseIsoMs,
+    sanitizeChannel,
+    channelLabel,
+    compareRowNote,
+    buildAccountCompare,
+    compareBestEligible,
+    compareBestPerMillion,
+    compareWindowsMixed,
+    buildAccountCompareCsv,
+    COMPARE_CSV_HEADER,
+    formatMembershipType,
+    chartModelLabel,
+    buildUsageChart,
   };
 });

@@ -54,7 +54,7 @@ readonly struct AccountColumns
     {
         var left = UiLayout.ScalePx(14, dpi);
         var padRight = UiLayout.ScalePx(14, dpi);
-        var opsW = UiLayout.ScalePx(104, dpi);
+        var opsW = 0; // 账号编辑与托盘指定已迁走，列表只读展示。
         var statusW = UiLayout.ScalePx(80, dpi);
         var quotaW = UiLayout.ScalePx(136, dpi);
         var quotaX = Math.Max(left + UiLayout.ScalePx(92, dpi), width - padRight - opsW - statusW - quotaW);
@@ -286,7 +286,7 @@ sealed class AccountsCard : Panel
             _hover = index;
             if (_hover >= 0) Invalidate(RowBounds(_hover, width));
         }
-        Cursor = index >= 0 ? Cursors.Hand : Cursors.Default;
+        Cursor = Cursors.Default;
     }
 
     protected override void OnMouseLeave(EventArgs e)
@@ -304,24 +304,7 @@ sealed class AccountsCard : Panel
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (e.Button != MouseButtons.Left) return;
-        var index = IndexAt(e.Location);
-        if (index < 0) return;
-        var model = _models[index];
-        var width = ClientSize.Width;
-        var cols = AccountColumns.Compute(width, Dpi);
-        if (e.X >= cols.OpsX)
-        {
-            // 操作列里两个链接：靠右的「编辑/收起」，靠左的「设为托盘/托盘展示」。
-            if (e.X >= EditLeft(width, model.Expanded))
-                RowToggleClicked?.Invoke(model.Account);
-            else if (e.X >= TrayLeft(width, model.Tray))
-                RowTrayClicked?.Invoke(model.Account);
-            else
-                RowSelected?.Invoke(model.Account);
-            return;
-        }
-        RowSelected?.Invoke(model.Account);
+        // 账号改名、默认账号、成本和删除已统一在 remain.harker.cn 管理；这里只读展示。
     }
 
     /// <summary>操作列右侧「编辑/收起」链接的左边界。</summary>
@@ -360,8 +343,6 @@ sealed class AccountsCard : Panel
         TextRenderer.DrawText(g, "账号", AccountFonts.Caption, new Rectangle(cols.Left, 0, cols.QuotaX - cols.Left, header), secondary, flags);
         TextRenderer.DrawText(g, "额度", AccountFonts.Caption, new Rectangle(cols.QuotaX, 0, cols.QuotaW, header), secondary, flags);
         TextRenderer.DrawText(g, "状态", AccountFonts.Caption, new Rectangle(cols.StatusX, 0, cols.StatusW, header), secondary, flags);
-        TextRenderer.DrawText(g, "操作", AccountFonts.Caption, new Rectangle(cols.OpsX, 0, Width - cols.OpsX - cols.PadRight, header), secondary,
-            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
         // 所有行都画在同一张图上：行不再是独立子窗口，滚动/切换时只重画这一层。
         var y = header;
@@ -491,24 +472,6 @@ sealed class AccountsCard : Panel
             AccountPaint.Of(model.StatusTone),
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
-        // Row action: 右侧「编辑/收起」，左侧「设为托盘/托盘展示」
-        var editRight = Width - cols.PadRight;
-        TextRenderer.DrawText(g, model.Expanded ? "收起" : "编辑", AccountFonts.Meta,
-            new Rectangle(cols.OpsX, mid - S(9), editRight - cols.OpsX, S(18)),
-            selected || model.Expanded ? accent : secondary,
-            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-        if (!model.Account.IsDoubao)
-        {
-            var trayText = model.Tray ? "托盘展示" : "设为托盘";
-            var trayW = TextWidth(trayText);
-            var trayRight = EditLeft(Width, false) - S(16);
-            var trayRect = new Rectangle(trayRight - trayW, mid - S(9) + S(1), trayW + S(2), S(18));
-            if (trayRect.Left > cols.OpsX + S(2))
-                TextRenderer.DrawText(g, trayText, AccountFonts.Meta, trayRect,
-                    model.Tray ? accent : secondary,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-        }
-
         g.SmoothingMode = SmoothingMode.None;
         using (var line = new SolidBrush(UiChrome.ColorOf(pal.Hairline)))
             g.FillRectangle(line, 0, top + rowH - 1, Math.Max(1, Width), 1);
@@ -518,7 +481,7 @@ sealed class AccountsCard : Panel
 
 sealed class AccountEditorPanel : Panel
 {
-    public const string DoubaoNote = "豆包额度只在本机显示，Cookie 加密保存且不参与云同步；拉取间隔最短 5 分钟。";
+    public const string DoubaoNote = "Cookie 只存本机，不参与云同步；额度概要与使用明细会同步到云端。拉取间隔最短 5 分钟。";
 
     public event EventHandler? RenameClicked;
     public event EventHandler? DeleteClicked;
@@ -906,22 +869,25 @@ sealed class AccountHeaderRow : Panel
     readonly Label _title;
     readonly Label _meta;
     readonly Button _check;
+    readonly Button _manage;
     readonly Button _add;
     bool _laying;
 
-    public AccountHeaderRow(Label title, Label meta, Button check, Button add)
+    public AccountHeaderRow(Label title, Label meta, Button check, Button manage, Button add)
     {
         DoubleBuffered = true;
         Margin = new Padding(0, 0, 0, 10);
         _title = title;
         _meta = meta;
         _check = check;
+        _manage = manage;
         _add = add;
         _title.AutoSize = true;
         _meta.AutoSize = true;
         Controls.Add(_title);
         Controls.Add(_meta);
         Controls.Add(_check);
+        Controls.Add(_manage);
         Controls.Add(_add);
     }
 
@@ -939,7 +905,8 @@ sealed class AccountHeaderRow : Panel
             var height = Math.Max(S(34), Math.Max(_add.Height, _title.Height) + S(10));
             if (Height != height) Height = height;
             _add.Location = new Point(width - _add.Width, (height - _add.Height) / 2);
-            _check.Location = new Point(_add.Left - S(8) - _check.Width, (height - _check.Height) / 2);
+            _manage.Location = new Point(_add.Left - S(8) - _manage.Width, (height - _manage.Height) / 2);
+            _check.Location = new Point(_manage.Left - S(8) - _check.Width, (height - _check.Height) / 2);
             var titleY = (height - _title.Height) / 2;
             _title.Location = new Point(0, titleY);
             var metaX = _title.Right + S(10);

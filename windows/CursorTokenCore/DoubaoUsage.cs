@@ -92,6 +92,18 @@ public sealed class SyncDoubaoUsage
     public List<DoubaoUsageRecord> Records { get; set; } = [];
 }
 
+/// <summary>豆包账号的额度元数据（不含 Cookie），用于云端额度总览。</summary>
+public sealed class SyncDoubaoAccount
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string MembershipType { get; set; } = "";
+    public double? LastRemaining { get; set; }
+    public string UsageUpdatedAt { get; set; } = "";
+    public string LastError { get; set; } = "";
+    public bool HasToken { get; set; }
+}
+
 public sealed class DoubaoUsageSyncResult
 {
     public int Fetched { get; set; }

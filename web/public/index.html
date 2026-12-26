@@ -32,6 +32,7 @@
 
   <!-- 登录页（线上模式未登录时显示） -->
   <div id="login-view" class="login-wrap hidden">
+    <div class="login-stack">
     <form id="login-form" class="card login-card" autocomplete="on">
       <div class="brand">
         <div class="logo" aria-hidden="true">
@@ -53,8 +54,55 @@
       </label>
       <div id="login-error" class="login-error hidden" role="alert"></div>
       <button id="login-btn" type="submit" class="btn primary block">登录</button>
+      <div class="login-links">
+        <button type="button" class="link-btn" data-auth-open="register">注册云同步账号</button>
+        <button type="button" class="link-btn" data-auth-open="reset">忘记密码</button>
+        <button type="button" class="link-btn" data-auth-open="resend">重发验证邮件</button>
+      </div>
       <p class="login-foot">只读取「服务器保存明细」模式的云同步快照；<br>端到端信封模式暂不支持 Web 查看。</p>
     </form>
+
+    <div id="auth-extra" class="card login-card auth-extra hidden">
+      <div class="auth-extra-head">
+        <strong id="auth-extra-title"></strong>
+        <button type="button" id="auth-extra-close" class="btn ghost small">关闭</button>
+      </div>
+      <section data-auth-panel="register" class="auth-panel hidden">
+        <form id="register-form" class="auth-form">
+          <label class="login-field">邮箱<input id="register-email" type="email" autocomplete="email" placeholder="name@example.com" required></label>
+          <label class="login-field">设置密码<input id="register-password" type="password" autocomplete="new-password" minlength="8" placeholder="至少 8 位" required></label>
+          <button class="btn primary block" type="submit">发送邮箱验证码</button>
+        </form>
+        <form id="verify-form" class="auth-form">
+          <label class="login-field">邮箱<input id="verify-email" type="email" autocomplete="email" placeholder="name@example.com" required></label>
+          <label class="login-field">邮箱验证码<input id="verify-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位验证码" required></label>
+          <button class="btn block" type="submit">完成邮箱验证</button>
+        </form>
+        <div id="register-feedback" class="login-error hidden" role="status"></div>
+      </section>
+      <section data-auth-panel="reset" class="auth-panel hidden">
+        <form id="reset-request-form" class="auth-form">
+          <label class="login-field">注册邮箱<input id="reset-email" type="email" autocomplete="email" placeholder="name@example.com" required></label>
+          <button class="btn primary block" type="submit">发送重置验证码</button>
+        </form>
+        <form id="reset-confirm-form" class="auth-form">
+          <label class="login-field">注册邮箱<input id="reset-confirm-email" type="email" autocomplete="email" placeholder="name@example.com" required></label>
+          <label class="login-field">邮箱验证码<input id="reset-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位验证码" required></label>
+          <label class="login-field">新密码<input id="reset-password" type="password" autocomplete="new-password" minlength="8" placeholder="至少 8 位" required></label>
+          <button class="btn block" type="submit">重置登录密码</button>
+        </form>
+        <div id="reset-feedback" class="login-error hidden" role="status"></div>
+      </section>
+      <section data-auth-panel="resend" class="auth-panel hidden">
+        <form id="resend-form" class="auth-form">
+          <label class="login-field">邮箱<input id="resend-email" type="email" autocomplete="email" placeholder="name@example.com" required></label>
+          <label class="login-field">密码<input id="resend-password" type="password" autocomplete="current-password" required></label>
+          <button class="btn primary block" type="submit">重新发送验证邮件</button>
+        </form>
+        <div id="resend-feedback" class="login-error hidden" role="status"></div>
+      </section>
+    </div>
+    </div>
   </div>
 
   <!-- 主界面 -->
@@ -75,6 +123,7 @@
         <span id="sync-stamp" class="stamp"></span>
         <span id="user-email" class="email"></span>
         <button id="sync-btn" class="btn small hidden" type="button">同步</button>
+        <button id="settings-btn" class="btn ghost small hidden" type="button">设置</button>
         <button id="logout-btn" class="btn ghost small hidden" type="button">退出</button>
       </div>
     </header>
@@ -84,6 +133,8 @@
         <nav class="view-tabs" role="tablist" aria-label="数据视图">
           <button id="tab-cursor" class="view-tab active" type="button" role="tab" aria-selected="true" data-view="cursor">Cursor 用量</button>
           <button id="tab-doubao" class="view-tab" type="button" role="tab" aria-selected="false" data-view="doubao">豆包使用明细 <span id="doubao-tab-count" class="tab-count"></span></button>
+          <button id="tab-compare" class="view-tab" type="button" role="tab" aria-selected="false" data-view="compare">账号对比</button>
+          <button id="tab-quota" class="view-tab" type="button" role="tab" aria-selected="false" data-view="quota">额度总览</button>
         </nav>
         <div class="segmented theme-switch" id="theme-switch" role="group" aria-label="外观主题">
           <button type="button" class="seg-btn active" data-theme-choice="light" aria-pressed="true" title="亮色模板">
@@ -124,6 +175,13 @@
               <div class="field" id="field-account">
                 <label for="f-account">账号</label>
                 <select id="f-account"></select>
+              </div>
+              <div class="field hidden" id="field-scope">
+                <label for="f-scope">范围</label>
+                <select id="f-scope">
+                  <option value="mine">仅自己</option>
+                  <option value="team">全员</option>
+                </select>
               </div>
               <div class="field">
                 <label for="f-kind">类型</label>
@@ -187,6 +245,23 @@
             </div>
           </div>
           <div class="trend-body" id="cursor-trend"></div>
+        </section>
+
+        <section class="card trend-card usage-chart-card" aria-label="模型用量分布">
+          <div class="card-head usage-chart-head">
+            <div class="trend-title-wrap">
+              <h2>模型用量分布</h2>
+              <div id="usage-chart-caption" class="trend-summary"></div>
+            </div>
+            <div class="trend-actions">
+              <div id="usage-chart-legend" class="chart-legend" role="group" aria-label="按模型显示或隐藏"></div>
+              <div class="segmented" id="usage-chart-granularity" role="group" aria-label="图表粒度">
+                <button type="button" class="seg-btn active" data-hourly="0" aria-pressed="true">按日</button>
+                <button type="button" class="seg-btn" data-hourly="1" aria-pressed="false">按小时</button>
+              </div>
+            </div>
+          </div>
+          <div class="trend-body" id="usage-chart"></div>
         </section>
 
         <section class="card models-card">
@@ -327,8 +402,93 @@
         </section>
       </div>
 
+      <div id="compare-view" class="view-section hidden">
+        <section class="card compare-card">
+          <div class="card-head compare-head">
+            <div class="compare-title">
+              <h2>账号对比</h2>
+              <p id="compare-hint" class="hint compare-hint"></p>
+            </div>
+            <div class="detail-actions">
+              <span id="compare-meta" class="hint"></span>
+              <button id="compare-export-btn" class="btn primary" type="button">导出 CSV</button>
+            </div>
+          </div>
+          <div id="compare-wrap" class="compare-wrap"></div>
+        </section>
+      </div>
+
+      <div id="quota-view" class="view-section hidden">
+        <section class="card quota-card">
+          <div class="card-head">
+            <h2>Cursor 账号额度</h2>
+            <span id="cursor-quota-hint" class="hint"></span>
+          </div>
+          <div id="cursor-quota-summary" class="quota-summary"></div>
+          <div id="cursor-quota-grid" class="quota-grid"></div>
+        </section>
+        <section class="card quota-card">
+          <div class="card-head">
+            <h2>豆包额度</h2>
+            <span id="doubao-quota-hint" class="hint"></span>
+          </div>
+          <div id="doubao-quota-grid" class="quota-grid"></div>
+          <p id="doubao-quota-note" class="estimate-note hidden"></p>
+        </section>
+      </div>
+
       <footer class="foot" id="foot-note"></footer>
     </main>
+  </div>
+
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-backdrop" data-close-settings></div>
+    <div class="modal-card card">
+      <div class="modal-head">
+        <h2 id="settings-title">设置</h2>
+        <button id="settings-close" class="btn ghost small" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <section class="settings-section">
+          <h3>成本参数</h3>
+          <p class="settings-note">用于账号对比与 Cursor 报表的费用分摊，保存后同步到云端和桌面端。</p>
+          <form id="cost-form" class="settings-form">
+            <label class="settings-field">月费（USD）<input id="cost-monthly" type="number" min="0" step="0.01" inputmode="decimal" required></label>
+            <label class="settings-field">美元汇率<input id="cost-rate" type="number" min="0.1" step="0.0001" inputmode="decimal" required></label>
+            <button class="btn primary" type="submit">保存成本参数</button>
+          </form>
+          <div id="cost-feedback" class="settings-feedback hidden" role="status"></div>
+        </section>
+        <section class="settings-section">
+          <h3>账号管理</h3>
+          <p class="settings-note">可修改账号名称、实际月费（0 表示按套餐月费估算）、默认账号，或从云端移除账号。</p>
+          <div id="accounts-manage" class="accounts-manage"></div>
+          <div id="accounts-feedback" class="settings-feedback hidden" role="status"></div>
+        </section>
+        <section class="settings-section">
+          <h3>云账号</h3>
+          <p class="settings-note" id="cloud-email-note"></p>
+          <form id="password-form" class="settings-form">
+            <label class="settings-field">原密码<input id="pw-old" type="password" autocomplete="current-password" required></label>
+            <label class="settings-field">新密码<input id="pw-new" type="password" autocomplete="new-password" minlength="8" required></label>
+            <button class="btn" type="submit">修改登录密码</button>
+          </form>
+          <div id="password-feedback" class="settings-feedback hidden" role="status"></div>
+          <div class="danger-zone">
+            <button id="cloud-delete-btn" class="btn danger small" type="button">注销云账号…</button>
+            <span class="settings-note">会清空该云账号的全部同步数据，不可恢复。</span>
+          </div>
+          <div id="cloud-delete-box" class="cloud-delete-box hidden">
+            <label class="settings-field">输入登录密码确认注销<input id="cloud-delete-password" type="password" autocomplete="current-password"></label>
+            <div class="settings-actions">
+              <button id="cloud-delete-cancel" class="btn ghost small" type="button">取消</button>
+              <button id="cloud-delete-confirm" class="btn danger small" type="button">确认注销</button>
+            </div>
+            <div id="cloud-delete-feedback" class="settings-feedback hidden" role="status"></div>
+          </div>
+        </section>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast" aria-live="polite"></div>

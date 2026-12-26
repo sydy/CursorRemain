@@ -107,30 +107,10 @@ final class AppStore: ObservableObject {
         SettingsWindowController.shared.show(store: self, focusToken: focusToken, startImport: startImport)
     }
 
-    func openReport() {
+    func openCloudWeb() {
         FlyoutWindowController.shared.close()
-        ReportWindowController.shared.show(app: self)
-    }
-
-    func openCompare() {
-        FlyoutWindowController.shared.close()
-        CompareWindowController.shared.show(app: self)
-    }
-
-    func openWebReport() {
-        FlyoutWindowController.shared.close()
-        WebReportWindowController.shared.show(app: self)
-    }
-
-    func persistReportRange(accountId: String, start: String, end: String) {
-        config = ConfigStore.update(from: settingsDirectory) { live in
-            _ = live.setReportRange(accountId, start: start, end: end)
-        }
-    }
-
-    func persistCompareCycle(accountId: String, membership: String?, start: String?, end: String?) {
-        config = ConfigStore.update(from: settingsDirectory) { live in
-            live.applySnapshot(to: accountId, membershipType: membership, billingCycleStart: start, billingCycleEnd: end)
+        if let url = URL(string: "https://remain.harker.cn/") {
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -161,9 +141,6 @@ final class AppStore: ObservableObject {
             reloadHistory()
         }
         enqueueReconcile(refresh: false)
-        CompareWindowController.shared.reloadIfVisible()
-        ReportWindowController.shared.reloadIfVisible()
-        WebReportWindowController.shared.reloadIfVisible()
         objectWillChange.send()
     }
 
@@ -188,9 +165,6 @@ final class AppStore: ObservableObject {
         ColorModeAppearance.apply(config.colorMode)
         SettingsWindowController.shared.applyAppearance(config.colorMode)
         FlyoutWindowController.shared.applyAppearance(config.colorMode)
-        ReportWindowController.shared.applyAppearance(config.colorMode)
-        CompareWindowController.shared.applyAppearance(config.colorMode)
-        WebReportWindowController.shared.applyAppearance(config.colorMode)
     }
 
     func copySummary() {

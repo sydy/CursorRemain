@@ -7,7 +7,7 @@ namespace CursorRemain;
 
 sealed class FlyoutForm : Form
 {
-    readonly Action _dismissBalloon, _refresh, _web, _settings, _copy, _report, _compare, _doubaoLogin;
+    readonly Action _dismissBalloon, _refresh, _web, _settings, _copy, _cloud, _doubaoLogin;
     readonly System.Windows.Forms.Timer _activateTimer = new() { Interval = 220 };
     readonly System.Windows.Forms.Timer _holdTimer = new() { Interval = 180 };
     readonly System.Windows.Forms.Timer _hideTimer = new() { Interval = 160 };
@@ -29,7 +29,7 @@ sealed class FlyoutForm : Form
 
     protected override bool ShowWithoutActivation => true;
 
-    public FlyoutForm(Action dismissBalloon, Action refresh, Action web, Action settings, Action copy, Action report, Action compare, Action doubaoLogin)
+    public FlyoutForm(Action dismissBalloon, Action refresh, Action web, Action settings, Action copy, Action cloud, Action doubaoLogin)
     {
         _dismissBalloon = dismissBalloon;
         _doubaoLogin = doubaoLogin;
@@ -37,8 +37,7 @@ sealed class FlyoutForm : Form
         _web = web;
         _settings = settings;
         _copy = copy;
-        _report = report;
-        _compare = compare;
+        _cloud = cloud;
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -101,8 +100,7 @@ sealed class FlyoutForm : Form
             {
                 case "copy": _copy(); break;
                 case "refresh": _refresh(); break;
-                case "report": _report(); break;
-                case "compare": _compare(); break;
+                case "cloud": _cloud(); break;
                 case "settings": _settings(); break;
                 case "doubaologin": _doubaoLogin(); break;
                 case "web": _web(); break;
@@ -713,8 +711,7 @@ sealed class FlyoutForm : Form
         {
             ("copy", "\uE8C8", "复制"),
             ("refresh", "\uE72C", "刷新"),
-            ("report", "\uE9D9", "报表"),
-            ("compare", "\uE9F9", "对比"),
+            ("cloud", "\uE8A5", "明细"),
             ("settings", "\uE713", StatusText.FlyoutSettingsTitle(_error)),
         };
         // 豆包登录失效时给一个直达登录窗口的按钮，不再绕设置页。
