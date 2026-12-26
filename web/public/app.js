@@ -18,6 +18,11 @@
   const DOUBAO_SORT_KEYS = new Set(["date", "account", "type", "model", "title", "source", "cost"]);
   const CURSOR_TREND_KEYS = new Set(["cny", "tokens", "count"]);
   const DOUBAO_TREND_KEYS = new Set(["points", "count"]);
+  const CURSOR_KIND_LABELS = { included: "套餐内", free: "免费", on_demand: "按需" };
+  const CURSOR_CATEGORY_LABELS = { first_party: "First-party", api: "API", grok_bot: "Grok Bot" };
+  const CURSOR_CLOUD_LABELS = { local: "本机", cloud: "云端 Agent" };
+  const DOUBAO_TYPE_LABELS = { image: "图片生成", video: "视频生成", chat: "对话" };
+  const RANGE_WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 
   function defaultCursorFilters() {
     const range = R.currentMonthRange(Date.now());
@@ -127,8 +132,10 @@
     logoutBtn: $("#logout-btn"),
     banner: $("#banner"),
 
-    fStart: $("#f-start"),
-    fEnd: $("#f-end"),
+    cursorDateTrigger: $("#cursor-date-trigger"),
+    cursorDateValue: $("#cursor-date-value"),
+    cursorDateDuration: $("#cursor-date-duration"),
+    filterChips: $("#filter-chips"),
     fAccount: $("#f-account"),
     fKind: $("#f-kind"),
     fCategory: $("#f-category"),
@@ -170,8 +177,10 @@
     cursorView: $("#cursor-view"),
     doubaoView: $("#doubao-view"),
 
-    dStart: $("#d-start"),
-    dEnd: $("#d-end"),
+    doubaoDateTrigger: $("#doubao-date-trigger"),
+    doubaoDateValue: $("#doubao-date-value"),
+    doubaoDateDuration: $("#doubao-date-duration"),
+    doubaoFilterChips: $("#doubao-filter-chips"),
     dAccount: $("#d-account"),
     dType: $("#d-type"),
     dModel: $("#d-model"),
@@ -228,6 +237,10 @@
     doubaoCurrent: { records: [] },
   };
 
+  const rangePickers = { cursor: null, doubao: null };
+  let activeRangePicker = null;
+  let rangeBackdrop = null;
+
   function persistQueryState() {
     let payload = "";
     try {
@@ -244,6 +257,621 @@
       window.localStorage.setItem(QUERY_STORAGE_KEY, payload);
     } catch (_) { /* ignore */ }
     try { window.name = WINDOW_NAME_PREFIX + payload; } catch (_) { /* ignore */ }
+  }
+
+  /* ---------- 日期范围与快捷查询 ---------- */
+
+  function pad2(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  function shiftDate(date, deltaDays) {
+    const ms = R.dateStartMs(date);
+    if (ms === null) return "";
+    return R.eventDate(ms + deltaDays * R.MS_DAY);
+  }
+
+  function monthRangeFor(year, month) {
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return { start: `${year}-${pad2(month)}-01`, end: `${year}-${pad2(month)}-${pad2(lastDay)}` };
+  }
+
+  function shiftYearMonth(year, month, delta) {
+    const total = year * 12 + (month - 1) + delta;
+    return { year: Math.floor(total / 12), month: ((total % 12) + 12) % 12 + 1 };
+  }
+
+  function dateRangePresets(nowMs) {
+    const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const today = R.eventDate(now);
+    const parts = today.split("-").map(Number);
+    const year = parts[0];
+    const month = parts[1];
+    const current = R.currentMonthRange(now);
+    const prev = shiftYearMonth(year, month, -1);
+    const lastMonth = monthRangeFor(prev.year, prev.month);
+    const yesterday = shiftDate(today, -1);
+    return [
+      { key: "today", label: "今天", start: today, end: today },
+      { key: "yesterday", label: "昨天", start: yesterday, end: yesterday },
+      { key: "7d", label: "近 7 天", start: shiftDate(today, -6), end: today },
+      { key: "30d", label: "近 30 天", start: shiftDate(today, -29), end: today },
+      { key: "90d", label: "近 90 天", start: shiftDate(today, -89), end: today },
+      { key: "thisMonth", label: "本月", start: current.start, end: current.end },
+      { key: "lastMonth", label: "上月", start: lastMonth.start, end: lastMonth.end },
+      { key: "thisYear", label: "今年", start: `${year}-01-01`, end: `${year}-12-31` },
+      { key: "all", label: "全部时间", start: "", end: "" },
+    ];
+  }
+
+  function formatRangeText(start, end) {
+    const range = R.normalizeRange(start, end);
+    if (!range.start && !range.end) return "全部时间";
+    if (range.start && !range.end) return `${range.start} 起`;
+    if (!range.start && range.end) return `截至 ${range.end}`;
+    if (range.start === range.end) return range.start;
+    return `${range.start} 至 ${range.end}`;
+  }
+
+  function formatRangeDuration(start, end) {
+    const range = R.normalizeRange(start, end);
+    if (!range.start || !range.end) return "";
+    const startMs = R.dateStartMs(range.start);
+    const endMs = R.dateStartMs(range.end);
+    if (startMs === null || endMs === null) return "";
+    const days = Math.max(1, Math.round((endMs - startMs) / R.MS_DAY) + 1);
+    return `${days} 天`;
+  }
+
+  function isCurrentMonthRange(start, end) {
+    const current = R.currentMonthRange(Date.now());
+    return start === current.start && end === current.end;
+  }
+
+  function ensureRangeBackdrop() {
+    if (rangeBackdrop) return rangeBackdrop;
+    rangeBackdrop = document.createElement("div");
+    rangeBackdrop.className = "range-backdrop";
+    rangeBackdrop.addEventListener("click", () => {
+      if (activeRangePicker) activeRangePicker.close({ keepFocus: true });
+    });
+    document.body.appendChild(rangeBackdrop);
+    return rangeBackdrop;
+  }
+
+  function createRangePicker(options) {
+    const trigger = options.trigger;
+    const valueEl = options.valueEl;
+    const durationEl = options.durationEl;
+    const pop = document.createElement("div");
+    pop.className = "range-popover";
+    pop.id = options.id;
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-modal", "true");
+    pop.setAttribute("aria-label", "选择日期范围");
+    trigger.setAttribute("aria-controls", pop.id);
+
+    const monthBlocksHtml = [0, 1].map((offset) => (
+      '<div class="range-month-block" data-month-offset="' + offset + '">' +
+        '<div class="range-month-title"></div>' +
+        '<div class="range-weekdays" aria-hidden="true">' +
+          RANGE_WEEKDAYS.map((day) => '<span>' + day + '</span>').join("") +
+        '</div>' +
+        '<div class="range-days"></div>' +
+      '</div>'
+    )).join("");
+
+    pop.innerHTML =
+      '<div class="range-layout">' +
+        '<aside class="range-presets" aria-label="快捷日期">' +
+          '<div class="range-presets-title">快捷选择</div>' +
+          '<div class="range-preset-list"></div>' +
+        '</aside>' +
+        '<div class="range-main">' +
+          '<div class="range-head">' +
+            '<button type="button" class="range-nav" data-nav="-1" aria-label="上个月">‹</button>' +
+            '<div class="range-period">' +
+              '<select class="range-year" aria-label="年份"></select>' +
+              '<span class="range-period-unit">年</span>' +
+              '<select class="range-month" aria-label="月份"></select>' +
+              '<span class="range-period-unit">月</span>' +
+            '</div>' +
+            '<button type="button" class="range-nav" data-nav="1" aria-label="下个月">›</button>' +
+          '</div>' +
+          '<div class="range-months">' + monthBlocksHtml + '</div>' +
+          '<div class="range-foot">' +
+            '<div class="range-selected">' +
+              '<span class="range-selected-tag">已选范围</span>' +
+              '<span class="range-selected-text"></span>' +
+              '<span class="range-selected-note">按北京时间（UTC+8）筛选</span>' +
+            '</div>' +
+            '<div class="range-foot-actions">' +
+              '<button type="button" class="btn ghost small" data-action="cancel">取消</button>' +
+              '<button type="button" class="btn primary small" data-action="apply">应用</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(pop);
+
+    const presetList = pop.querySelector(".range-preset-list");
+    const yearSel = pop.querySelector(".range-year");
+    const monthSel = pop.querySelector(".range-month");
+    const selectedText = pop.querySelector(".range-selected-text");
+    const applyBtn = pop.querySelector('[data-action="apply"]');
+    const dayBlocks = Array.from(pop.querySelectorAll(".range-month-block"));
+    const monthsWrap = pop.querySelector(".range-months");
+
+    const todayParts = R.eventDate(Date.now()).split("-").map(Number);
+    const baseYear = todayParts[0];
+    for (let year = baseYear - 5; year <= baseYear + 1; year++) {
+      const opt = document.createElement("option");
+      opt.value = String(year);
+      opt.textContent = String(year);
+      yearSel.appendChild(opt);
+    }
+    for (let month = 1; month <= 12; month++) {
+      const opt = document.createElement("option");
+      opt.value = String(month);
+      opt.textContent = String(month);
+      monthSel.appendChild(opt);
+    }
+
+    let viewYear = baseYear;
+    let viewMonth = todayParts[1];
+    let pendingStart = "";
+    let pendingEnd = "";
+    let hoverDate = "";
+    let presets = [];
+
+    function getRange() {
+      const raw = options.getRange() || {};
+      return R.normalizeRange(raw.start, raw.end);
+    }
+
+    function refreshTrigger() {
+      const range = getRange();
+      const text = formatRangeText(range.start, range.end);
+      valueEl.textContent = text;
+      durationEl.textContent = formatRangeDuration(range.start, range.end);
+      trigger.title = `日期范围：${text}；点击选择`;
+    }
+
+    function ensureYearOption(year) {
+      const value = String(year);
+      if (Array.from(yearSel.options).some((opt) => opt.value === value)) return;
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = value;
+      const after = Array.from(yearSel.options).find((item) => Number(item.value) > year);
+      yearSel.insertBefore(opt, after || null);
+    }
+
+    function previewBounds() {
+      if (!pendingStart) return { start: "", end: "" };
+      const other = pendingEnd || hoverDate || pendingStart;
+      return R.normalizeRange(pendingStart, other);
+    }
+
+    function paintSelection() {
+      const bounds = previewBounds();
+      const start = bounds.start;
+      const end = bounds.end || start;
+      const todayDate = R.eventDate(Date.now());
+      pop.querySelectorAll(".range-day").forEach((btn) => {
+        const date = btn.getAttribute("data-date");
+        const isStart = Boolean(start) && date === start;
+        const isEnd = Boolean(end) && date === end;
+        const isSingle = isStart && isEnd;
+        const inRange = Boolean(start && end && start < end && date > start && date < end);
+        btn.classList.toggle("is-start", isStart);
+        btn.classList.toggle("is-end", isEnd);
+        btn.classList.toggle("is-single", isSingle);
+        btn.classList.toggle("is-in-range", inRange);
+        btn.classList.toggle("is-today", date === todayDate);
+      });
+      presetList.querySelectorAll(".range-preset").forEach((btn) => {
+        const key = btn.getAttribute("data-preset");
+        const preset = presets.find((item) => item.key === key);
+        const active = Boolean(preset) && pendingStart === preset.start && pendingEnd === preset.end;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+    }
+
+    function updateFooter() {
+      if (!pendingStart) {
+        selectedText.textContent = "请选择开始日期";
+        applyBtn.disabled = true;
+      } else if (!pendingEnd) {
+        selectedText.textContent = `${pendingStart} · 请选择结束日期`;
+        applyBtn.disabled = false;
+      } else {
+        const range = R.normalizeRange(pendingStart, pendingEnd);
+        selectedText.textContent = `${formatRangeText(range.start, range.end)}（${formatRangeDuration(range.start, range.end)}）`;
+        applyBtn.disabled = false;
+      }
+    }
+
+    function renderPresets() {
+      presets = dateRangePresets(Date.now());
+      presetList.innerHTML = presets.map((preset) => (
+        `<button type="button" class="range-preset" data-preset="${preset.key}" aria-pressed="false">${escapeHtml(preset.label)}</button>`
+      )).join("");
+    }
+
+    function renderCalendar() {
+      ensureYearOption(viewYear);
+      ensureYearOption(shiftYearMonth(viewYear, viewMonth, 1).year);
+      yearSel.value = String(viewYear);
+      monthSel.value = String(viewMonth);
+      dayBlocks.forEach((block) => {
+        const offset = Number(block.getAttribute("data-month-offset")) || 0;
+        const ym = shiftYearMonth(viewYear, viewMonth, offset);
+        block.querySelector(".range-month-title").textContent = `${ym.year}年${ym.month}月`;
+        const firstDow = new Date(Date.UTC(ym.year, ym.month - 1, 1)).getUTCDay();
+        const lead = (firstDow + 6) % 7;
+        const daysInMonth = new Date(Date.UTC(ym.year, ym.month, 0)).getUTCDate();
+        const cells = [];
+        for (let i = 0; i < lead; i++) cells.push('<span class="range-day-empty" aria-hidden="true"></span>');
+        for (let day = 1; day <= daysInMonth; day++) {
+          const date = `${ym.year}-${pad2(ym.month)}-${pad2(day)}`;
+          cells.push(`<button type="button" class="range-day" data-date="${date}" aria-label="${ym.year}年${ym.month}月${day}日">${day}</button>`);
+        }
+        block.querySelector(".range-days").innerHTML = cells.join("");
+      });
+      paintSelection();
+      updateFooter();
+    }
+
+    function positionPopover() {
+      if (window.matchMedia && window.matchMedia("(max-width: 760px)").matches) {
+        pop.style.left = "";
+        pop.style.top = "";
+        pop.style.width = "";
+        return;
+      }
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      const rect = trigger.getBoundingClientRect();
+      const width = Math.min(628, vw - 24);
+      pop.style.width = `${width}px`;
+      const popRect = pop.getBoundingClientRect();
+      let left = rect.left;
+      if (left + width > vw - 12) left = vw - width - 12;
+      if (left < 12) left = 12;
+      let top = rect.bottom + 8;
+      if (top + popRect.height > vh - 12) {
+        const above = rect.top - popRect.height - 8;
+        top = above >= 12 ? above : Math.max(12, vh - popRect.height - 12);
+      }
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    }
+
+    function onOutsidePointerDown(ev) {
+      if (pop.contains(ev.target) || trigger.contains(ev.target)) return;
+      close({ keepFocus: true });
+    }
+
+    function onViewportChange(ev) {
+      if (!pop.classList.contains("open")) return;
+      if (ev && ev.type === "scroll" && ev.target && pop.contains(ev.target)) return;
+      positionPopover();
+    }
+
+    function onKeyDown(ev) {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        close();
+        return;
+      }
+      const active = document.activeElement;
+      if (!active || !active.classList || !active.classList.contains("range-day")) return;
+      const deltas = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+      const delta = deltas[ev.key];
+      if (!delta) return;
+      const current = active.getAttribute("data-date");
+      const next = shiftDate(current, delta);
+      if (!next) return;
+      ev.preventDefault();
+      let target = pop.querySelector(`.range-day[data-date="${next}"]`);
+      if (!target) {
+        const nextParts = next.split("-").map(Number);
+        viewYear = nextParts[0];
+        viewMonth = nextParts[1];
+        renderCalendar();
+        target = pop.querySelector(`.range-day[data-date="${next}"]`);
+      }
+      if (target) target.focus();
+    }
+
+    function close(closeOptions) {
+      if (!pop.classList.contains("open")) return;
+      pop.classList.remove("open");
+      trigger.setAttribute("aria-expanded", "false");
+      if (rangeBackdrop) rangeBackdrop.classList.remove("open");
+      document.body.classList.remove("range-open");
+      document.removeEventListener("pointerdown", onOutsidePointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", onViewportChange);
+      window.removeEventListener("scroll", onViewportChange, true);
+      hoverDate = "";
+      if (activeRangePicker === picker) activeRangePicker = null;
+      if (!closeOptions || !closeOptions.keepFocus) {
+        try { trigger.focus({ preventScroll: true }); } catch (_) { trigger.focus(); }
+      }
+    }
+
+    function applyAndClose(start, end) {
+      const range = R.normalizeRange(start, end);
+      close();
+      options.onChange(range.start, range.end);
+    }
+
+    function open() {
+      if (activeRangePicker && activeRangePicker !== picker) activeRangePicker.close({ keepFocus: true });
+      activeRangePicker = picker;
+      const current = getRange();
+      pendingStart = current.start;
+      pendingEnd = current.end;
+      hoverDate = "";
+      const anchor = current.start || R.eventDate(Date.now());
+      const anchorParts = anchor.split("-").map(Number);
+      viewYear = anchorParts[0];
+      viewMonth = anchorParts[1];
+      renderPresets();
+      renderCalendar();
+      pop.classList.add("open");
+      ensureRangeBackdrop().classList.add("open");
+      document.body.classList.add("range-open");
+      trigger.setAttribute("aria-expanded", "true");
+      positionPopover();
+      document.addEventListener("pointerdown", onOutsidePointerDown, true);
+      document.addEventListener("keydown", onKeyDown, true);
+      window.addEventListener("resize", onViewportChange);
+      window.addEventListener("scroll", onViewportChange, true);
+      const focusTarget = pop.querySelector(".range-day.is-start") || pop.querySelector(".range-day.is-today") || pop.querySelector(".range-nav");
+      if (focusTarget) {
+        try { focusTarget.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+      }
+    }
+
+    trigger.addEventListener("click", () => {
+      if (pop.classList.contains("open")) close();
+      else open();
+    });
+
+    monthsWrap.addEventListener("pointerleave", () => {
+      if (!hoverDate) return;
+      hoverDate = "";
+      if (pendingStart && !pendingEnd) paintSelection();
+    });
+
+    pop.addEventListener("pointerover", (ev) => {
+      if (ev.pointerType === "touch") return;
+      if (!pendingStart || pendingEnd) return;
+      const day = ev.target && ev.target.closest ? ev.target.closest(".range-day") : null;
+      if (!day) return;
+      const date = day.getAttribute("data-date");
+      if (!date || date === hoverDate) return;
+      hoverDate = date;
+      paintSelection();
+    });
+
+    yearSel.addEventListener("change", () => {
+      viewYear = Number(yearSel.value) || viewYear;
+      renderCalendar();
+      positionPopover();
+    });
+    monthSel.addEventListener("change", () => {
+      viewMonth = Number(monthSel.value) || viewMonth;
+      renderCalendar();
+      positionPopover();
+    });
+
+    pop.addEventListener("click", (ev) => {
+      const target = ev.target;
+      const presetBtn = target.closest("[data-preset]");
+      if (presetBtn) {
+        const preset = dateRangePresets(Date.now()).find((item) => item.key === presetBtn.getAttribute("data-preset"));
+        if (preset) applyAndClose(preset.start, preset.end);
+        return;
+      }
+      const navBtn = target.closest("[data-nav]");
+      if (navBtn) {
+        const next = shiftYearMonth(viewYear, viewMonth, Number(navBtn.getAttribute("data-nav")) || 0);
+        viewYear = next.year;
+        viewMonth = next.month;
+        renderCalendar();
+        positionPopover();
+        return;
+      }
+      const actionBtn = target.closest("[data-action]");
+      if (actionBtn) {
+        const action = actionBtn.getAttribute("data-action");
+        if (action === "cancel") close();
+        else if (action === "apply" && pendingStart) applyAndClose(pendingStart, pendingEnd || pendingStart);
+        return;
+      }
+      const day = target.closest(".range-day");
+      if (!day) return;
+      const date = day.getAttribute("data-date");
+      if (!pendingStart || pendingEnd) {
+        pendingStart = date;
+        pendingEnd = "";
+        hoverDate = "";
+        paintSelection();
+        updateFooter();
+        return;
+      }
+      const range = R.normalizeRange(pendingStart, date);
+      pendingStart = range.start;
+      pendingEnd = range.end;
+      applyAndClose(pendingStart, pendingEnd);
+    });
+
+    const picker = {
+      open,
+      close,
+      refresh: refreshTrigger,
+    };
+    refreshTrigger();
+    return picker;
+  }
+
+  function syncDateTrigger(kind) {
+    const picker = rangePickers[kind];
+    if (picker) picker.refresh();
+  }
+
+  function initRangePickers() {
+    if (el.cursorDateTrigger) {
+      rangePickers.cursor = createRangePicker({
+        id: "cursor-range-popover",
+        trigger: el.cursorDateTrigger,
+        valueEl: el.cursorDateValue,
+        durationEl: el.cursorDateDuration,
+        getRange: () => ({ start: state.filters.startDate, end: state.filters.endDate }),
+        onChange: (start, end) => {
+          state.filters.startDate = start;
+          state.filters.endDate = end;
+          persistQueryState();
+          syncDateTrigger("cursor");
+          render();
+        },
+      });
+    }
+    if (el.doubaoDateTrigger) {
+      rangePickers.doubao = createRangePicker({
+        id: "doubao-range-popover",
+        trigger: el.doubaoDateTrigger,
+        valueEl: el.doubaoDateValue,
+        durationEl: el.doubaoDateDuration,
+        getRange: () => ({ start: state.doubaoFilters.startDate, end: state.doubaoFilters.endDate }),
+        onChange: (start, end) => {
+          state.doubaoFilters.startDate = start;
+          state.doubaoFilters.endDate = end;
+          persistQueryState();
+          syncDateTrigger("doubao");
+          renderDoubao();
+        },
+      });
+    }
+  }
+
+  /* ---------- 查询条件标签 ---------- */
+
+  function filterChipHtml(key, keyLabel, value, clearable) {
+    const title = `${keyLabel}：${value}`;
+    return (
+      `<span class="filter-chip${clearable ? "" : " is-default"}">` +
+        `<span class="filter-chip-key">${escapeHtml(keyLabel)}</span>` +
+        `<span class="filter-chip-val" title="${escapeHtml(title)}">${escapeHtml(value)}</span>` +
+        (clearable
+          ? `<button type="button" class="filter-chip-x" data-clear="${key}" aria-label="移除条件 ${escapeHtml(title)}">×</button>`
+          : "") +
+      "</span>"
+    );
+  }
+
+  function renderCursorFilterChips() {
+    if (!el.filterChips) return;
+    const f = state.filters;
+    const def = defaultCursorFilters();
+    const range = R.normalizeRange(f.startDate, f.endDate);
+    const dateText = formatRangeText(range.start, range.end);
+    const dateDefault = range.start === def.startDate && range.end === def.endDate;
+    const parts = [filterChipHtml("dates", "日期", dateText, !dateDefault)];
+    if (f.account !== "all") {
+      const acc = state.accounts.find((item) => item.id === f.account);
+      parts.push(filterChipHtml("account", "账号", acc ? acc.label || acc.id : f.account, true));
+    }
+    if (f.kind) parts.push(filterChipHtml("kind", "类型", CURSOR_KIND_LABELS[f.kind] || f.kind, true));
+    if (f.category) parts.push(filterChipHtml("category", "额度", CURSOR_CATEGORY_LABELS[f.category] || f.category, true));
+    if (f.model) parts.push(filterChipHtml("model", "模型", f.model, true));
+    if (f.cloud) parts.push(filterChipHtml("cloud", "来源", CURSOR_CLOUD_LABELS[f.cloud] || f.cloud, true));
+    if (state.search) parts.push(filterChipHtml("search", "搜索", state.search, true));
+    el.filterChips.innerHTML = '<span class="filter-chips-label">当前条件</span>' + parts.join("");
+  }
+
+  function renderDoubaoFilterChips() {
+    if (!el.doubaoFilterChips) return;
+    const f = state.doubaoFilters;
+    const def = defaultDoubaoFilters();
+    const range = R.normalizeRange(f.startDate, f.endDate);
+    const dateText = formatRangeText(range.start, range.end);
+    const dateDefault = range.start === def.startDate && range.end === def.endDate;
+    const parts = [filterChipHtml("dates", "日期", dateText, !dateDefault)];
+    if (f.account !== "all") {
+      const acc = state.doubaoAccounts.find((item) => item.id === f.account);
+      parts.push(filterChipHtml("account", "账号", acc ? acc.label || acc.id : f.account, true));
+    }
+    if (f.type) parts.push(filterChipHtml("type", "类型", DOUBAO_TYPE_LABELS[f.type] || f.type, true));
+    if (f.model) parts.push(filterChipHtml("model", "模型", f.model, true));
+    if (state.doubaoSearch) parts.push(filterChipHtml("search", "搜索", state.doubaoSearch, true));
+    el.doubaoFilterChips.innerHTML = '<span class="filter-chips-label">当前条件</span>' + parts.join("");
+  }
+
+  function clearCursorFilter(key) {
+    const f = state.filters;
+    if (key === "dates") {
+      const def = defaultCursorFilters();
+      f.startDate = def.startDate;
+      f.endDate = def.endDate;
+      syncDateTrigger("cursor");
+    } else if (key === "account") {
+      f.account = "all";
+      el.fAccount.value = "all";
+      rebuildModelOptions();
+    } else if (key === "kind") {
+      f.kind = "";
+      el.fKind.value = "";
+    } else if (key === "category") {
+      f.category = "";
+      el.fCategory.value = "";
+    } else if (key === "model") {
+      f.model = "";
+      el.fModel.value = "";
+    } else if (key === "cloud") {
+      f.cloud = "";
+      el.fCloud.value = "";
+    } else if (key === "search") {
+      state.search = "";
+      el.fSearch.value = "";
+    } else {
+      return;
+    }
+    persistQueryState();
+    render();
+  }
+
+  function clearDoubaoFilter(key) {
+    const f = state.doubaoFilters;
+    if (key === "dates") {
+      const def = defaultDoubaoFilters();
+      f.startDate = def.startDate;
+      f.endDate = def.endDate;
+      syncDateTrigger("doubao");
+    } else if (key === "account") {
+      f.account = "all";
+      if (el.dAccount) el.dAccount.value = "all";
+      rebuildDoubaoModelOptions();
+    } else if (key === "type") {
+      f.type = "";
+      if (el.dType) el.dType.value = "";
+    } else if (key === "model") {
+      f.model = "";
+      if (el.dModel) el.dModel.value = "";
+    } else if (key === "search") {
+      state.doubaoSearch = "";
+      if (el.dSearch) el.dSearch.value = "";
+    } else {
+      return;
+    }
+    persistQueryState();
+    renderDoubao();
   }
 
   /* ---------- 小工具 ---------- */
@@ -408,21 +1036,25 @@
     if (state.filters.account !== "all" && !state.accounts.some((acc) => acc.id === state.filters.account)) {
       state.filters.account = "all";
     }
-    el.fStart.value = state.filters.startDate;
-    el.fEnd.value = state.filters.endDate;
+    const cursorRange = R.normalizeRange(state.filters.startDate, state.filters.endDate);
+    state.filters.startDate = cursorRange.start;
+    state.filters.endDate = cursorRange.end;
     el.fAccount.value = state.filters.account;
     el.fKind.value = state.filters.kind;
     el.fCategory.value = state.filters.category;
     el.fCloud.value = state.filters.cloud;
     el.fSearch.value = state.search;
+    syncDateTrigger("cursor");
     rebuildModelOptions();
 
     rebuildDoubaoAccountOptions();
-    if (el.dStart) el.dStart.value = state.doubaoFilters.startDate;
-    if (el.dEnd) el.dEnd.value = state.doubaoFilters.endDate;
+    const doubaoRange = R.normalizeRange(state.doubaoFilters.startDate, state.doubaoFilters.endDate);
+    state.doubaoFilters.startDate = doubaoRange.start;
+    state.doubaoFilters.endDate = doubaoRange.end;
     if (el.dAccount) el.dAccount.value = state.doubaoFilters.account;
     if (el.dType) el.dType.value = state.doubaoFilters.type;
     if (el.dSearch) el.dSearch.value = state.doubaoSearch;
+    syncDateTrigger("doubao");
     rebuildDoubaoModelOptions();
     persistQueryState();
   }
@@ -431,13 +1063,12 @@
     state.filters = defaultCursorFilters();
     state.search = "";
     state.sort = { key: "date", dir: "desc" };
-    el.fStart.value = state.filters.startDate;
-    el.fEnd.value = state.filters.endDate;
     el.fAccount.value = state.filters.account;
     el.fKind.value = state.filters.kind;
     el.fCategory.value = state.filters.category;
     el.fCloud.value = state.filters.cloud;
     el.fSearch.value = state.search;
+    syncDateTrigger("cursor");
     rebuildModelOptions();
     persistQueryState();
   }
@@ -526,8 +1157,7 @@
   function activeFilterCount() {
     let n = 0;
     const f = state.filters;
-    if (f.startDate) n++;
-    if (f.endDate) n++;
+    if (!isCurrentMonthRange(f.startDate, f.endDate)) n++;
     if (f.account !== "all") n++;
     if (f.kind) n++;
     if (f.category) n++;
@@ -540,8 +1170,9 @@
   function render() {
     if (!state.snap) return;
     const filterCount = activeFilterCount();
-    el.filterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "全部明细";
+    el.filterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "当前月";
     el.filterBadge.classList.toggle("active", filterCount > 0);
+    renderCursorFilterChips();
     const accountFilter = state.filters.account;
     let scopeEvents;
     let scopeAccount;
@@ -919,8 +1550,7 @@
     if (kind === "doubao") {
       state.doubaoFilters.startDate = date;
       state.doubaoFilters.endDate = date;
-      if (el.dStart) el.dStart.value = date;
-      if (el.dEnd) el.dEnd.value = date;
+      syncDateTrigger("doubao");
       persistQueryState();
       renderDoubao();
       toast(`已筛选 ${date} 当日豆包明细，点「重置」返回本月`);
@@ -928,8 +1558,7 @@
     }
     state.filters.startDate = date;
     state.filters.endDate = date;
-    if (el.fStart) el.fStart.value = date;
-    if (el.fEnd) el.fEnd.value = date;
+    syncDateTrigger("cursor");
     persistQueryState();
     render();
     toast(`已筛选 ${date} 当日 Cursor 明细，点「重置」返回本月`);
@@ -1131,11 +1760,10 @@
     state.doubaoFilters = defaultDoubaoFilters();
     state.doubaoSearch = "";
     state.doubaoSort = { key: "date", dir: "desc" };
-    if (el.dStart) el.dStart.value = state.doubaoFilters.startDate;
-    if (el.dEnd) el.dEnd.value = state.doubaoFilters.endDate;
     if (el.dAccount) el.dAccount.value = state.doubaoFilters.account;
     if (el.dType) el.dType.value = state.doubaoFilters.type;
     if (el.dSearch) el.dSearch.value = state.doubaoSearch;
+    syncDateTrigger("doubao");
     rebuildDoubaoModelOptions();
     persistQueryState();
   }
@@ -1181,8 +1809,7 @@
   function activeDoubaoFilterCount() {
     let n = 0;
     const f = state.doubaoFilters;
-    if (f.startDate) n++;
-    if (f.endDate) n++;
+    if (!isCurrentMonthRange(f.startDate, f.endDate)) n++;
     if (f.account !== "all") n++;
     if (f.type) n++;
     if (f.model) n++;
@@ -1277,8 +1904,9 @@
         : "";
     }
     const filterCount = activeDoubaoFilterCount();
-    el.doubaoFilterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "全部明细";
+    el.doubaoFilterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "当前月";
     el.doubaoFilterBadge.classList.toggle("active", filterCount > 0);
+    renderDoubaoFilterChips();
     const records = buildDoubaoList();
     const report = R.buildDoubaoReport(records);
     state.doubaoCurrent = { records, report };
@@ -1526,16 +2154,21 @@
     el.tabCursor.addEventListener("click", () => switchView("cursor"));
     el.tabDoubao.addEventListener("click", () => switchView("doubao"));
 
-    el.fStart.addEventListener("change", () => {
-      state.filters.startDate = el.fStart.value;
-      persistQueryState();
-      render();
-    });
-    el.fEnd.addEventListener("change", () => {
-      state.filters.endDate = el.fEnd.value;
-      persistQueryState();
-      render();
-    });
+    if (el.filterChips) {
+      el.filterChips.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("[data-clear]");
+        if (!btn) return;
+        clearCursorFilter(btn.getAttribute("data-clear"));
+      });
+    }
+    if (el.doubaoFilterChips) {
+      el.doubaoFilterChips.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("[data-clear]");
+        if (!btn) return;
+        clearDoubaoFilter(btn.getAttribute("data-clear"));
+      });
+    }
+
     el.fAccount.addEventListener("change", () => {
       state.filters.account = el.fAccount.value;
       rebuildModelOptions();
@@ -1655,16 +2288,6 @@
 
     el.exportBtn.addEventListener("click", exportCsv);
 
-    el.dStart.addEventListener("change", () => {
-      state.doubaoFilters.startDate = el.dStart.value;
-      persistQueryState();
-      renderDoubao();
-    });
-    el.dEnd.addEventListener("change", () => {
-      state.doubaoFilters.endDate = el.dEnd.value;
-      persistQueryState();
-      renderDoubao();
-    });
     el.dAccount.addEventListener("change", () => {
       state.doubaoFilters.account = el.dAccount.value;
       rebuildDoubaoModelOptions();
@@ -1731,6 +2354,7 @@
 
   async function boot() {
     initThemeSwitch();
+    initRangePickers();
     bindEvents();
     if (DESKTOP) {
       if (el.brandSub) el.brandSub.textContent = "Cursor 余量 · 桌面端";
