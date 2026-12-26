@@ -92,6 +92,18 @@ public enum AppUpdate {
     public static let autoCheckInterval: TimeInterval = 12 * 60 * 60
     public static let startupDelay: TimeInterval = 20
 
+    /// CP-1 发版中心托管的自动更新清单；客户端优先读取这里，失败时才回退 GitHub Releases。
+    public static let cp1UpdateURLString = "https://cp-1.harker.cn/cursorremain/update.json"
+    public static let cp1ReleasePageURLString = "https://cp-1.harker.cn/cursorremain/"
+
+    public static var cp1UpdateURL: URL {
+        URL(string: cp1UpdateURLString)!
+    }
+
+    public static var cp1ReleasePageURL: URL {
+        URL(string: cp1ReleasePageURLString)!
+    }
+
     public static var officialLatestPageURL: URL {
         URL(string: "https://github.com/\(repoOwner)/\(repoName)/releases/latest")!
     }

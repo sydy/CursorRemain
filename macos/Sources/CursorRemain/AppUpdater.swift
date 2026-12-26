@@ -95,11 +95,17 @@ enum AppUpdater {
     }
 
     static func openDownloadPage(_ raw: String? = nil) {
-        let url = URL(string: raw ?? "") ?? AppUpdate.officialLatestPageURL
+        let url = URL(string: raw ?? "") ?? AppUpdate.cp1ReleasePageURL
         NSWorkspace.shared.open(url)
     }
 
     private static func fetchLatest() async throws -> AppRelease {
+        // CP-1 发版中心是主更新源；清单里没有本平台包（例如只发了 macOS 包）或 CP-1
+        // 暂时不可用时，再走原有的 GitHub Releases 检查流程。
+        if let cp1 = try? await fetchApiRelease(AppUpdate.cp1UpdateURL),
+           AppUpdate.findPreferredAsset(cp1, name: AppUpdate.platformAssetName) != nil {
+            return cp1
+        }
         var apiError: Error?
         var official: AppRelease?
         var rolling: AppRelease?

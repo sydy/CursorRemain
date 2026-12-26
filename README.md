@@ -13,7 +13,7 @@
 
 ## 下载安装
 
-前往 [Releases](https://github.com/sydy/CursorRemain/releases/latest) 下载最新版本：
+前往 [CP-1 发版中心下载页](https://cp-1.harker.cn/cursorremain/) 下载最新版本（原 [GitHub Releases](https://github.com/sydy/CursorRemain/releases/latest) 保留作备用）：
 
 - **Windows** (10/11)：
   - **安装版**：`CursorRemain-windows-setup.exe`（推荐，内置运行时，支持原地自动更新）
@@ -74,6 +74,21 @@ cargo test --manifest-path core/Cargo.toml
 
 ### 更新策略
 
-检查更新时同时看正式版（`releases/latest`）和滚动 `latest` 两个渠道，直接取两者中版本更高的那一个，而不是取「比本机高的下一版」：落后多个版本时一次就装到最新构建，不会逐版往上爬。版本相同时保留滚动包（同一个 tag 每次发版都被覆盖重写，因此它是最新的）；某个渠道读不出版本号时同样保留滚动包。
+客户端优先从 CP-1 发版中心托管的清单 `https://cp-1.harker.cn/cursorremain/update.json` 检查更新，并按清单里的 `CursorRemain-macos.zip` / `CursorRemain-windows*.zip` 与 `macos.sha` / `windows.sha` 下载校验。CP-1 暂时不可用或清单里没有当前平台安装包时，回退 GitHub Releases（正式版与滚动 `latest`）流程：
 
-比对本机版本时用的是发版时间戳（`2026.11.30.0825`，也就是界面「当前版本」显示的那个），不是 `VERSION` 里的产品版本（`2.2.7`）。发布包版本也是时间戳，拿产品版本去比会永远判定「有新版本」，导致同一个版本反复提示、反复安装。时间戳只精确到天（比较只取前 3 段），同一天内的多次发版靠包内提交哈希区分。
+- 同时看正式版和滚动 `latest` 两个渠道，直接取两者中版本更高的那一个，而不是取「比本机高的下一版」：落后多个版本时一次就装到最新构建，不会逐版往上爬。
+- 比对本机版本时用的是发版时间戳（`2026.11.30.0825`，也就是界面「当前版本」显示的那个），不是 `VERSION` 里的产品版本（`2.2.7`）；同一天内的多次发版靠包内提交哈希区分。
+
+### 发布到 CP-1 发版中心
+
+macOS 打包（`macos/scripts/package_app.sh`）完成后，把产物打开发版中心可接受的外层发布包：
+
+```bash
+# 可选：WINDOWS_RELEASE_DIR=/path/to/windows-assets 一起打包 Windows zip/exe
+scripts/make_cp1_release_bundle.sh
+# 生成 macos/dist/cp1/CursorRemain-release-<BuildVersion>.zip
+
+CP1_PUBLISH_TOKEN=<发版中心发布令牌> scripts/publish_cp1_release.sh   macos/dist/cp1/CursorRemain-release-<BuildVersion>.zip
+```
+
+也可以打开 [CP-1 发版中心](https://releasehub.harker.cn/) 进入 CursorRemain，上传同一个外层 ZIP；面板会自动读取 `release.json`、校验资产 SHA-256、写入更新清单并支持回滚历史版本。

@@ -79,6 +79,10 @@ public static class AppUpdate
         }
     }
 
+    /// CP-1 发版中心托管的自动更新清单；客户端优先读取这里，失败时回退 GitHub Releases。
+    public const string Cp1UpdateUrl = "https://cp-1.harker.cn/cursorremain/update.json";
+    public const string Cp1ReleasePageUrl = "https://cp-1.harker.cn/cursorremain/";
+
     public static string OfficialLatestPageUrl =>
         $"https://github.com/{RepoOwner}/{RepoName}/releases/latest";
 

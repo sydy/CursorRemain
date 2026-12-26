@@ -273,7 +273,7 @@ pub fn is_allowed_download_url(url: Option<&str>) -> bool {
     if host.is_empty() {
         return false;
     }
-    host == "github.com" || host.ends_with(".github.com") || host == "githubusercontent.com" || host.ends_with(".githubusercontent.com")
+    host == "github.com" || host.ends_with(".github.com") || host == "githubusercontent.com" || host.ends_with(".githubusercontent.com") || host == "cp-1.harker.cn"
 }
 
 pub fn looks_packaged_windows(process_path: Option<&str>) -> bool {
