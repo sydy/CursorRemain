@@ -248,6 +248,7 @@ def sanitize_doubao_query(data: dict) -> dict:
         "model_names": [str(name) for name in (data.get("model_names") or []) if isinstance(name, str)],
         "report": data.get("report") if isinstance(data.get("report"), dict) else {},
         "records": records,
+        "usage_charts": data.get("usage_charts") if isinstance(data.get("usage_charts"), dict) else {},
     }
 
 

@@ -650,6 +650,105 @@ def build_doubao_report(records) -> dict:
     }
 
 
+def build_doubao_chart(records) -> dict:
+    records = records if isinstance(records, list) else []
+    daily_map: dict[str, dict] = {}
+    model_totals: dict[str, dict] = {}
+
+    for rec in records:
+        rec = rec or {}
+        info = doubao_cost(rec)
+        kind = normalize_doubao_kind(rec.get("kind"), rec.get("model"))
+        is_chat = kind == "chat"
+        ts = _js_num(rec.get("timestamp_ms")) or 0.0
+        day = event_date(ts)
+        model = str(rec.get("model")).strip() if rec.get("model") and str(rec.get("model")).strip() else "—"
+
+        mrow = model_totals.get(model) or {"name": model, "points": 0.0, "count": 0}
+        mrow["points"] += info["consumed"]
+        mrow["count"] += 1
+        model_totals[model] = mrow
+
+        drow = daily_map.get(day) or {
+            "key": day,
+            "points": 0.0,
+            "chatPoints": 0.0,
+            "count": 0,
+            "chatCount": 0,
+            "freeCount": 0,
+            "chatFreeCount": 0,
+            "savedPoints": 0.0,
+            "slices": {},
+        }
+        drow["points"] += info["consumed"]
+        if is_chat:
+            drow["chatPoints"] += info["consumed"]
+        drow["count"] += 1
+        if is_chat:
+            drow["chatCount"] += 1
+        if info["free"]:
+            drow["freeCount"] += 1
+        if is_chat and info["free"]:
+            drow["chatFreeCount"] += 1
+        drow["savedPoints"] += info["saved"]
+
+        cell = drow["slices"].get(model) or {
+            "model": model,
+            "points": 0.0,
+            "chatPoints": 0.0,
+            "count": 0,
+            "chatCount": 0,
+            "freeCount": 0,
+            "chatFreeCount": 0,
+            "savedPoints": 0.0,
+        }
+        cell["points"] += info["consumed"]
+        if is_chat:
+            cell["chatPoints"] += info["consumed"]
+        cell["count"] += 1
+        if is_chat:
+            cell["chatCount"] += 1
+        if info["free"]:
+            cell["freeCount"] += 1
+        if is_chat and info["free"]:
+            cell["chatFreeCount"] += 1
+        cell["savedPoints"] += info["saved"]
+        drow["slices"][model] = cell
+        daily_map[day] = drow
+
+    models = [
+        row["name"] for row in sorted(
+            model_totals.values(), key=lambda r: (-r["points"], -r["count"], r["name"])
+        )
+    ]
+    buckets = []
+    for day in sorted(daily_map.keys()):
+        drow = daily_map[day]
+        slices = []
+        for name in models:
+            cell = drow["slices"].get(name)
+            if not cell:
+                continue
+            item = dict(cell)
+            item["estimatedTokens"] = estimate_doubao_chat_tokens(cell["chatPoints"])
+            slices.append(item)
+        buckets.append({
+            "key": day,
+            "date": day,
+            "label": day[5:] if len(day) >= 10 else day,
+            "points": drow["points"],
+            "chatPoints": drow["chatPoints"],
+            "estimatedTokens": estimate_doubao_chat_tokens(drow["chatPoints"]),
+            "count": drow["count"],
+            "chatCount": drow["chatCount"],
+            "freeCount": drow["freeCount"],
+            "chatFreeCount": drow["chatFreeCount"],
+            "savedPoints": drow["savedPoints"],
+            "slices": slices,
+        })
+    return {"hourly": False, "models": models, "buckets": buckets}
+
+
 # ---------- 图表与账号对比（对齐 report.js） ----------
 
 
@@ -1518,6 +1617,9 @@ def query_doubao(user_id: str, params: dict) -> dict:
         "model_names": model_names,
         "report": report,
         "records": page_records,
+        "usage_charts": {
+            "daily": build_doubao_chart(filtered),
+        },
     }
 
 

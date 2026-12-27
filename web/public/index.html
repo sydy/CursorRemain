@@ -353,14 +353,14 @@
         <div class="meta-line" id="doubao-meta-line"></div>
         <p class="estimate-note" id="doubao-estimate-note"></p>
 
-        <section class="card trend-card" aria-label="豆包每日使用走势">
-          <div class="card-head trend-head">
+        <section class="card trend-card usage-chart-card" aria-label="豆包用量走势">
+          <div class="card-head trend-head usage-chart-head">
             <div class="trend-title-wrap">
-              <h2>每日使用走势</h2>
+              <h2>用量走势</h2>
               <div id="doubao-trend-summary" class="trend-summary"></div>
             </div>
             <div class="trend-actions">
-              <span id="doubao-trend-hint" class="hint">点柱条筛选当日</span>
+              <span id="doubao-trend-hint" class="hint">点柱条筛选当日 · 虚线为日均</span>
               <div class="segmented" id="doubao-trend-metrics" role="group" aria-label="豆包走势指标">
                 <button type="button" class="seg-btn active" data-metric="points" aria-pressed="true">消耗积分</button>
                 <button type="button" class="seg-btn" data-metric="tokens" aria-pressed="false">Token（估）</button>
@@ -368,7 +368,11 @@
               </div>
             </div>
           </div>
-          <div class="trend-body" id="doubao-trend"></div>
+          <div class="usage-chart-toolbar">
+            <div id="doubao-usage-caption" class="usage-chart-caption"></div>
+            <div id="doubao-usage-legend" class="chart-legend" role="group" aria-label="按模型显示或隐藏"></div>
+          </div>
+          <div class="trend-body usage-chart-wrap" id="doubao-trend"></div>
         </section>
 
         <section class="card models-card">

@@ -250,6 +250,97 @@
     };
   }
 
+  /* 豆包按日 × 模型堆叠图：每日按模型汇总积分、估算 Token、次数与免费次数 */
+  function buildDoubaoChart(records) {
+    const list = Array.isArray(records) ? records : [];
+    const dailyMap = new Map();
+    const modelMap = new Map();
+
+    for (let i = 0; i < list.length; i++) {
+      const rec = list[i] || {};
+      const info = doubaoCost(rec);
+      const kind = normalizeDoubaoKind(rec.kind, rec.model);
+      const isChat = kind === "chat";
+      const ts = Number(rec.timestamp_ms) || 0;
+      const day = eventDate(ts);
+      const model = rec.model && String(rec.model).trim() ? String(rec.model).trim() : "—";
+
+      const mrow = modelMap.get(model) || { name: model, points: 0, count: 0 };
+      mrow.points += info.consumed;
+      mrow.count += 1;
+      modelMap.set(model, mrow);
+
+      const drow = dailyMap.get(day) || {
+        key: day,
+        date: day,
+        label: day.length >= 10 ? day.slice(5) : day,
+        points: 0,
+        chatPoints: 0,
+        count: 0,
+        chatCount: 0,
+        freeCount: 0,
+        chatFreeCount: 0,
+        savedPoints: 0,
+        sliceMap: new Map(),
+      };
+      drow.points += info.consumed;
+      if (isChat) drow.chatPoints += info.consumed;
+      drow.count += 1;
+      if (isChat) drow.chatCount += 1;
+      if (info.free) drow.freeCount += 1;
+      if (isChat && info.free) drow.chatFreeCount += 1;
+      drow.savedPoints += info.saved;
+
+      const srow = drow.sliceMap.get(model) || {
+        model,
+        points: 0,
+        chatPoints: 0,
+        count: 0,
+        chatCount: 0,
+        freeCount: 0,
+        chatFreeCount: 0,
+        savedPoints: 0,
+      };
+      srow.points += info.consumed;
+      if (isChat) srow.chatPoints += info.consumed;
+      srow.count += 1;
+      if (isChat) srow.chatCount += 1;
+      if (info.free) srow.freeCount += 1;
+      if (isChat && info.free) srow.chatFreeCount += 1;
+      srow.savedPoints += info.saved;
+      drow.sliceMap.set(model, srow);
+      dailyMap.set(day, drow);
+    }
+
+    const models = Array.from(modelMap.values())
+      .sort((a, b) => b.points - a.points || b.count - a.count || a.name.localeCompare(b.name, "zh-CN"))
+      .map((row) => row.name);
+    const buckets = Array.from(dailyMap.values())
+      .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+      .map((row) => {
+        const slices = models
+          .map((name) => row.sliceMap.get(name))
+          .filter(Boolean)
+          .map((slice) => Object.assign({}, slice, { estimatedTokens: estimateDoubaoChatTokens(slice.chatPoints) }));
+        return {
+          key: row.key,
+          date: row.date,
+          label: row.label,
+          points: row.points,
+          chatPoints: row.chatPoints,
+          estimatedTokens: estimateDoubaoChatTokens(row.chatPoints),
+          count: row.count,
+          chatCount: row.chatCount,
+          freeCount: row.freeCount,
+          chatFreeCount: row.chatFreeCount,
+          savedPoints: row.savedPoints,
+          slices,
+        };
+      });
+    return { hourly: false, models, buckets };
+  }
+
+
   /* 把有数据的日期序列补齐为连续日期（东八区），范围结束日期若晚于今天则截到今天 */
   function fillDailySeries(rows, startDate, endDate, todayDate) {
     const byDate = new Map();
@@ -1081,5 +1172,6 @@
     formatMembershipType,
     chartModelLabel,
     buildUsageChart,
+    buildDoubaoChart,
   };
 });
