@@ -94,6 +94,15 @@ enum FlyoutFormat {
         return String(format: "%.1f", rounded)
     }
 
+    static func preciseLocalDateTime(_ iso: String) -> String? {
+        guard let date = AccountSync.parseIso(iso) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+
     static func cursorPrimaryFact(_ usage: UsageSnapshot) -> (icon: String, text: String)? {
         if usage.showsAmount {
             return ("creditcard", UsageParser.formatSpendRange(used: usage.usedCents, limit: usage.limitCents))
@@ -110,12 +119,13 @@ enum FlyoutFormat {
     static func cursorResetFact(_ usage: UsageSnapshot) -> (icon: String, text: String)? {
         if usage.isXSubscription {
             guard let reset = usage.usageResetAt else { return nil }
-            return ("calendar", "重置 \(StatusText.formatResetDate(reset))")
+            let precise = preciseLocalDateTime(reset) ?? StatusText.formatResetDate(reset, includeTime: true)
+            return ("calendar", "重置 \(precise)")
         }
         guard let end = usage.billingCycleEnd else { return nil }
         return (
             "calendar",
-            "\(StatusText.cycleEndLabel(usage)) \(StatusText.formatResetDate(end, includeTime: usage.billingCycleEndOverridden))"
+            "\(StatusText.cycleEndLabel(usage)) \(preciseLocalDateTime(end) ?? StatusText.formatResetDate(end, includeTime: true))"
         )
     }
 
@@ -992,17 +1002,18 @@ struct FlyoutView: View {
                 Circle()
                     .fill(theme.doubaoAccent)
                     .frame(width: 5, height: 5)
-                Text(doubaoWindowLabel(window))
+                Text(doubaoRowLabel(window))
                     .font(.system(size: 10.8, weight: .semibold))
                     .foregroundStyle(theme.doubaoDetailLabel)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                let caption = doubaoWindowCaption(window)
+                    .minimumScaleFactor(0.85)
+                let caption = doubaoRowCaption(window)
                 if !caption.isEmpty {
                     Text(caption)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 9.8, weight: .medium))
                         .foregroundStyle(theme.doubaoDetailCaption)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 Spacer(minLength: 4)
                 Text(doubaoRemainingText(window))
@@ -1019,6 +1030,24 @@ struct FlyoutView: View {
     private func doubaoWindowLabel(_ window: UsageWindow) -> String {
         guard let count = window.count, count > 1 else { return window.label }
         return "\(window.label)（\(count) 项）"
+    }
+
+    private func doubaoRowLabel(_ window: UsageWindow) -> String {
+        guard let count = window.count, count > 1 else { return window.label }
+        let short = window.label.replacingOccurrences(of: "额度", with: "")
+        return "\(short)（\(count) 项）"
+    }
+
+    private func doubaoRowCaption(_ window: UsageWindow) -> String {
+        if let reset = window.resetAt, !reset.isEmpty, let precise = FlyoutFormat.preciseLocalDateTime(reset) {
+            if window.isCurrentPeriod {
+                return "\(precise) 重置"
+            }
+            if window.key == "incentive" {
+                return precise
+            }
+        }
+        return doubaoWindowCaption(window)
     }
 
     private func doubaoBigValueText(_ window: UsageWindow) -> String {
@@ -1050,16 +1079,16 @@ struct FlyoutView: View {
     }
 
     private func doubaoResetCaption(_ window: UsageWindow) -> String {
+        if let reset = window.resetAt, !reset.isEmpty, let precise = FlyoutFormat.preciseLocalDateTime(reset) {
+            return "\(precise) 重置"
+        }
         let text = UsageParser.doubaoResetText(window)
         return text.isEmpty ? "开始使用后计时" : text
     }
 
     private func doubaoExpiryCaption(_ iso: String) -> String {
-        guard let date = AccountSync.parseIso(iso) else { return "" }
-        let formatter = DateFormatter()
-        let sameYear = Calendar.current.component(.year, from: date) == Calendar.current.component(.year, from: Date())
-        formatter.dateFormat = sameYear ? "M-d" : "yyyy-M-d"
-        return "· \(formatter.string(from: date)) 到期"
+        guard let precise = FlyoutFormat.preciseLocalDateTime(iso) else { return "" }
+        return "· \(precise) 到期"
     }
 
     // MARK: - 底部操作
