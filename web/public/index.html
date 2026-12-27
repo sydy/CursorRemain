@@ -462,50 +462,86 @@
 
   <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal-backdrop" data-close-settings></div>
-    <div class="modal-card card">
-      <div class="modal-head">
-        <h2 id="settings-title">设置</h2>
+    <div class="modal-card settings-card card">
+      <div class="modal-head settings-head">
+        <div class="settings-heading">
+          <span class="settings-head-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="14" cy="18" r="2"/></svg>
+          </span>
+          <div>
+            <h2 id="settings-title">设置</h2>
+            <p class="settings-head-sub">费用分摊、Cursor 账号与云同步账号</p>
+          </div>
+        </div>
         <button id="settings-close" class="btn ghost small" type="button">关闭</button>
       </div>
-      <div class="modal-body">
-        <section class="settings-section">
-          <h3>成本参数</h3>
-          <p class="settings-note">用于账号对比与 Cursor 报表的费用分摊，保存后同步到云端和桌面端。</p>
-          <form id="cost-form" class="settings-form">
-            <label class="settings-field">月费（USD）<input id="cost-monthly" type="number" min="0" step="0.01" inputmode="decimal" required></label>
-            <label class="settings-field">美元汇率<input id="cost-rate" type="number" min="0.1" step="0.0001" inputmode="decimal" required></label>
-            <button class="btn primary" type="submit">保存成本参数</button>
-          </form>
-          <div id="cost-feedback" class="settings-feedback hidden" role="status"></div>
-        </section>
-        <section class="settings-section">
-          <h3>账号管理</h3>
-          <p class="settings-note">可修改账号名称、实际月费（0 表示按套餐月费估算）、默认账号，或从云端移除账号。</p>
-          <div id="accounts-manage" class="accounts-manage"></div>
-          <div id="accounts-feedback" class="settings-feedback hidden" role="status"></div>
-        </section>
-        <section class="settings-section">
-          <h3>云账号</h3>
-          <p class="settings-note" id="cloud-email-note"></p>
-          <form id="password-form" class="settings-form">
-            <label class="settings-field">原密码<input id="pw-old" type="password" autocomplete="current-password" required></label>
-            <label class="settings-field">新密码<input id="pw-new" type="password" autocomplete="new-password" minlength="8" required></label>
-            <button class="btn" type="submit">修改登录密码</button>
-          </form>
-          <div id="password-feedback" class="settings-feedback hidden" role="status"></div>
-          <div class="danger-zone">
-            <button id="cloud-delete-btn" class="btn danger small" type="button">注销云账号…</button>
-            <span class="settings-note">会清空该云账号的全部同步数据，不可恢复。</span>
-          </div>
-          <div id="cloud-delete-box" class="cloud-delete-box hidden">
-            <label class="settings-field">输入登录密码确认注销<input id="cloud-delete-password" type="password" autocomplete="current-password"></label>
-            <div class="settings-actions">
-              <button id="cloud-delete-cancel" class="btn ghost small" type="button">取消</button>
-              <button id="cloud-delete-confirm" class="btn danger small" type="button">确认注销</button>
+      <div class="modal-body settings-body">
+        <div class="settings-col settings-col-main">
+          <section class="settings-panel">
+            <div class="settings-panel-head">
+              <span class="settings-panel-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M14.6 9.3c-.55-.75-1.5-1.1-2.6-1.1-1.45 0-2.45.65-2.45 1.65 0 2.2 5.05 1.1 5.05 3.35 0 1.05-1.05 1.75-2.6 1.75-1.2 0-2.2-.4-2.8-1.2M12 7v10"/></svg>
+              </span>
+              <div>
+                <h3>成本参数</h3>
+                <p class="settings-note">用于账号对比与 Cursor 报表的费用分摊，保存后同步到云端和桌面端。</p>
+              </div>
             </div>
-            <div id="cloud-delete-feedback" class="settings-feedback hidden" role="status"></div>
-          </div>
-        </section>
+            <form id="cost-form" class="settings-form cost-form">
+              <label class="settings-field"><span class="settings-field-label">月费（USD）</span><span class="settings-input-wrap"><span class="settings-input-prefix" aria-hidden="true">$</span><input id="cost-monthly" class="has-prefix" type="number" min="0" step="0.01" inputmode="decimal" required></span></label>
+              <label class="settings-field"><span class="settings-field-label">美元汇率</span><span class="settings-input-wrap"><span class="settings-input-prefix" aria-hidden="true">¥</span><input id="cost-rate" class="has-prefix" type="number" min="0.1" step="0.0001" inputmode="decimal" required></span></label>
+              <button class="btn primary" type="submit">保存成本参数</button>
+            </form>
+            <div id="cost-feedback" class="settings-feedback hidden" role="status"></div>
+          </section>
+          <section class="settings-panel settings-panel-accounts">
+            <div class="settings-panel-head">
+              <span class="settings-panel-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.8 19c.5-3 2.6-4.6 5.2-4.6s4.7 1.6 5.2 4.6"/><path d="M16 5.5a3 3 0 0 1 0 5.4M17.6 14.6c1.5.5 2.4 1.8 2.7 3.8"/></svg>
+              </span>
+              <div>
+                <h3>账号管理</h3>
+                <p class="settings-note">修改账号名称、实际月费（0 表示按套餐）与默认账号，或从云端移除账号。</p>
+              </div>
+            </div>
+            <div id="accounts-manage" class="accounts-manage"></div>
+            <div id="accounts-feedback" class="settings-feedback hidden" role="status"></div>
+          </section>
+        </div>
+        <aside class="settings-col settings-col-side">
+          <section class="settings-panel settings-panel-cloud">
+            <div class="settings-panel-head">
+              <span class="settings-panel-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.2 18.5h10.1a4.1 4.1 0 0 0 .55-8.16A6 6 0 0 0 6.25 9.4a4.7 4.7 0 0 0 .95 9.1Z"/></svg>
+              </span>
+              <div>
+                <h3>云账号</h3>
+                <p class="settings-note cloud-email-note" id="cloud-email-note"></p>
+              </div>
+            </div>
+            <form id="password-form" class="settings-form password-form">
+              <label class="settings-field"><span class="settings-field-label">原密码</span><input id="pw-old" type="password" autocomplete="current-password" required></label>
+              <label class="settings-field"><span class="settings-field-label">新密码</span><input id="pw-new" type="password" autocomplete="new-password" minlength="8" placeholder="至少 8 位" required></label>
+              <button class="btn primary password-submit" type="submit">修改登录密码</button>
+            </form>
+            <div id="password-feedback" class="settings-feedback hidden" role="status"></div>
+            <div class="danger-zone">
+              <div class="danger-copy">
+                <strong>注销云账号</strong>
+                <span class="settings-note">会清空该云账号的全部同步数据，不可恢复。</span>
+              </div>
+              <button id="cloud-delete-btn" class="btn danger small" type="button">注销云账号…</button>
+            </div>
+            <div id="cloud-delete-box" class="cloud-delete-box hidden">
+              <label class="settings-field"><span class="settings-field-label">输入登录密码确认注销</span><input id="cloud-delete-password" type="password" autocomplete="current-password"></label>
+              <div class="settings-actions">
+                <button id="cloud-delete-cancel" class="btn ghost small" type="button">取消</button>
+                <button id="cloud-delete-confirm" class="btn danger small" type="button">确认注销</button>
+              </div>
+              <div id="cloud-delete-feedback" class="settings-feedback hidden" role="status"></div>
+            </div>
+          </section>
+        </aside>
       </div>
     </div>
   </div>

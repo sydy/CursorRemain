@@ -1464,22 +1464,29 @@
         el.accountsManage.innerHTML = state.accounts.map((acc) => {
           const active = acc.id === state.activeAccountId;
           const actual = acc.actual_cny === undefined || acc.actual_cny === null ? 0 : acc.actual_cny;
+          const displayName = acc.label || compactAccountId(acc.id);
+          const initial = String(displayName).trim().slice(0, 1).toUpperCase() || "A";
           return (
-            `<div class="account-manage-row" data-account-id="${escapeHtml(acc.id)}">` +
-              '<div class="account-manage-head">' +
-                `<strong>${escapeHtml(acc.label || compactAccountId(acc.id))}</strong>` +
-                `<span class="quota-badge">${escapeHtml(R.formatMembershipType(acc.membership_type))}</span>` +
-                (active ? '<span class="quota-badge active">当前默认</span>' : "") +
-                `<span class="account-manage-id">${escapeHtml(acc.id)}</span>` +
+            `<div class="account-manage-row${active ? " is-active" : ""}" data-account-id="${escapeHtml(acc.id)}">` +
+              '<div class="account-manage-top">' +
+                `<span class="account-avatar" aria-hidden="true">${escapeHtml(initial)}</span>` +
+                '<div class="account-manage-title">' +
+                  '<div class="account-title-line">' +
+                    `<strong>${escapeHtml(displayName)}</strong>` +
+                    `<span class="quota-badge">${escapeHtml(R.formatMembershipType(acc.membership_type))}</span>` +
+                    (active ? '<span class="quota-badge active">当前默认</span>' : "") +
+                  "</div>" +
+                  `<span class="account-manage-id" title="${escapeHtml(acc.id)}">${escapeHtml(acc.id)}</span>` +
+                "</div>" +
+                '<div class="account-manage-top-actions">' +
+                  (active ? "" : '<button type="button" class="btn small ghost" data-action="make-active">设为默认</button>') +
+                  '<button type="button" class="btn small ghost danger-text" data-action="delete-account">从云端移除</button>' +
+                "</div>" +
               "</div>" +
               '<div class="account-manage-fields">' +
-                `<label class="settings-field">账号名称<input data-field="label" type="text" maxlength="40" value="${escapeHtml(acc.label || "")}"></label>` +
-                `<label class="settings-field">实际月费（元，0=按套餐）<input data-field="actual" type="number" min="0" step="0.01" inputmode="decimal" value="${escapeHtml(actual)}"></label>` +
-              "</div>" +
-              '<div class="account-manage-actions">' +
-                '<button type="button" class="btn small" data-action="save-account">保存</button>' +
-                (active ? "" : '<button type="button" class="btn small" data-action="make-active">设为默认</button>') +
-                '<button type="button" class="btn small danger" data-action="delete-account">从云端移除</button>' +
+                `<label class="settings-field"><span class="settings-field-label">账号名称</span><input data-field="label" type="text" maxlength="40" value="${escapeHtml(acc.label || "")}"></label>` +
+                `<label class="settings-field settings-field-fee"><span class="settings-field-label">实际月费（元）</span><input data-field="actual" type="number" min="0" step="0.01" inputmode="decimal" value="${escapeHtml(actual)}" title="0 表示按套餐月费估算"></label>` +
+                '<button type="button" class="btn small primary" data-action="save-account">保存</button>' +
               "</div>" +
             "</div>"
           );
