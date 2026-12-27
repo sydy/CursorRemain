@@ -3749,8 +3749,8 @@
       { key: "model", label: "模型", cls: "" },
       { key: "title", label: "内容", cls: "" },
       { key: "source", label: "额度来源", cls: "" },
-      { key: "cost", label: "消耗积分", cls: "num" },
       { key: "tokens", label: "≈ Token（估）", cls: "num" },
+      { key: "cost", label: "消耗积分", cls: "num" },
     ].filter(Boolean);
     el.doubaoHead.innerHTML =
       "<tr>" +
@@ -3798,12 +3798,12 @@
         const original = Number(rec.points) + Number(rec.saved_points);
         costHtml += `<span class="doubao-cell-sub">原价 ${escapeHtml(R.formatPoints(original))} 积分</span>`;
       }
-      cells.push(`<td class="num doubao-cost-cell">${costHtml}</td>`);
       const estimated = doubaoRecordEstimatedTokens(rec);
       const tokenTitle = estimated > 0
         ? `按模型倍率估算（原价 ${R.formatPoints(doubaoRecordListPoints(rec))} 积分，约 ${estimated.toLocaleString("en-US")} Token）`
         : (kind !== "chat" ? "图片/视频生成不参与 Token 估算" : "未匹配到模型倍率或不参与 Token 估算");
       cells.push(`<td class="num doubao-token-cell" title="${escapeHtml(tokenTitle)}">${estimated > 0 ? escapeHtml(R.formatTokenCount(estimated)) : "—"}</td>`);
+      cells.push(`<td class="num doubao-cost-cell">${costHtml}</td>`);
       return `<tr>${cells.join("")}</tr>`;
     }).join("");
     renderDoubaoPager(data);
@@ -3878,8 +3878,8 @@
       { key: "model", label: "模型", cls: "" },
       { key: "title", label: "内容", cls: "" },
       { key: "source", label: "额度来源", cls: "" },
-      { key: "cost", label: "消耗积分", cls: "num" },
       { key: "tokens", label: "≈ Token（估）", cls: "num" },
+      { key: "cost", label: "消耗积分", cls: "num" },
     ].filter(Boolean);
 
     el.doubaoHead.innerHTML =
@@ -3927,12 +3927,12 @@
         const original = Number(rec.points) + Number(rec.saved_points);
         costHtml += `<span class="doubao-cell-sub">原价 ${escapeHtml(R.formatPoints(original))} 积分</span>`;
       }
-      cells.push(`<td class="num doubao-cost-cell">${costHtml}</td>`);
       const estimated = doubaoRecordEstimatedTokens(rec);
       const tokenTitle = estimated > 0
         ? `按模型倍率估算（原价 ${R.formatPoints(doubaoRecordListPoints(rec))} 积分，约 ${estimated.toLocaleString("en-US")} Token）`
         : (kind !== "chat" ? "图片/视频生成不参与 Token 估算" : "未匹配到模型倍率或不参与 Token 估算");
       cells.push(`<td class="num doubao-token-cell" title="${escapeHtml(tokenTitle)}">${estimated > 0 ? escapeHtml(R.formatTokenCount(estimated)) : "—"}</td>`);
+      cells.push(`<td class="num doubao-cost-cell">${costHtml}</td>`);
       return `<tr>${cells.join("")}</tr>`;
     }).join("");
   }
