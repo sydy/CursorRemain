@@ -299,7 +299,7 @@ public static class AccountSync
         return email.Length == 0 || !label.Equals(email, StringComparison.OrdinalIgnoreCase);
     }
 
-    static List<HistoryPoint> MergeHistory(IEnumerable<HistoryPoint>? left, IEnumerable<HistoryPoint>? right)
+    internal static List<HistoryPoint> MergeHistory(IEnumerable<HistoryPoint>? left, IEnumerable<HistoryPoint>? right)
     {
         var best = new Dictionary<long, HistoryPoint>();
         foreach (var src in (left ?? []).Concat(right ?? []))
@@ -675,6 +675,23 @@ public static class AccountSync
         }),
     };
 
+    internal static List<object> UsagePayload(IEnumerable<SyncUsage> rows) =>
+        rows.Select(u => (object)new
+        {
+            account_id = u.AccountId,
+            history = u.History.Select(h => new { ts = h.Ts, remaining = h.Remaining, auto = h.Auto, api = h.Api }),
+            events = u.Events.Select(EventJson),
+            team_events = u.TeamEvents.Select(EventJson),
+        }).ToList();
+
+    internal static List<object> DoubaoUsagePayload(IEnumerable<SyncDoubaoUsage> rows) =>
+        rows.Select(u => (object)new
+        {
+            account_id = u.AccountId,
+            label = u.Label,
+            records = u.Records.Select(r => r.ToDict()),
+        }).ToList();
+
     static object EventJson(UsageEvent ev) => new
     {
         id = ev.Id, timestamp_ms = ev.TimestampMs, model = ev.Model, kind = ev.Kind,
@@ -705,7 +722,7 @@ public static class AccountSync
         return snap;
     }
 
-    public static bool ApplySnapshotToConfig(AppConfig cfg, SyncSnapshot snap, string? directory = null)
+    public static bool ApplySnapshotToConfig(AppConfig cfg, SyncSnapshot snap, string? directory = null, bool writeUsageFiles = true)
     {
         string Before() => string.Join("|", cfg.Accounts.Select(a =>
             $"{a.Id}\n{a.Token}\n{a.Label}\n{a.LabelUpdatedAt}\n{a.Email}\n{a.Password}\n{a.MembershipType}\n{a.AccountKind}\n{a.TempStartAt}\n{a.TempValidDays}\n{a.TempValidHours}\n{a.ActualCny}\n{a.Channel}\n{a.SyncUpdatedAt}\n{a.LastRemaining}\n{a.UsageUpdatedAt}\n{a.BillingCycleStart}\n{a.BillingCycleEnd}"));
@@ -765,9 +782,9 @@ public static class AccountSync
         else cfg.ActiveAccountId = merged.Count > 0 ? merged[0].Id : "";
         ApplySettings(cfg, snap.Settings);
         cfg.ActiveAccountUpdatedAt = snap.ActiveAccountUpdatedAt ?? "";
-        var usageChanged = ApplyUsageToFiles(snap.Usage, ids, directory);
+        var usageChanged = writeUsageFiles && ApplyUsageToFiles(snap.Usage, ids, directory);
         var doubaoIds = cfg.DoubaoAccounts.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-        var doubaoChanged = DoubaoUsageStore.ApplyToFiles(snap.DoubaoUsage, doubaoIds, directory);
+        var doubaoChanged = writeUsageFiles && DoubaoUsageStore.ApplyToFiles(snap.DoubaoUsage, doubaoIds, directory);
         ApplyDoubaoAccounts(snap.DoubaoAccounts, cfg);
         cfg.SyncLegacyFields();
         return before != Before() || beforeSettings != SettingsIdentity(SnapshotSettings(cfg)) || usageChanged || doubaoChanged;

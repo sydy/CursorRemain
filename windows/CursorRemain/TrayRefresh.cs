@@ -10,6 +10,7 @@ sealed partial class TrayContext
         {
             try
             {
+                await RefreshCollectorLeaseAsync();
                 await RefreshAll();
                 _ = TryReconcileAsync(save: true);
                 TrimProcessMemory();
@@ -37,7 +38,7 @@ sealed partial class TrayContext
     }
 
     /// <summary>FallbackToken: 首选凭证 401 时的备用凭证（网页会话失效就退回 session token，反之亦然）。</summary>
-    sealed record RefreshTarget(string Id, string Token, string Provider, bool TokenDecryptFailed, string FallbackToken = "", bool IncludeDoubaoUsage = false);
+    sealed record RefreshTarget(string Id, string Token, string Provider, bool TokenDecryptFailed, string FallbackToken = "", bool IncludeDoubaoUsage = false, string Label = "");
     sealed record RefreshOutcome(string Id, string Provider, UsageSnapshot? Snap, string? Error, bool AuthError, string Stamp,
         bool DoubaoUsageAttempted = false, bool DoubaoUsageOk = false);
 
@@ -54,20 +55,27 @@ sealed partial class TrayContext
     string? _doubaoError;
     string? _doubaoUpdated;
     string? _doubaoOutcomeId;
+    bool _collectorPrimary = true;
+    string _collectorNote = "";
+    readonly Dictionary<string, DateTimeOffset> _cursorEventsNextFetch = new(StringComparer.Ordinal);
+    static readonly TimeSpan CursorEventsInterval = TimeSpan.FromMinutes(30);
+    bool ShouldCollectDetails => !_config.CloudLoggedIn || !_config.SyncEnabled || _collectorPrimary;
+    public string CollectorStatusText => !_config.CloudLoggedIn || !_config.SyncEnabled ? "未登录云同步，本机暂存" : (_collectorPrimary ? "本机正在采集" : (_collectorNote.Length > 0 ? _collectorNote + "（本机待命）" : "其他设备正在采集（本机待命）"));
 
     async Task RefreshAll()
     {
         var generation = Interlocked.Increment(ref _refreshGeneration);
         var forced = _refreshNow;
+        var collect = ShouldCollectDetails;
         var allTargets = _config.Accounts
             .Select(a =>
             {
                 // Cursor 账号优先用网页会话查额度：客户端重新登录会轮换 session token，
                 // 网页 Cookie 还能继续用，不会因为一次重新登录就把明细打空。
                 var hasWeb = a.Provider == AccountProvider.Cursor && !string.IsNullOrWhiteSpace(a.WebToken);
-                var includeDoubaoUsage = a.Provider == AccountProvider.Doubao
+                var includeDoubaoUsage = collect && a.Provider == AccountProvider.Doubao
                     && (forced || DoubaoFetchAllowed(_doubaoDetailsNextFetch, a.Id));
-                return new RefreshTarget(a.Id, hasWeb ? a.WebToken : a.Token, a.Provider, a.TokenDecryptFailed, hasWeb ? a.Token : "", includeDoubaoUsage);
+                return new RefreshTarget(a.Id, hasWeb ? a.WebToken : a.Token, a.Provider, a.TokenDecryptFailed, hasWeb ? a.Token : "", includeDoubaoUsage, a.DisplayLabel);
             })
             .ToList();
         if (allTargets.Count == 0)
@@ -221,6 +229,7 @@ sealed partial class TrayContext
         if (doubao is not null) ApplyDoubaoOutcome(doubao);
         else if (cfg.ActiveDoubaoAccount is null) { _doubaoUsage = null; _doubaoError = null; _doubaoUpdated = null; }
         UpdateUi();
+        if (collect) await SyncCursorEventsAsync(outcomes);
         OnUi(() =>
         {
             foreach (var n in notices)
@@ -294,7 +303,7 @@ sealed partial class TrayContext
             try
             {
                 var snap = await _doubaoClient.FetchQuota(acc.Token, 20);
-                UsageHistory.Append(snap.RemainingPercent, snap.AutoPercentUsed, snap.ApiPercentUsed, accountId: acc.Id);
+                if (ShouldCollectDetails) RecordHistorySnapshot(snap, acc.Id);
                 var detailsAttempted = false;
                 var detailsOk = false;
                 if (acc.IncludeDoubaoUsage)
@@ -302,7 +311,7 @@ sealed partial class TrayContext
                     detailsAttempted = true;
                     try
                     {
-                        var details = await _doubaoClient.FetchUsageDetails(acc.Token, acc.Id, 20);
+                        var details = await _doubaoClient.FetchUsageDetails(acc.Token, acc.Id, 20, label: acc.Label);
                         detailsOk = details.Error is null && !details.AuthError;
                         if (!detailsOk)
                             CrashLog.Write(new Exception($"豆包使用明细刷新失败（{acc.Id}）：{details.Error ?? "登录状态失效"}"));
@@ -333,7 +342,7 @@ sealed partial class TrayContext
             try
             {
                 var snap = await _client.FetchUsageSummary(candidate, 20);
-                UsageHistory.Append(snap.RemainingPercent, snap.AutoPercentUsed, snap.ApiPercentUsed, accountId: acc.Id);
+                if (ShouldCollectDetails) RecordHistorySnapshot(snap, acc.Id);
                 return new RefreshOutcome(acc.Id, acc.Provider, snap, null, false, stamp);
             }
             catch (CursorApiException err)
@@ -349,4 +358,136 @@ sealed partial class TrayContext
         }
         return new RefreshOutcome(acc.Id, acc.Provider, null, lastError?.Message ?? "刷新失败", lastError?.IsAuthError ?? false, stamp);
     }
+    static void RecordHistorySnapshot(UsageSnapshot snap, string accountId)
+    {
+        var point = new HistoryPoint(
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0,
+            Math.Round(snap.RemainingPercent, 2, MidpointRounding.AwayFromZero),
+            snap.AutoPercentUsed is { } auto ? Math.Round(auto, 2, MidpointRounding.AwayFromZero) : null,
+            snap.ApiPercentUsed is { } api ? Math.Round(api, 2, MidpointRounding.AwayFromZero) : null);
+        CloudUsageCache.RecordHistory(accountId, point);
+    }
+
+    async Task CollectorLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await RefreshCollectorLeaseAsync();
+                await Task.Delay(TimeSpan.FromSeconds(40), ct);
+            }
+            catch (OperationCanceledException) { break; }
+            catch (Exception ex) { CrashLog.Write(ex); }
+        }
+    }
+
+    async Task RefreshCollectorLeaseAsync()
+    {
+        if (!_config.CloudLoggedIn || !_config.SyncEnabled)
+        {
+            _collectorPrimary = true;
+            _collectorNote = "";
+            return;
+        }
+        var snapshot = _config;
+        var beforeAccess = snapshot.CloudAccessToken;
+        var beforeRefresh = snapshot.CloudRefreshToken;
+        var lease = await CloudSync.ClaimCollectorAsync(snapshot);
+        if (!string.IsNullOrEmpty(snapshot.CloudAccessToken) && snapshot.CloudAccessToken != beforeAccess
+            || !string.IsNullOrEmpty(snapshot.CloudRefreshToken) && snapshot.CloudRefreshToken != beforeRefresh)
+        {
+            try
+            {
+                var access = snapshot.CloudAccessToken;
+                var refresh = snapshot.CloudRefreshToken;
+                ConfigStore.Update(live =>
+                {
+                    live.CloudAccessToken = access;
+                    live.CloudRefreshToken = refresh;
+                });
+            }
+            catch (Exception ex) { CrashLog.Write(ex); }
+        }
+        if (beforeAccess.Length > 0 && !snapshot.CloudLoggedIn)
+        {
+            _collectorPrimary = true;
+            _collectorNote = "登录已过期，请重新登录";
+            CloudSync.ClearSession(_config);
+            try { ConfigStore.Save(_config); } catch (Exception ex) { CrashLog.Write(ex); }
+            OnUi(() =>
+            {
+                _settings?.RefreshCloudUi();
+                UpdateUi();
+            });
+            return;
+        }
+        var became = _collectorPrimary != lease.Acquired;
+        _collectorPrimary = lease.Acquired;
+        _collectorNote = lease.Acquired ? "" : lease.Message;
+        if (became)
+        {
+            RequestRefresh();
+            OnUi(() =>
+            {
+                _settings?.RefreshCloudUi();
+                if (_settings is { IsDisposed: false }) _settings.RefreshCollectorUi();
+            });
+        }
+    }
+
+    async Task SyncCursorEventsAsync(List<RefreshOutcome> outcomes)
+    {
+        if (!ShouldCollectDetails) return;
+        var now = DateTimeOffset.UtcNow;
+        var nowMs = now.ToUnixTimeMilliseconds();
+        foreach (var acc in _config.CursorAccounts.ToList())
+        {
+            if (UsageParser.IsXMembership(acc.MembershipType)) continue;
+            if (_cursorEventsNextFetch.TryGetValue(acc.Id, out var due) && now < due) continue;
+            _cursorEventsNextFetch[acc.Id] = now + CursorEventsInterval;
+            var token = (acc.Token ?? "").Trim();
+            if (token.Length == 0) continue;
+            var snap = outcomes.FirstOrDefault(o => o.Id == acc.Id)?.Snap;
+            var existing = CloudUsageCache.Events(acc.Id, false);
+            var watermark = existing.Count > 0 ? existing.Max(e => e.TimestampMs) : 0L;
+            var window = UsageEvents.ResolveSyncWindow(
+                snap?.BillingCycleStart,
+                snap?.BillingCycleEnd,
+                snap?.BillingCycleEndOverridden == true,
+                snap?.ApiBillingCycleEnd,
+                nowMs,
+                watermark);
+            var teamId = snap is null ? -1 : UsageParser.TeamId(snap.Raw);
+            int? userId = null;
+            var uid = snap is null ? -1 : UsageParser.UserId(snap.Raw);
+            if (uid <= 0)
+            {
+                uid = existing
+                    .Select(e => int.TryParse(e.OwningUser, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0)
+                    .Where(n => n > 0)
+                    .GroupBy(n => n)
+                    .OrderByDescending(g => g.Count())
+                    .Select(g => g.Key)
+                    .FirstOrDefault();
+            }
+            if (uid > 0) userId = uid;
+            try
+            {
+                var fetched = await _client.FetchUsageEvents(
+                    token,
+                    window.StartMs,
+                    window.EndMs,
+                    teamId > 0 ? teamId : null,
+                    userId,
+                    window.StopAtMs,
+                    ct: _cts.Token);
+                var cutoff = nowMs - UsageEvents.RetentionDays * 86_400_000L;
+                CloudUsageCache.RecordEvents(acc.Id, false, fetched.events, userId, cutoff);
+            }
+            catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+            catch (Exception ex) { CrashLog.Write(ex); }
+        }
+    }
+
 }

@@ -59,6 +59,8 @@ sealed class SettingsForm : Form
     // 状态从「分组小标题 + 单独一行」改成正经的一行（标签在左、值贴右），
     // 跟上面「账号 / 操作」同一套行节奏，左边不再是空的。
     readonly Label _syncStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = Padding.Empty };
+    readonly Label _collectorStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = Padding.Empty };
+    readonly Func<string>? _collectorStatusText;
     readonly HintDot _syncInfo = UiChrome.Hint(
         "默认同步方式是服务器保存明细。",
         "「服务器保存明细」把账号、设置和用量存在同步服务器上，登录密码重置后数据仍在；Token 和账号密码对服务器可见。「本机加密信封」沿用原来的端到端加密，需要至少 16 位数据加密口令，服务器只存密文。两台设备要用同一种方式。");
@@ -176,9 +178,9 @@ sealed class SettingsForm : Form
     bool _loading;
     bool _fitting;
 
-    public SettingsForm(AppConfig cfg, Action<AppConfig, bool> onSaved, Func<string?, Task<ImportResult>> import, bool startImport, Func<bool, Task<string>> checkUpdate, Action requestRefresh, Action<string, string> testNotify, Func<DateTimeOffset?>? doubaoNextFetch = null)
+    public SettingsForm(AppConfig cfg, Action<AppConfig, bool> onSaved, Func<string?, Task<ImportResult>> import, bool startImport, Func<bool, Task<string>> checkUpdate, Action requestRefresh, Action<string, string> testNotify, Func<DateTimeOffset?>? doubaoNextFetch = null, Func<string>? collectorStatusText = null)
     {
-        _cfg = cfg; _onSaved = onSaved; _import = import; _checkUpdateAction = checkUpdate; _requestRefresh = requestRefresh; _testNotify = testNotify; _doubaoNextFetch = doubaoNextFetch;
+        _cfg = cfg; _onSaved = onSaved; _import = import; _checkUpdateAction = checkUpdate; _requestRefresh = requestRefresh; _testNotify = testNotify; _doubaoNextFetch = doubaoNextFetch; _collectorStatusText = collectorStatusText;
         SuspendLayout();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
@@ -309,7 +311,8 @@ sealed class SettingsForm : Form
                 UiChrome.Hint("注册、找回密码、修改密码、注销账号和云端数据管理请到 remain.harker.cn 登录后操作。",
                     "注册、找回密码、修改密码、注销账号和云端数据管理请到 remain.harker.cn 登录后操作。")),
             _syncStatusDivider,
-            FieldRow("状态", _syncStatus)));
+            FieldRow("状态", _syncStatus),
+            FieldRow("明细采集", _collectorStatus)));
         var cancel = ActionButton("取消");
         var apply = ActionButton("应用");
         var save = ActionButton("保存", UiButtonKind.Primary);
@@ -1013,6 +1016,12 @@ sealed class SettingsForm : Form
         LoadFrom(_cfg);
     }
 
+    public void RefreshCollectorUi()
+    {
+        if (IsDisposed) return;
+        _collectorStatus.Text = _collectorStatusText?.Invoke() ?? "";
+    }
+
     public void FocusToken()
     {
         _tabs.SelectedIndex = 0;
@@ -1435,6 +1444,7 @@ sealed class SettingsForm : Form
             _cloudLogout.Visible = cfg.CloudLoggedIn;
             _syncNow.Visible = cfg.CloudLoggedIn;
             _syncStatus.Text = SyncStatusText(cfg);
+            _collectorStatus.Text = _collectorStatusText?.Invoke() ?? "";
             WriteKindFrom(cfg.ActiveAccount);
             UpdateAccountButtons();
         }

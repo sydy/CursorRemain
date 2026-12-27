@@ -84,7 +84,7 @@ public static class UsageHistory
             + ",\"account_id\":" + escaped + "}";
     }
 
-    static HistoryPoint? ParseLine(string line)
+    public static HistoryPoint? ParseLine(string line)
     {
         try
         {

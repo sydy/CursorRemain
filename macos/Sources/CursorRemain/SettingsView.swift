@@ -618,6 +618,13 @@ struct SettingsRootView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
                 }
+                SettingsRowDivider()
+                SettingsRow("明细采集") {
+                    Text(store.collectorStatusText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                }
             }
         }
     }

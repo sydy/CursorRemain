@@ -698,6 +698,27 @@ public enum AccountSync {
         snapshotFromRust(RustCore.object("merge_sync_snapshots", ["local": snapshotPayload(local), "remote": snapshotPayload(remote)]))
     }
 
+    static func usagePayload(_ rows: [SyncUsage]) -> [[String: Any]] {
+        rows.map { row in
+            [
+                "account_id": row.accountId,
+                "history": row.history.map { ["ts": $0.ts, "remaining": $0.remaining, "auto": $0.auto as Any, "api": $0.api as Any] },
+                "events": row.events.map(eventPayload),
+                "team_events": row.teamEvents.map(eventPayload),
+            ]
+        }
+    }
+
+    static func doubaoUsagePayload(_ rows: [SyncDoubaoUsage]) -> [[String: Any]] {
+        rows.map { row in
+            [
+                "account_id": row.accountId,
+                "label": row.label,
+                "records": row.records.map(\.dict),
+            ]
+        }
+    }
+
     static func snapshotPayload(_ snap: SyncSnapshot) -> [String: Any] {
         [
             "updated_at": snap.updatedAt,
@@ -729,21 +750,8 @@ public enum AccountSync {
                     "field_updated_at": settings.fieldUpdatedAt,
                 ] as [String: Any]
             } as Any,
-            "usage": snap.usage?.map { row in
-                [
-                    "account_id": row.accountId,
-                    "history": row.history.map { ["ts": $0.ts, "remaining": $0.remaining, "auto": $0.auto as Any, "api": $0.api as Any] },
-                    "events": row.events.map(eventPayload),
-                    "team_events": row.teamEvents.map(eventPayload),
-                ]
-            } as Any,
-            "doubao_usage": snap.doubaoUsage?.map { row in
-                [
-                    "account_id": row.accountId,
-                    "label": row.label,
-                    "records": row.records.map(\.dict),
-                ]
-            } as Any,
+            "usage": snap.usage.map(usagePayload) as Any,
+            "doubao_usage": snap.doubaoUsage.map(doubaoUsagePayload) as Any,
             "doubao_accounts": snap.doubaoAccounts?.map { row in
                 [
                     "id": row.id,
@@ -790,7 +798,7 @@ public enum AccountSync {
     }
 
     @discardableResult
-    public static func applySnapshotToConfig(_ cfg: inout AppConfig, _ snap: SyncSnapshot, directory: URL? = nil) -> Bool {
+    public static func applySnapshotToConfig(_ cfg: inout AppConfig, _ snap: SyncSnapshot, directory: URL? = nil, writeUsageFiles: Bool = true) -> Bool {
         let before = cfg.accounts.map { "\($0.id)\n\($0.token)\n\($0.label)\n\($0.labelUpdatedAt)\n\($0.email)\n\($0.password)\n\($0.membershipType)\n\($0.accountKind)\n\($0.tempStartAt)\n\($0.tempValidDays)\n\($0.tempValidHours)\n\($0.actualCny)\n\($0.channel)\n\($0.syncUpdatedAt)\n\($0.lastRemaining ?? -1)\n\($0.usageUpdatedAt)\n\($0.billingCycleStart)\n\($0.billingCycleEnd)" }.joined(separator: "|")
         let beforeSettings = settingsIdentity(snapshotSettings(cfg))
         var existing: [String: Account] = [:]
@@ -845,9 +853,9 @@ public enum AccountSync {
         else { cfg.activeAccountId = merged.first?.id ?? "" }
         applySettings(&cfg, snap.settings)
         cfg.activeAccountUpdatedAt = snap.activeAccountUpdatedAt
-        let usageChanged = applyUsageToFiles(snap.usage, keepIds: ids, directory: directory)
+        let usageChanged = writeUsageFiles ? applyUsageToFiles(snap.usage, keepIds: ids, directory: directory) : false
         let doubaoIds = Set(cfg.accounts.filter(\.isDoubao).map(\.id))
-        let doubaoChanged = DoubaoUsageStore.applyToFiles(snap.doubaoUsage, knownIds: doubaoIds, directory: directory)
+        let doubaoChanged = writeUsageFiles ? DoubaoUsageStore.applyToFiles(snap.doubaoUsage, knownIds: doubaoIds, directory: directory) : false
         applyDoubaoAccounts(snap.doubaoAccounts, to: &cfg)
         cfg.syncLegacyFields()
         let after = cfg.accounts.map { "\($0.id)\n\($0.token)\n\($0.label)\n\($0.labelUpdatedAt)\n\($0.email)\n\($0.password)\n\($0.membershipType)\n\($0.accountKind)\n\($0.tempStartAt)\n\($0.tempValidDays)\n\($0.tempValidHours)\n\($0.actualCny)\n\($0.channel)\n\($0.syncUpdatedAt)\n\($0.lastRemaining ?? -1)\n\($0.usageUpdatedAt)\n\($0.billingCycleStart)\n\($0.billingCycleEnd)" }.joined(separator: "|")
@@ -888,7 +896,7 @@ public enum AccountSync {
         // 账号/设置做一次轻量合并即可；用量文件在同步阶段已经写入，没必要在主线程再读一遍
         // 十几 MB 的 JSONL 并重新跑一次完整快照。
         let combined = mergeSnapshots(snapshotConfigOnly(live), snapshotConfigOnly(reconciled))
-        _ = applySnapshotToConfig(&live, combined)
+        _ = applySnapshotToConfig(&live, combined, writeUsageFiles: false)
         live.syncLastAt = reconciled.syncLastAt
         live.syncLastError = reconciled.syncLastError
         live.cloudRevision = reconciled.cloudRevision

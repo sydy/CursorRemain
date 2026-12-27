@@ -28,6 +28,7 @@ public enum CloudSync {
         cfg.syncSecret = ""
         cfg.cloudRevision = 0
         cfg.syncEnabled = false
+        CloudUsageCache.shared.reset()
     }
 
     public static func register(email: String, password: String) throws {
@@ -148,7 +149,7 @@ public enum CloudSync {
         clearSession(&cfg)
     }
 
-    public static func reconcile(_ cfg: inout AppConfig, now: Date? = nil, write: Bool = true) -> SyncStatus {
+    public static func reconcile(_ cfg: inout AppConfig, now: Date? = nil, write: Bool = true, directory: URL? = nil) -> SyncStatus {
         var status = SyncStatus(path: CloudSyncApi.baseUrl)
         let reason = AccountSync.syncReady(cfg)
         if !reason.isEmpty {
@@ -157,7 +158,7 @@ public enum CloudSync {
             return status
         }
         if AccountSync.usesServerStore(cfg) {
-            return reconcileStore(&cfg, status: &status, now: now, write: write)
+            return reconcileStore(&cfg, status: &status, now: now, write: write, directory: directory)
         }
         _ = AccountSync.ensureDeviceId(&cfg)
         let stamp = AccountSync.nowIso(now)
@@ -257,26 +258,53 @@ public enum CloudSync {
         return try AccountSync.decryptEnvelope(envelope, passphrase: passphrase)
     }
 
-    static func reconcileStore(_ cfg: inout AppConfig, status: inout SyncStatus, now: Date?, write: Bool) -> SyncStatus {
+    static func configOnlyUpload(_ snap: SyncSnapshot) -> SyncSnapshot {
+        var copy = snap
+        copy.usage = nil
+        copy.doubaoUsage = nil
+        return copy
+    }
+
+    static func configOnlyIdentity(_ snap: SyncSnapshot) -> String {
+        AccountSync.snapshotIdentity(configOnlyUpload(snap))
+    }
+
+    static func deviceName() -> String {
+        let raw = ProcessInfo.processInfo.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallback = "Mac"
+        let value = raw.isEmpty ? fallback : raw
+        return String(value.prefix(128))
+    }
+
+    static func reconcileStore(_ cfg: inout AppConfig, status: inout SyncStatus, now: Date?, write: Bool, directory: URL? = nil) -> SyncStatus {
         _ = AccountSync.ensureDeviceId(&cfg)
         let stamp = AccountSync.nowIso(now)
-        var local = AccountSync.snapshotFromConfig(cfg)
+        var local = AccountSync.snapshotConfigOnly(cfg)
         local.deviceId = cfg.syncDeviceId
         do {
             let got = try authed(&cfg, method: "GET", path: "/v1/store", body: nil)
             var revision = intValue(got["revision"]) ?? 0
             let remote = (got["snapshot"] as? [String: Any]).map(AccountSync.parseSnapshot) ?? SyncSnapshot()
-            var merged = AccountSync.mergeSnapshots(local, remote)
-            var changed = AccountSync.applySnapshotToConfig(&cfg, merged)
-            let upload = AccountSync.trimSnapshotForUpload(merged, budget: AccountSync.syncStorePlaintextBudget)
-            if write && AccountSync.snapshotIdentity(upload) != AccountSync.snapshotIdentity(remote) {
+            CloudUsageCache.shared.adopt(remote)
+            let merged = AccountSync.mergeSnapshots(local, remote)
+            var changed = AccountSync.applySnapshotToConfig(&cfg, merged, directory: directory, writeUsageFiles: false)
+            let upload = configOnlyUpload(merged)
+            if write && configOnlyIdentity(upload) != configOnlyIdentity(remote) {
                 var outgoing = upload
                 outgoing.updatedAt = stamp
                 outgoing.deviceId = cfg.syncDeviceId
-                let put = try putStore(&cfg, merged: outgoing, revision: revision, stamp: stamp)
+                let put = try putStore(&cfg, merged: outgoing, revision: revision, stamp: stamp, directory: directory)
                 changed = put.changed || changed
                 revision = put.revision
                 status.pushed = put.pushed
+            }
+            if write && testSend == nil && flushDetails(&cfg, directory: directory) {
+                if let latest = try? authed(&cfg, method: "GET", path: "/v1/store", body: nil) {
+                    revision = intValue(latest["revision"]) ?? revision
+                    if let snap = latest["snapshot"] as? [String: Any] {
+                        CloudUsageCache.shared.adopt(AccountSync.parseSnapshot(snap))
+                    }
+                }
             }
             cfg.cloudRevision = revision
             cfg.syncLastAt = stamp
@@ -284,7 +312,7 @@ public enum CloudSync {
             status.ok = true
             status.changed = changed
             if changed && status.pushed { status.message = "已合并并对齐云端" }
-            else if changed { status.message = "已从云端导入账号、设置和用量" }
+            else if changed { status.message = "已从云端导入账号和设置" }
             else if status.pushed { status.message = "已上传到云端" }
             else { status.message = "账号、设置和用量已与云端一致" }
             cfg.syncLastError = ""
@@ -304,38 +332,128 @@ public enum CloudSync {
         }
     }
 
-    static func putStore(_ cfg: inout AppConfig, merged: SyncSnapshot, revision: Int, stamp: String) throws -> (pushed: Bool, changed: Bool, revision: Int) {
+    static func putStore(_ cfg: inout AppConfig, merged: SyncSnapshot, revision: Int, stamp: String, directory: URL? = nil) throws -> (pushed: Bool, changed: Bool, revision: Int) {
         func bodyData(_ snap: SyncSnapshot, revision: Int) -> Data {
-            // 直接拼成 PUT 请求体，避免把 3 MB 快照先解析成字典再序列化一遍。
+            // 只上传账号/设置/豆包额度概要，明细走 /v1/store/ingest 增量合并。
             let raw = AccountSync.canonicalJSON(snap)
             var data = Data("{\"revision\":\(revision),\"snapshot\":".utf8)
             data.append(contentsOf: raw.utf8)
             data.append(0x7d) // }
             return data
         }
-        var merged = merged
-        merged.updatedAt = stamp
-        merged.deviceId = cfg.syncDeviceId
+        var outgoing = configOnlyUpload(merged)
+        outgoing.updatedAt = stamp
+        outgoing.deviceId = cfg.syncDeviceId
         do {
-            let put = try authedData(&cfg, method: "PUT", path: "/v1/store", bodyData: bodyData(merged, revision: revision))
+            let put = try authedData(&cfg, method: "PUT", path: "/v1/store", bodyData: bodyData(outgoing, revision: revision))
+            if let snap = put["snapshot"] as? [String: Any] {
+                CloudUsageCache.shared.adopt(AccountSync.parseSnapshot(snap))
+            }
             return (true, false, intValue(put["revision"]) ?? (revision + 1))
         } catch let err as CursorAPIError where err.statusCode == 409 {
             let got = try authed(&cfg, method: "GET", path: "/v1/store", body: nil)
             let nextRevision = intValue(got["revision"]) ?? 0
             let remote = (got["snapshot"] as? [String: Any]).map(AccountSync.parseSnapshot) ?? SyncSnapshot()
-            var local = AccountSync.snapshotFromConfig(cfg)
+            CloudUsageCache.shared.adopt(remote)
+            var local = AccountSync.snapshotConfigOnly(cfg)
             local.deviceId = cfg.syncDeviceId
             let combined = AccountSync.mergeSnapshots(local, remote)
-            let changed = AccountSync.applySnapshotToConfig(&cfg, combined)
-            var outgoing = AccountSync.trimSnapshotForUpload(combined, budget: AccountSync.syncStorePlaintextBudget)
-            if AccountSync.snapshotIdentity(outgoing) == AccountSync.snapshotIdentity(remote) {
+            let changed = AccountSync.applySnapshotToConfig(&cfg, combined, directory: directory, writeUsageFiles: false)
+            var nextOutgoing = configOnlyUpload(combined)
+            if configOnlyIdentity(nextOutgoing) == configOnlyIdentity(remote) {
                 return (false, changed, nextRevision)
             }
-            outgoing.updatedAt = stamp
-            outgoing.deviceId = cfg.syncDeviceId
-            let put = try authedData(&cfg, method: "PUT", path: "/v1/store", bodyData: bodyData(outgoing, revision: nextRevision))
+            nextOutgoing.updatedAt = stamp
+            nextOutgoing.deviceId = cfg.syncDeviceId
+            let put = try authedData(&cfg, method: "PUT", path: "/v1/store", bodyData: bodyData(nextOutgoing, revision: nextRevision))
+            if let snap = put["snapshot"] as? [String: Any] {
+                CloudUsageCache.shared.adopt(AccountSync.parseSnapshot(snap))
+            }
             return (true, changed, intValue(put["revision"]) ?? (nextRevision + 1))
         }
+    }
+
+    @discardableResult
+    static func ingestDetails(_ cfg: inout AppConfig, usage: [SyncUsage], doubao: [SyncDoubaoUsage]) throws -> [String: Any] {
+        _ = AccountSync.ensureDeviceId(&cfg)
+        let body: [String: Any] = [
+            "device_id": cfg.syncDeviceId,
+            "device_name": deviceName(),
+            "usage": AccountSync.usagePayload(usage),
+            "doubao_usage": AccountSync.doubaoUsagePayload(doubao),
+        ]
+        return try authed(&cfg, method: "POST", path: "/v1/store/ingest", body: body)
+    }
+
+    /// 上传旧本机明细（迁移一次后删除）和内存里待上传的新增明细。返回是否上传了内容。
+    static func flushDetails(_ cfg: inout AppConfig, directory: URL? = nil) -> Bool {
+        var uploaded = false
+        _ = AccountSync.ensureDeviceId(&cfg)
+        if testSend == nil {
+            let dir = directory ?? AppPaths.configDirectory()
+            let legacy = LegacyUsageMigration.collect(config: cfg, directory: dir)
+            if !legacy.isEmpty {
+                if legacy.usage.isEmpty && legacy.doubaoUsage.isEmpty {
+                    LegacyUsageMigration.delete(legacy.files)
+                    uploaded = true
+                } else {
+                    do {
+                        _ = try ingestDetails(&cfg, usage: legacy.usage, doubao: legacy.doubaoUsage)
+                        LegacyUsageMigration.delete(legacy.files)
+                        AppLog.log("旧本机明细已迁移到云端并删除本机文件：\(legacy.files.count) 个")
+                        uploaded = true
+                    } catch {
+                        AppLog.log("旧本机明细迁移到云端失败，保留文件下次重试: \(error.localizedDescription)")
+                    }
+                }
+            }
+        }
+        let batch = CloudUsageCache.shared.pendingBatch()
+        if !batch.isEmpty {
+            do {
+                _ = try ingestDetails(&cfg, usage: batch.usage, doubao: batch.doubaoUsage)
+                CloudUsageCache.shared.ackPending(generation: batch.generation)
+                uploaded = true
+            } catch {
+                AppLog.log("用量明细增量上传失败，保留内存待下次重试: \(error.localizedDescription)")
+            }
+        }
+        return uploaded
+    }
+
+    public static let collectorLeaseTTL = 120
+
+    public static func claimCollector(_ cfg: inout AppConfig) -> CollectorLease {
+        _ = AccountSync.ensureDeviceId(&cfg)
+        guard cfg.cloudLoggedIn else {
+            return CollectorLease(acquired: false, holderDeviceId: "", holderDeviceName: "", expiresAt: "", message: "未登录")
+        }
+        do {
+            let payload = try authed(&cfg, method: "POST", path: "/v1/store/collector/claim", body: [
+                "device_id": cfg.syncDeviceId,
+                "device_name": deviceName(),
+                "ttl_seconds": collectorLeaseTTL,
+            ])
+            let acquired = (payload["acquired"] as? Bool) ?? ((payload["acquired"] as? NSNumber)?.boolValue ?? false)
+            let holderId = str(payload["holder_device_id"])
+            let holderName = str(payload["holder_device_name"])
+            let expires = str(payload["expires_at"])
+            return CollectorLease(
+                acquired: acquired,
+                holderDeviceId: holderId,
+                holderDeviceName: holderName,
+                expiresAt: expires,
+                message: acquired ? "" : (holderName.isEmpty ? "其他设备正在采集" : "\(holderName) 正在采集")
+            )
+        } catch {
+            let message = (error as? CursorAPIError)?.message ?? error.localizedDescription
+            return CollectorLease(acquired: false, holderDeviceId: "", holderDeviceName: "", expiresAt: "", message: message.isEmpty ? "采集租约检查失败" : message)
+        }
+    }
+
+    public static func releaseCollector(_ cfg: inout AppConfig) {
+        guard cfg.cloudLoggedIn else { return }
+        _ = try? authed(&cfg, method: "POST", path: "/v1/store/collector/release", body: ["device_id": cfg.syncDeviceId])
     }
 
     static func readAuth(_ payload: [String: Any]) throws -> (email: String, access: String, refresh: String, storage: String) {
@@ -425,7 +543,8 @@ public enum CloudSync {
         }
         if let bodyData {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            if method == "PUT" && path == "/v1/store" && bodyData.count > 16_384,
+            let compressedStorePath = (method == "PUT" && path == "/v1/store") || (method == "POST" && path == "/v1/store/ingest")
+            if compressedStorePath && bodyData.count > 16_384,
                let compressed = try? GzipCodec.compress(bodyData),
                compressed.count < bodyData.count {
                 req.setValue("gzip", forHTTPHeaderField: "Content-Encoding")
@@ -436,7 +555,7 @@ public enum CloudSync {
         }
         // 网络抖动或 HTTP/2 连接被对端重置时重试；压缩后的整包上传很快，
         // 仍保留 3 次重试兜底。
-        let isStorePut = method == "PUT" && path == "/v1/store"
+        let isStorePut = (method == "PUT" && path == "/v1/store") || (method == "POST" && path == "/v1/store/ingest")
         let attempts = isStorePut ? 3 : 2
         for attempt in 1...attempts {
             let box = RequestBox()
@@ -475,6 +594,22 @@ public enum CloudSync {
         if let n = value as? Int { return n }
         if let n = value as? NSNumber { return n.intValue }
         return nil
+    }
+}
+
+public struct CollectorLease: Equatable, Sendable {
+    public var acquired: Bool
+    public var holderDeviceId: String
+    public var holderDeviceName: String
+    public var expiresAt: String
+    public var message: String
+
+    public init(acquired: Bool, holderDeviceId: String, holderDeviceName: String, expiresAt: String, message: String) {
+        self.acquired = acquired
+        self.holderDeviceId = holderDeviceId
+        self.holderDeviceName = holderDeviceName
+        self.expiresAt = expiresAt
+        self.message = message
     }
 }
 

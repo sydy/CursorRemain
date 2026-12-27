@@ -170,6 +170,20 @@ public static class DoubaoUsageStore
         return ParseRecords(result);
     }
 
+    internal static List<DoubaoUsageRecord> MergeAllRecords(
+        IReadOnlyList<DoubaoUsageRecord>? existing,
+        IReadOnlyList<DoubaoUsageRecord>? incoming)
+    {
+        var result = RustCore.Call("merge_doubao_usage_records", new
+        {
+            existing = (existing ?? []).Select(r => r.ToDict()).ToList(),
+            incoming = (incoming ?? []).Select(r => r.ToDict()).ToList(),
+            min_timestamp_ms = 0L,
+            max_records = 10000,
+        });
+        return ParseRecords(result);
+    }
+
     public static bool MergeIntoFile(
         IReadOnlyList<DoubaoUsageRecord> incoming,
         string accountId,
@@ -232,7 +246,7 @@ public static class DoubaoUsageStore
         return true;
     }
 
-    static List<DoubaoUsageRecord> ParseRecords(JsonElement array)
+    internal static List<DoubaoUsageRecord> ParseRecords(JsonElement array)
     {
         var records = new List<DoubaoUsageRecord>();
         if (array.ValueKind != JsonValueKind.Array) return records;

@@ -235,7 +235,7 @@ extension DoubaoClient {
     public func fetchUsageDetails(
         cookie rawCookie: String,
         accountId: String,
-        directory: URL? = nil,
+        label: String = "",
         timeout: TimeInterval? = nil
     ) async -> DoubaoUsageSyncResult {
         let cookie = DoubaoCredentials.normalize(rawCookie)
@@ -286,16 +286,12 @@ extension DoubaoClient {
                 cursor = next
             }
         }
-        let existing = DoubaoUsageStore.rawRecords(accountId: accountId, directory: directory)
-        let existingRecords = existing.compactMap(DoubaoUsageRecord.init(dict:))
-        let merged = DoubaoUsageStore.mergeRaw(existing: existing, incoming: incoming)
-        let mergedRecords = merged.compactMap(DoubaoUsageRecord.init(dict:))
-        if mergedRecords != existingRecords {
-            DoubaoUsageStore.saveRaw(merged, accountId: accountId, directory: directory)
-        }
+        // 明细只写进内存缓存，由云同步增量上传；本机不再落盘。
+        let records = incoming.compactMap(DoubaoUsageRecord.init(dict:))
+        let stored = CloudUsageCache.shared.recordDoubao(accountId: accountId, label: label, records: records)
         return DoubaoUsageSyncResult(
             fetched: fetched,
-            stored: merged.count,
+            stored: stored,
             authError: false,
             error: incoming.isEmpty ? firstError : nil
         )

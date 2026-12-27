@@ -53,13 +53,13 @@ public sealed class DoubaoClient
         throw new CursorApiException(result.Error ?? "查询失败：接口返回格式异常", result.AuthError ? 401 : null);
     }
 
-    /// <summary>抓取「豆包使用明细」并合并到本地缓存。分别拉取订阅(3)与活动赠送(7)两类额度来源。</summary>
+    /// <summary>抓取「豆包使用明细」并合并到云端内存缓存。分别拉取订阅(3)与活动赠送(7)两类额度来源。</summary>
     public async Task<DoubaoUsageSyncResult> FetchUsageDetails(
         string rawCookie,
         string accountId,
         double timeout = 20,
-        string? directory = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string label = "")
     {
         var cookie = DoubaoCredentials.Normalize(rawCookie);
         if (cookie.Length == 0)
@@ -131,12 +131,9 @@ public sealed class DoubaoClient
         var stored = all.Count;
         var aid = (accountId ?? "").Trim();
         if (aid.Length > 0 && all.Count > 0)
-        {
-            var existing = DoubaoUsageStore.Load(aid, directory);
-            var merged = DoubaoUsageStore.MergeRecords(existing, all);
-            if (!DoubaoUsageStore.RecordsEqual(existing, merged)) DoubaoUsageStore.Save(merged, aid, directory);
-            stored = merged.Count;
-        }
+            stored = CloudUsageCache.RecordDoubao(aid, label ?? "", all);
+        else if (aid.Length > 0)
+            stored = CloudUsageCache.DoubaoRecordCount(aid);
         return new DoubaoUsageSyncResult
         {
             Fetched = fetched,

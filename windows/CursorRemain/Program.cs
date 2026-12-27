@@ -290,8 +290,8 @@ sealed partial class TrayContext : ApplicationContext
         {
             if (!_config.HasAnyAccount)
                 OpenSettings(true, false);
-            Task.Run(() => UsageHistory.PruneAll());
             _ = LoopAsync(_cts.Token);
+            _ = CollectorLoopAsync(_cts.Token);
             _ = UpdateLoopAsync(_cts.Token);
             if (Program.LaunchReport) OpenCloudWeb();
             if (Program.LaunchSettings) OpenSettings(false, false);
@@ -314,17 +314,7 @@ sealed partial class TrayContext : ApplicationContext
         _menu.Items.Clear();
         _menu.Items.Add("显示状态", null, (_, _) => ShowFlyout(Cursor.Position));
         _menu.Items.Add("立即刷新", null, (_, _) => RequestRefresh());
-        _dashboardItem.Text = UsageParser.DashboardMenuLabel(_usage);
-        _dashboardItem.Click -= DashboardClick;
-        _dashboardItem.Click += DashboardClick;
-        _menu.Items.Add(_dashboardItem);
-        _menu.Items.Add("云端用量明细…", null, (_, _) => OpenCloudWeb());
-        _menu.Items.Add(_switcher);
-        _doubaoItem.Click -= DoubaoClick;
-        _doubaoItem.Click += DoubaoClick;
-        _menu.Items.Add(_doubaoItem);
-        _menu.Items.Add("让 Cursor 使用此账号…", null, (_, _) => LoginToCursor());
-        _menu.Items.Add("添加账号…", null, (_, _) => OpenSettings(true, false));
+        _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("设置…", null, (_, _) => OpenSettings(false, false));
         _menu.Items.Add("检查更新…", null, (_, _) => _ = CheckUpdateAsync(true));
         _menu.Items.Add(new ToolStripSeparator());
@@ -441,7 +431,7 @@ sealed partial class TrayContext : ApplicationContext
         if (!_menu.Visible) RefreshAccountMenu();
         if (_flyout is { Visible: true, IsDisposed: false })
         {
-            var hist = UsageHistory.LoadRecent(7, _config.DisplayAccount?.Id, maxPoints: 500);
+            var hist = CloudUsageCache.RecentHistory(7, _config.DisplayAccount?.Id, maxPoints: 500);
             _flyout.Render(_usage, _error, _updated, _config, hist, UsageHistory.DailyAvgBurn(hist),
                 CurrentDoubaoUsage, CurrentDoubaoError, CurrentDoubaoUpdated);
         }
@@ -473,7 +463,7 @@ sealed partial class TrayContext : ApplicationContext
                     },
                     OpenCloudWeb,
                     ReloginDoubao);
-                var hist = UsageHistory.LoadRecent(7, _config.DisplayAccount?.Id, maxPoints: 500);
+                var hist = CloudUsageCache.RecentHistory(7, _config.DisplayAccount?.Id, maxPoints: 500);
                 _flyout.Render(_usage, _error, _updated, _config, hist, UsageHistory.DailyAvgBurn(hist),
                     CurrentDoubaoUsage, CurrentDoubaoError, CurrentDoubaoUpdated);
                 _flyout.PopupNear(anchor ?? Cursor.Position);
@@ -556,7 +546,7 @@ sealed partial class TrayContext : ApplicationContext
                     {
                         try { _icon.ShowBalloonTip(4000, title, body, ToolTipIcon.Info); } catch { }
                     });
-                }, DoubaoNextFetchAt);
+                }, DoubaoNextFetchAt, () => CollectorStatusText);
                 _settings.FormClosed += (_, _) => _settings = null;
                 _settings.Show();
                 if (focusToken) _settings.FocusToken();
@@ -653,6 +643,14 @@ sealed partial class TrayContext : ApplicationContext
                     OnUi(() => _settings?.RefreshCloudUi());
                 }
                 NotifyCloudSync(status);
+                if (status.Ok)
+                {
+                    OnUi(() =>
+                    {
+                        UpdateUi();
+                        _settings?.RefreshCollectorUi();
+                    });
+                }
                 var curAccountsFingerprint = string.Join("|", _config.Accounts.Select(a => $"{a.Id}:{a.Token}:{a.Label}"));
                 if (status.Changed && prevAccountsFingerprint != curAccountsFingerprint)
                 {
@@ -736,6 +734,11 @@ sealed partial class TrayContext : ApplicationContext
         UiChrome.ThemeChanged -= OnSystemThemeChanged;
         UiChrome.StopThemeWatch();
         _cts.Cancel();
+        if (_config.CloudLoggedIn)
+        {
+            try { Task.Run(() => CloudSync.ReleaseCollectorAsync(_config)).Wait(1500); }
+            catch (Exception ex) { CrashLog.Write(ex); }
+        }
         try { _delayCts?.Cancel(); } catch (ObjectDisposedException) { }
         _delayCts?.Dispose();
         _icon.Visible = false;

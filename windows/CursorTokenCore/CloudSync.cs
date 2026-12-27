@@ -53,6 +53,7 @@ public static class CloudSync
         cfg.SyncSecret = "";
         cfg.CloudRevision = 0;
         cfg.SyncEnabled = false;
+        CloudUsageCache.Reset();
     }
 
     /// <summary>Blocking helper for tests and file tools. Do not call from the UI thread.</summary>
@@ -325,18 +326,19 @@ public static class CloudSync
         AccountSync.EnsureDeviceId(cfg);
         var stamp = AccountSync.NowIso(now);
         var startedActive = cfg.ActiveAccountId;
-        var local = AccountSync.SnapshotFromConfig(cfg);
+        var local = AccountSync.SnapshotConfigOnly(cfg);
         local.DeviceId = cfg.SyncDeviceId;
         try
         {
             using var got = await AuthedAsync(cfg, HttpMethod.Get, "/v1/store", null, ct);
             var revision = ReadRevision(got, 0);
             var remote = ParseStore(got.RootElement);
+            CloudUsageCache.Adopt(remote);
             var merged = AccountSync.MergeSnapshots(local, remote);
-            merged = AccountSync.MergeSnapshots(AccountSync.SnapshotFromConfig(cfg), merged);
-            var changed = AccountSync.ApplySnapshotToConfig(cfg, merged);
-            var upload = AccountSync.TrimSnapshotForUpload(merged, AccountSync.SyncStorePlaintextBudget);
-            if (write && AccountSync.SnapshotIdentity(upload) != AccountSync.SnapshotIdentity(remote))
+            merged = AccountSync.MergeSnapshots(AccountSync.SnapshotConfigOnly(cfg), merged);
+            var changed = AccountSync.ApplySnapshotToConfig(cfg, merged, writeUsageFiles: false);
+            var upload = ConfigOnlyUpload(merged, cfg.SyncDeviceId);
+            if (write && AccountSync.SnapshotIdentity(upload) != AccountSync.SnapshotIdentity(ConfigOnlyUpload(remote, cfg.SyncDeviceId)))
             {
                 upload.UpdatedAt = stamp;
                 upload.DeviceId = cfg.SyncDeviceId;
@@ -344,6 +346,15 @@ public static class CloudSync
                 changed = put.Changed || changed;
                 revision = put.Revision;
                 status.Pushed = put.Pushed;
+            }
+            var uploadedDetails = false;
+            if (write)
+                uploadedDetails = await FlushDetailsAsync(cfg, ct);
+            if (uploadedDetails)
+            {
+                using var latest = await AuthedAsync(cfg, HttpMethod.Get, "/v1/store", null, ct);
+                revision = Math.Max(revision, ReadRevision(latest, revision));
+                CloudUsageCache.Adopt(ParseStore(latest.RootElement));
             }
             if (AccountSync.KeepLiveActiveAccount(cfg, startedActive))
                 changed = true;
@@ -353,9 +364,9 @@ public static class CloudSync
             status.Ok = true;
             status.Changed = changed;
             status.Message = changed && status.Pushed ? "已合并并对齐云端"
-                : changed ? "已从云端导入账号、设置和用量"
+                : changed ? "已从云端导入账号、设置和明细"
                 : status.Pushed ? "已上传到云端"
-                : "账号、设置和用量已与云端一致";
+                : "账号、设置和明细已与云端一致";
             cfg.SyncLastError = "";
             return status;
         }
@@ -377,6 +388,146 @@ public static class CloudSync
         }
     }
 
+    static SyncSnapshot ConfigOnlyUpload(SyncSnapshot src, string deviceId) => new()
+    {
+        Version = src.Version,
+        UpdatedAt = src.UpdatedAt,
+        DeviceId = deviceId,
+        ActiveAccountId = src.ActiveAccountId,
+        ActiveAccountUpdatedAt = src.ActiveAccountUpdatedAt,
+        Accounts = src.Accounts,
+        Deleted = src.Deleted,
+        Settings = src.Settings,
+        Usage = null,
+        DoubaoUsage = null,
+        DoubaoAccounts = src.DoubaoAccounts,
+    };
+
+    public static async Task<bool> FlushDetailsAsync(AppConfig cfg, CancellationToken ct = default)
+    {
+        var uploaded = false;
+        AccountSync.EnsureDeviceId(cfg);
+        var legacy = TestHttp is null ? LegacyUsageMigration.Collect(cfg) : new LegacyDetailsBatch();
+        if (legacy.Files.Count > 0)
+        {
+            if (legacy.Usage.Count == 0 && legacy.DoubaoUsage.Count == 0)
+            {
+                LegacyUsageMigration.DeleteFiles(legacy.Files);
+                uploaded = true;
+            }
+            else
+            {
+                try
+                {
+                    await IngestDetailsAsync(cfg, legacy.Usage, legacy.DoubaoUsage, ct);
+                    LegacyUsageMigration.DeleteFiles(legacy.Files);
+                    uploaded = true;
+                }
+                catch (Exception ex)
+                {
+                    CrashLog.Write(ex);
+                }
+            }
+        }
+        var batch = CloudUsageCache.PendingBatch();
+        if (batch.Usage.Count > 0 || batch.DoubaoUsage.Count > 0)
+        {
+            try
+            {
+                await IngestDetailsAsync(cfg, batch.Usage, batch.DoubaoUsage, ct);
+                CloudUsageCache.AckPending(batch.Generation);
+                uploaded = true;
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Write(ex);
+            }
+        }
+        return uploaded;
+    }
+
+    public static async Task IngestDetailsAsync(
+        AppConfig cfg,
+        IReadOnlyList<SyncUsage> usage,
+        IReadOnlyList<SyncDoubaoUsage> doubaoUsage,
+        CancellationToken ct = default)
+    {
+        AccountSync.EnsureDeviceId(cfg);
+        var body = new Dictionary<string, object?>
+        {
+            ["device_id"] = cfg.SyncDeviceId,
+            ["device_name"] = DeviceName(),
+            ["usage"] = AccountSync.UsagePayload(usage),
+            ["doubao_usage"] = AccountSync.DoubaoUsagePayload(doubaoUsage),
+        };
+        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(body, JsonOpt));
+        using var doc = await AuthedBytesAsync(cfg, HttpMethod.Post, "/v1/store/ingest", bytes, ct);
+    }
+
+    public static string DeviceName()
+    {
+        var name = "";
+        try { name = Environment.MachineName.Trim(); } catch { }
+        if (name.Length == 0) name = "Windows 设备";
+        return name.Length > 128 ? name[..128] : name;
+    }
+
+    public const int CollectorLeaseTtl = 120;
+
+    public sealed class CollectorLease
+    {
+        public bool Acquired { get; set; }
+        public string HolderDeviceId { get; set; } = "";
+        public string HolderDeviceName { get; set; } = "";
+        public string ExpiresAt { get; set; } = "";
+        public string Message { get; set; } = "";
+        public string StatusText => Acquired ? "本机正在采集" : (HolderDeviceName.Length > 0 ? $"{HolderDeviceName} 正在采集（本机待命）" : Message);
+    }
+
+    public static async Task<CollectorLease> ClaimCollectorAsync(AppConfig cfg, CancellationToken ct = default)
+    {
+        AccountSync.EnsureDeviceId(cfg);
+        if (!cfg.CloudLoggedIn)
+            return new CollectorLease { Acquired = false, Message = "未登录" };
+        try
+        {
+            using var doc = await AuthedAsync(cfg, HttpMethod.Post, "/v1/store/collector/claim", new
+            {
+                device_id = cfg.SyncDeviceId,
+                device_name = DeviceName(),
+                ttl_seconds = CollectorLeaseTtl,
+            }, ct);
+            var root = doc.RootElement;
+            var acquired = root.TryGetProperty("acquired", out var ac) && ac.ValueKind == JsonValueKind.True;
+            var holderId = root.TryGetProperty("holder_device_id", out var hid) && hid.ValueKind == JsonValueKind.String ? hid.GetString() ?? "" : "";
+            var holderName = root.TryGetProperty("holder_device_name", out var hnm) && hnm.ValueKind == JsonValueKind.String ? hnm.GetString() ?? "" : "";
+            var expires = root.TryGetProperty("expires_at", out var exp) && exp.ValueKind == JsonValueKind.String ? exp.GetString() ?? "" : "";
+            return new CollectorLease
+            {
+                Acquired = acquired,
+                HolderDeviceId = holderId,
+                HolderDeviceName = holderName,
+                ExpiresAt = expires,
+                Message = acquired ? "" : (holderName.Length == 0 ? "其他设备正在采集" : $"{holderName} 正在采集"),
+            };
+        }
+        catch (Exception ex)
+        {
+            var message = string.IsNullOrWhiteSpace(ex.Message) ? "采集租约检查失败" : ex.Message;
+            return new CollectorLease { Acquired = false, Message = message };
+        }
+    }
+
+    public static async Task ReleaseCollectorAsync(AppConfig cfg, CancellationToken ct = default)
+    {
+        if (!cfg.CloudLoggedIn) return;
+        try
+        {
+            using var _ = await AuthedAsync(cfg, HttpMethod.Post, "/v1/store/collector/release", new { device_id = cfg.SyncDeviceId }, ct);
+        }
+        catch (Exception ex) { CrashLog.Write(ex); }
+    }
+
     static async Task<PutResult> PutStoreAsync(AppConfig cfg, SyncSnapshot merged, int revision, string stamp, CancellationToken ct)
     {
         merged.UpdatedAt = stamp;
@@ -384,6 +535,8 @@ public static class CloudSync
         try
         {
             using var put = await AuthedBytesAsync(cfg, HttpMethod.Put, "/v1/store", StoreBodyBytes(merged, revision), ct);
+            if (put.RootElement.TryGetProperty("snapshot", out var snapEl) && snapEl.ValueKind == JsonValueKind.Object)
+                CloudUsageCache.Adopt(AccountSync.ParseSnapshot(snapEl));
             return new PutResult(true, false, ReadRevision(put, revision + 1));
         }
         catch (CursorApiException ex) when (ex.StatusCode == 409)
@@ -391,16 +544,19 @@ public static class CloudSync
             using var got = await AuthedAsync(cfg, HttpMethod.Get, "/v1/store", null, ct);
             revision = ReadRevision(got, 0);
             var remote = ParseStore(got.RootElement);
-            var local = AccountSync.SnapshotFromConfig(cfg);
+            CloudUsageCache.Adopt(remote);
+            var local = AccountSync.SnapshotConfigOnly(cfg);
             local.DeviceId = cfg.SyncDeviceId;
             var combined = AccountSync.MergeSnapshots(local, remote);
-            var changed = AccountSync.ApplySnapshotToConfig(cfg, combined);
-            var upload = AccountSync.TrimSnapshotForUpload(combined, AccountSync.SyncStorePlaintextBudget);
-            if (AccountSync.SnapshotIdentity(upload) == AccountSync.SnapshotIdentity(remote))
+            var changed = AccountSync.ApplySnapshotToConfig(cfg, combined, writeUsageFiles: false);
+            var upload = ConfigOnlyUpload(combined, cfg.SyncDeviceId);
+            if (AccountSync.SnapshotIdentity(upload) == AccountSync.SnapshotIdentity(ConfigOnlyUpload(remote, cfg.SyncDeviceId)))
                 return new PutResult(false, changed, revision);
             upload.UpdatedAt = stamp;
             upload.DeviceId = cfg.SyncDeviceId;
             using var put = await AuthedBytesAsync(cfg, HttpMethod.Put, "/v1/store", StoreBodyBytes(upload, revision), ct);
+            if (put.RootElement.TryGetProperty("snapshot", out var snapEl2) && snapEl2.ValueKind == JsonValueKind.Object)
+                CloudUsageCache.Adopt(AccountSync.ParseSnapshot(snapEl2));
             return new PutResult(true, changed, ReadRevision(put, revision + 1));
         }
     }
@@ -460,7 +616,8 @@ public static class CloudSync
 
     static byte[]? MaybeGzipStoreBody(string method, string path, byte[]? body)
     {
-        if (body is null || method != "PUT" || path != "/v1/store" || body.Length <= 16_384) return body;
+        var isStore = (method == "PUT" && path == "/v1/store") || (method == "POST" && path == "/v1/store/ingest");
+        if (body is null || !isStore || body.Length <= 16_384) return body;
         using var ms = new MemoryStream();
         using (var gz = new GZipStream(ms, CompressionLevel.SmallestSize, leaveOpen: true))
             gz.Write(body, 0, body.Length);
@@ -474,7 +631,7 @@ public static class CloudSync
 
     static async Task<JsonDocument> SendBytesAsync(string method, string path, string? access, byte[]? body, CancellationToken ct)
     {
-        var isStorePut = method == "PUT" && path == "/v1/store";
+        var isStorePut = (method == "PUT" && path == "/v1/store") || (method == "POST" && path == "/v1/store/ingest");
         var attempts = isStorePut ? 3 : 2;
         Exception? lastError = null;
         for (var attempt = 1; attempt <= attempts; attempt++)

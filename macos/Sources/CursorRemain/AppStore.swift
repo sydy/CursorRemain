@@ -33,6 +33,10 @@ final class AppStore: ObservableObject {
     @Published var settingsReloadTick = 0
     @Published var historyPoints: [HistoryPoint] = []
     @Published var dailyAvgBurn: Double?
+    /// 多端采集互斥：同一账号同一时间只有一台设备采集明细并上传云端。
+    @Published var collectorPrimary = true
+    @Published var collectorHolderName = ""
+    @Published var collectorNote = ""
 
     let client = CursorClient()
     let doubaoClient = DoubaoClient()
@@ -40,6 +44,9 @@ final class AppStore: ObservableObject {
 
     private var refreshTask: Task<Void, Never>?
     private var updateTask: Task<Void, Never>?
+    private var collectorTask: Task<Void, Never>?
+    private var cursorEventsNextFetch: [String: Date] = [:]
+    private var cursorEventsRunning = false
     private var waitTask: Task<Void, Never>?
     private var refreshNow = false
     private var refreshGeneration = 0
@@ -62,12 +69,10 @@ final class AppStore: ObservableObject {
         AppUpdater.confirmPending(store: self)
         LoginItem.apply(config.autostartEnabled)
         applyAppearance()
-        if let acc = config.activeAccount {
-            UsageHistory.adoptLegacyHistory(accountId: acc.id, directory: settingsDirectory ?? AppPaths.configDirectory())
-        }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         reloadHistory()
         loopRefresh()
+        loopCollector()
         loopUpdates()
         enqueueReconcile(refresh: false)
         if !config.hasAnyAccount {
@@ -83,8 +88,17 @@ final class AppStore: ObservableObject {
         refreshTask = nil
         updateTask?.cancel()
         updateTask = nil
+        collectorTask?.cancel()
+        collectorTask = nil
         waitTask?.cancel()
         waitTask = nil
+        let snapshot = config
+        if snapshot.cloudLoggedIn && snapshot.syncEnabled {
+            Task.detached(priority: .utility) {
+                var copy = snapshot
+                CloudSync.releaseCollector(&copy)
+            }
+        }
         InstanceLock.release(directory: settingsDirectory)
     }
 
@@ -175,11 +189,77 @@ final class AppStore: ObservableObject {
     }
 
     func reloadHistory() {
-        // 趋势线跟着菜单栏展示账号走，否则固定展示别的账号时会把当前账号的走势画上去。
+        // 趋势线跟着菜单栏展示账号走；明细全部来自内存中的云端缓存，本机不落盘。
         let aid = config.displayAccount?.id
-        let points = UsageHistory.loadRecent(days: 7, accountId: aid, directory: settingsDirectory)
+        let points = CloudUsageCache.shared.recentHistory(days: 7, accountId: aid)
         historyPoints = points
         dailyAvgBurn = UsageHistory.dailyAvgBurn(points: points)
+    }
+
+    /// 是否允许本机作为采集设备：未登录/未开启云同步时只在内存里展示；登录后由服务端租约决定主设备。
+    var shouldCollectDetails: Bool {
+        !config.cloudLoggedIn || !config.syncEnabled || collectorPrimary
+    }
+
+    var collectorStatusText: String {
+        if !config.cloudLoggedIn || !config.syncEnabled {
+            return config.cloudLoggedIn ? "云同步已暂停；本机明细不落盘" : "仅本机内存采集（未登录云端）"
+        }
+        if collectorPrimary { return "本机为主采集设备" }
+        if collectorHolderName.isEmpty { return "其他设备采集，本机只读云端" }
+        return "由「\(collectorHolderName)」采集，本机只读云端"
+    }
+
+    func loopCollector() {
+        collectorTask?.cancel()
+        collectorTask = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                await self.refreshCollectorLease()
+                do {
+                    try await Task.sleep(nanoseconds: 40_000_000_000)
+                } catch {
+                    break
+                }
+            }
+        }
+    }
+
+    /// 申请/续期采集租约（TTL 120s，每 40s 心跳）。后台线程执行网络请求。
+    func refreshCollectorLease() async {
+        let snapshot = config
+        if !snapshot.syncEnabled || !snapshot.cloudLoggedIn {
+            if !collectorPrimary { collectorPrimary = true }
+            collectorHolderName = ""
+            collectorNote = ""
+            return
+        }
+        let (copy, lease) = await Task.detached(priority: .utility) {
+            var copy = snapshot
+            let lease = CloudSync.claimCollector(&copy)
+            return (copy, lease)
+        }.value
+        if snapshot.cloudLoggedIn && !copy.cloudLoggedIn {
+            // 心跳过程中发现登录凭证已失效：同步清理真实配置里的会话。
+            CloudSync.clearSession(&config)
+            config.syncLastError = lease.message
+            _ = ConfigStore.save(config, to: settingsDirectory)
+            collectorPrimary = false
+            collectorNote = lease.message
+            objectWillChange.send()
+            return
+        }
+        if copy.cloudAccessToken != config.cloudAccessToken || copy.cloudRefreshToken != config.cloudRefreshToken {
+            config.cloudAccessToken = copy.cloudAccessToken
+            config.cloudRefreshToken = copy.cloudRefreshToken
+            _ = ConfigStore.save(config, to: settingsDirectory)
+        }
+        let wasPrimary = collectorPrimary
+        collectorPrimary = lease.acquired
+        collectorHolderName = lease.holderDeviceName
+        collectorNote = lease.acquired ? "" : lease.message
+        if lease.acquired && !wasPrimary {
+            requestRefresh()
+        }
     }
 
     func switchAccount(_ id: String) {
@@ -299,6 +379,7 @@ final class AppStore: ObservableObject {
     func loopRefresh() {
         refreshTask = Task { [weak self] in
             while let self, !Task.isCancelled {
+                await self.refreshCollectorLease()
                 await self.refreshAll()
                 if Task.isCancelled { break }
                 if self.refreshNow {
@@ -347,10 +428,11 @@ final class AppStore: ObservableObject {
         guard config.syncEnabled else { return false }
         let snapshot = config
         let startedActive = snapshot.activeAccountId
+        let directory = settingsDirectory
         let (next, status) = await Task.detached(priority: .utility) {
             autoreleasepool {
                 var copy = snapshot
-                let status = CloudSync.reconcile(&copy)
+                let status = CloudSync.reconcile(&copy, directory: directory)
                 return (copy, status)
             }
         }.value
@@ -372,6 +454,7 @@ final class AppStore: ObservableObject {
             if !ConfigStore.save(config, to: settingsDirectory) {
                 AppLog.log("云同步结果写入配置失败")
             }
+            reloadHistory()
             notifyCloudSync(status)
             objectWillChange.send()
             return status.changed || kept || diverged
@@ -426,6 +509,7 @@ final class AppStore: ObservableObject {
             let hasWeb = acc.isCursor && !acc.webToken.isEmpty
             let usageToken = hasWeb ? acc.webToken : acc.token
             let detailsDue = acc.provider == AccountProvider.doubao
+                && shouldCollectDetails
                 && (forced || Self.doubaoDetailsAllowed(doubaoDetailsNextFetch[acc.id]))
             return RefreshTarget(
                 id: acc.id,
@@ -434,7 +518,7 @@ final class AppStore: ObservableObject {
                 provider: acc.provider,
                 decryptFailed: acc.tokenDecryptFailed,
                 includeDoubaoUsage: detailsDue,
-                configDirectory: settingsDirectory
+                label: acc.displayLabel
             )
         }
         if targets.isEmpty {
@@ -469,16 +553,22 @@ final class AppStore: ObservableObject {
         for o in outcomes {
             applyActiveOutcome(o, generation: generation)
         }
-        for o in outcomes {
-            if let snap = o.snap {
-                UsageHistory.append(
-                    remaining: snap.remainingPercent,
-                    auto: snap.autoPercentUsed,
-                    api: snap.apiPercentUsed,
-                    accountId: o.id,
-                    directory: settingsDirectory
-                )
+        if shouldCollectDetails {
+            let now = Date().timeIntervalSince1970
+            for o in outcomes {
+                if let snap = o.snap {
+                    CloudUsageCache.shared.recordHistory(
+                        accountId: o.id,
+                        point: HistoryPoint(
+                            ts: now,
+                            remaining: (snap.remainingPercent * 100).rounded() / 100,
+                            auto: snap.autoPercentUsed.map { ($0 * 100).rounded() / 100 },
+                            api: snap.apiPercentUsed.map { ($0 * 100).rounded() / 100 }
+                        )
+                    )
+                }
             }
+            reloadHistory()
         }
         for o in outcomes where o.provider == AccountProvider.doubao {
             doubaoNextFetch[o.id] = Self.nextDoubaoFetch(config.refreshIntervalMinutes)
@@ -556,11 +646,88 @@ final class AppStore: ObservableObject {
         }
         for n in notices { notify(n.0, n.1) }
         if !refreshNow { accountCheckStatus = "" }
+        if shouldCollectDetails { await syncCursorEvents(outcomes: outcomes) }
         enqueueReconcile(refresh: false)
+    }
+
+    /// 主采集设备后台抓取 Cursor 使用明细（每账号 30 分钟一次），写入内存缓存后随同步增量上传。
+    private func syncCursorEvents(outcomes: [Outcome]) async {
+        guard !cursorEventsRunning, shouldCollectDetails else { return }
+        let now = Date()
+        var jobs: [(id: String, token: String, snap: UsageSnapshot)] = []
+        for o in outcomes where o.provider != AccountProvider.doubao {
+            guard let snap = o.snap, !o.authError else { continue }
+            guard let acc = config.accounts.first(where: { $0.id == o.id }), acc.isCursor else { continue }
+            if acc.tokenDecryptFailed { continue }
+            let token = acc.token.trimmingCharacters(in: .whitespaces)
+            if token.isEmpty { continue }
+            if let next = cursorEventsNextFetch[o.id], now < next { continue }
+            jobs.append((o.id, token, snap))
+        }
+        if jobs.isEmpty { return }
+        cursorEventsRunning = true
+        defer { cursorEventsRunning = false }
+        for job in jobs {
+            cursorEventsNextFetch[job.id] = Date().addingTimeInterval(1800)
+            let client = self.client
+            let jobId = job.id
+            let jobToken = job.token
+            let jobSnap = job.snap
+            let task = Task.detached(priority: .utility) {
+                let existing = CloudUsageCache.shared.events(accountId: jobId, teamScope: false)
+                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                let window = UsageEvents.resolveSyncWindow(
+                    billingCycleStart: jobSnap.billingCycleStart,
+                    billingCycleEnd: jobSnap.billingCycleEnd,
+                    endOverridden: jobSnap.billingCycleEndOverridden,
+                    apiBillingCycleEnd: jobSnap.apiBillingCycleEnd,
+                    nowMs: nowMs,
+                    watermarkMs: existing.map(\.timestampMs).max() ?? 0
+                )
+                let cycleStart = Int64(UsageParser.isoToMs(jobSnap.billingCycleStart) ?? Int(nowMs - 30 * 86_400 * 1000))
+                let rawTeam = UsageParser.teamId(from: jobSnap.raw)
+                let teamId: Int? = rawTeam > 0 ? rawTeam : nil
+                var uid = UsageParser.userId(from: jobSnap.raw)
+                if uid <= 0 {
+                    var counts: [Int: Int] = [:]
+                    for ev in existing {
+                        if let n = Int(ev.owningUser), n > 0 { counts[n, default: 0] += 1 }
+                    }
+                    uid = counts.max(by: { $0.value < $1.value })?.key ?? 0
+                }
+                if uid <= 0 { return }
+                do {
+                    let fetched = try await client.fetchUsageEvents(
+                        sessionToken: jobToken,
+                        startMs: window.startMs,
+                        endMs: window.endMs,
+                        teamId: teamId,
+                        userId: uid,
+                        stopAtMs: window.stopAtMs
+                    )
+                    let minTs = min(cycleStart, nowMs - Int64(UsageEvents.retentionDays) * 86_400 * 1000)
+                    CloudUsageCache.shared.recordEvents(
+                        accountId: jobId,
+                        teamScope: false,
+                        events: fetched.events,
+                        userId: uid,
+                        minTimestampMs: minTs
+                    )
+                } catch {
+                    AppLog.log("Cursor 使用明细采集失败(\(jobId)): \(error.localizedDescription)")
+                }
+            }
+            await task.value
+        }
     }
 
     /// 手动触发（或打开明细窗口时）刷新豆包使用明细，并按需同步到云端。
     func refreshDoubaoUsageNow(force: Bool = false) async {
+        await refreshCollectorLease()
+        guard shouldCollectDetails else {
+            if config.syncEnabled { _ = await reconcileAccounts() }
+            return
+        }
         let accounts = config.doubaoAccounts.filter { !$0.token.trimmingCharacters(in: .whitespaces).isEmpty }
         let due = accounts.filter { force || Self.doubaoDetailsAllowed(doubaoDetailsNextFetch[$0.id]) }
         guard !due.isEmpty else {
@@ -568,12 +735,11 @@ final class AppStore: ObservableObject {
             return
         }
         let client = doubaoClient
-        let dir = settingsDirectory
         for acc in due {
             let result = await client.fetchUsageDetails(
                 cookie: acc.token,
                 accountId: acc.id,
-                directory: dir,
+                label: acc.displayLabel,
                 timeout: 20
             )
             doubaoDetailsNextFetch[acc.id] = Date().addingTimeInterval(result.error == nil ? 1800 : 300)
@@ -750,7 +916,7 @@ final class AppStore: ObservableObject {
         var provider: String
         var decryptFailed: Bool
         var includeDoubaoUsage: Bool = false
-        var configDirectory: URL? = nil
+        var label: String = ""
     }
 
     private struct Outcome: @unchecked Sendable {
@@ -787,7 +953,7 @@ final class AppStore: ObservableObject {
                     let detail = await doubaoClient.fetchUsageDetails(
                         cookie: account.token,
                         accountId: account.id,
-                        directory: account.configDirectory,
+                        label: account.label,
                         timeout: 20
                     )
                     fetched = detail.fetched
