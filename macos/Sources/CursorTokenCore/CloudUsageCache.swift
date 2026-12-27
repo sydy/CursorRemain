@@ -24,6 +24,8 @@ public final class CloudUsageCache: @unchecked Sendable {
     private var eventMeta: [String: UsageEventMeta] = [:]
     private var pendingUsage: [String: SyncUsage] = [:]
     private var pendingDoubao: [String: SyncDoubaoUsage] = [:]
+    /// 每个豆包账号已采集到的最新明细时间，用于后续增量分页，避免每轮全量拉 30 天。
+    private var doubaoWatermark: [String: Int64] = [:]
     private var pendingGeneration = 0
 
     private init() {}
@@ -34,6 +36,7 @@ public final class CloudUsageCache: @unchecked Sendable {
         eventMeta.removeAll()
         pendingUsage.removeAll()
         pendingDoubao.removeAll()
+        doubaoWatermark.removeAll()
         pendingGeneration += 1
         lock.unlock()
     }
@@ -185,6 +188,8 @@ public final class CloudUsageCache: @unchecked Sendable {
         let incoming = SyncDoubaoUsage(accountId: aid, label: label, records: records)
         let pendingMerged = Self.mergeDoubaoRows([pendingDoubao[aid]].compactMap { $0 }, [incoming]).first ?? incoming
         pendingDoubao[aid] = pendingMerged
+        let newest = records.map(\.timestampMs).max() ?? 0
+        if newest > doubaoWatermark[aid, default: 0] { doubaoWatermark[aid] = newest }
         pendingGeneration += 1
         return pendingMerged.records.count
     }
@@ -224,6 +229,14 @@ public final class CloudUsageCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return pendingDoubao[aid]?.records.count ?? 0
+    }
+
+    public func doubaoWatermark(accountId: String) -> Int64 {
+        let aid = accountId.trimmingCharacters(in: .whitespaces)
+        if aid.isEmpty { return 0 }
+        lock.lock()
+        defer { lock.unlock() }
+        return doubaoWatermark[aid] ?? 0
     }
 
     // MARK: - 待上传批次

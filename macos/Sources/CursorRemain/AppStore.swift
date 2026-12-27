@@ -62,6 +62,9 @@ final class AppStore: ObservableObject {
     /// 豆包额度官方约 5 分钟更新一次：每个账号至少隔 5 分钟再拉，手动刷新不受限。
     private var doubaoNextFetch: [String: Date] = [:]
     private var doubaoDetailsNextFetch: [String: Date] = [:]
+    private var doubaoDetailsInFlight: Set<String> = []
+    /// 豆包使用明细按增量拉取后，5 分钟检查一次即可；不跟随 Cursor 的长重试周期等待。
+    private static let doubaoDetailsInterval: TimeInterval = 300
     /// 真实用户名只拉一次；失败后不跟着每轮额度刷新反复拉整页 HTML。
     private var doubaoNameTried: Set<String> = []
 
@@ -233,6 +236,7 @@ final class AppStore: ObservableObject {
         collectorTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 await self.refreshCollectorLease()
+                await self.collectDueDoubaoDetails()
                 do {
                     try await Task.sleep(nanoseconds: 40_000_000_000)
                 } catch {
@@ -831,6 +835,7 @@ final class AppStore: ObservableObject {
             let usageToken = hasWeb ? acc.webToken : acc.token
             let detailsDue = acc.provider == AccountProvider.doubao
                 && shouldCollectDetails
+                && !doubaoDetailsInFlight.contains(acc.id)
                 && (forced || Self.doubaoDetailsAllowed(doubaoDetailsNextFetch[acc.id]))
             return RefreshTarget(
                 id: acc.id,
@@ -839,6 +844,7 @@ final class AppStore: ObservableObject {
                 provider: acc.provider,
                 decryptFailed: acc.tokenDecryptFailed,
                 includeDoubaoUsage: detailsDue,
+                doubaoSinceMs: detailsDue ? CloudUsageCache.shared.doubaoWatermark(accountId: acc.id) : 0,
                 label: acc.displayLabel
             )
         }
@@ -868,9 +874,12 @@ final class AppStore: ObservableObject {
         }
         let client = self.client
         let doubaoClient = self.doubaoClient
+        let detailsInFlight = Set(ordered.filter(\.includeDoubaoUsage).map(\.id))
+        doubaoDetailsInFlight.formUnion(detailsInFlight)
         var outcomes: [Outcome] = await RefreshGeneration.mapBounded(ordered) { acc in
             await Self.fetchOne(client: client, doubaoClient: doubaoClient, account: acc)
         }
+        doubaoDetailsInFlight.subtract(detailsInFlight)
         for o in outcomes {
             applyActiveOutcome(o, generation: generation)
         }
@@ -894,8 +903,7 @@ final class AppStore: ObservableObject {
         for o in outcomes where o.provider == AccountProvider.doubao {
             doubaoNextFetch[o.id] = Self.nextDoubaoFetch(config.refreshIntervalMinutes)
             if o.doubaoUsageAttempted {
-                let nextDelay: TimeInterval = o.doubaoUsageError == nil ? 1800 : 300
-                doubaoDetailsNextFetch[o.id] = Date().addingTimeInterval(nextDelay)
+                doubaoDetailsNextFetch[o.id] = Date().addingTimeInterval(Self.doubaoDetailsInterval)
             }
         }
 
@@ -1046,25 +1054,51 @@ final class AppStore: ObservableObject {
             return
         }
         let accounts = config.doubaoAccounts.filter { !$0.token.trimmingCharacters(in: .whitespaces).isEmpty }
-        let due = accounts.filter { force || Self.doubaoDetailsAllowed(doubaoDetailsNextFetch[$0.id]) }
+        let due = accounts.filter {
+            !doubaoDetailsInFlight.contains($0.id)
+                && (force || Self.doubaoDetailsAllowed(doubaoDetailsNextFetch[$0.id]))
+        }
         guard !due.isEmpty else {
             if config.syncEnabled { _ = await reconcileAccounts() }
             return
         }
+        await fetchDoubaoDetails(due)
+        if config.syncEnabled { _ = await reconcileAccounts() }
+    }
+
+    /// 独立的豆包明细后台轮询：每 40 秒检查一次到期账号，成功/失败后 5 分钟再试。
+    private func collectDueDoubaoDetails() async {
+        guard shouldCollectDetails else { return }
+        let due = config.doubaoAccounts.filter {
+            !$0.token.trimmingCharacters(in: .whitespaces).isEmpty
+                && !doubaoDetailsInFlight.contains($0.id)
+                && Self.doubaoDetailsAllowed(doubaoDetailsNextFetch[$0.id])
+        }
+        guard !due.isEmpty else { return }
+        await fetchDoubaoDetails(due)
+        if config.syncEnabled { enqueueReconcile(refresh: false) }
+    }
+
+    private func fetchDoubaoDetails(_ accounts: [Account]) async {
+        guard !accounts.isEmpty else { return }
+        let ids = Set(accounts.map(\.id))
+        doubaoDetailsInFlight.formUnion(ids)
+        defer { doubaoDetailsInFlight.subtract(ids) }
         let client = doubaoClient
-        for acc in due {
+        for acc in accounts {
+            doubaoDetailsNextFetch[acc.id] = Date().addingTimeInterval(Self.doubaoDetailsInterval)
             let result = await client.fetchUsageDetails(
                 cookie: acc.token,
                 accountId: acc.id,
                 label: acc.displayLabel,
-                timeout: 20
+                timeout: 20,
+                incrementalSinceMs: CloudUsageCache.shared.doubaoWatermark(accountId: acc.id)
             )
-            doubaoDetailsNextFetch[acc.id] = Date().addingTimeInterval(result.error == nil ? 1800 : 300)
+            doubaoDetailsNextFetch[acc.id] = Date().addingTimeInterval(Self.doubaoDetailsInterval)
             if let err = result.error {
                 AppLog.log("豆包使用明细同步失败（\(acc.id)）: \(err)")
             }
         }
-        if config.syncEnabled { _ = await reconcileAccounts() }
     }
 
     private static func nextDoubaoFetch(_ refreshMinutes: Int) -> Date {
@@ -1233,6 +1267,7 @@ final class AppStore: ObservableObject {
         var provider: String
         var decryptFailed: Bool
         var includeDoubaoUsage: Bool = false
+        var doubaoSinceMs: Int64 = 0
         var label: String = ""
     }
 
@@ -1271,7 +1306,8 @@ final class AppStore: ObservableObject {
                         cookie: account.token,
                         accountId: account.id,
                         label: account.label,
-                        timeout: 20
+                        timeout: 20,
+                        incrementalSinceMs: account.doubaoSinceMs
                     )
                     fetched = detail.fetched
                     stored = detail.stored

@@ -236,7 +236,8 @@ extension DoubaoClient {
         cookie rawCookie: String,
         accountId: String,
         label: String = "",
-        timeout: TimeInterval? = nil
+        timeout: TimeInterval? = nil,
+        incrementalSinceMs: Int64 = 0
     ) async -> DoubaoUsageSyncResult {
         let cookie = DoubaoCredentials.normalize(rawCookie)
         if cookie.isEmpty { return DoubaoUsageSyncResult(error: "未配置豆包 Cookie") }
@@ -277,8 +278,17 @@ extension DoubaoClient {
                     break
                 }
                 if let entries = parsed["entries"] as? [[String: Any]], !entries.isEmpty {
-                    incoming.append(contentsOf: entries)
-                    fetched += entries.count
+                    var reachedKnown = false
+                    for entry in entries {
+                        guard let record = DoubaoUsageRecord(dict: entry) else { continue }
+                        if incrementalSinceMs > 0 && record.timestampMs < incrementalSinceMs {
+                            reachedKnown = true
+                            continue
+                        }
+                        incoming.append(entry)
+                        fetched += 1
+                    }
+                    if reachedKnown { break }
                 }
                 let hasMore = parsed["has_more"] as? Bool ?? false
                 let next = (parsed["next_cursor"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
