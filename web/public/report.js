@@ -84,7 +84,8 @@
    * - 标准套餐参考价：9,000 积分/月 ≈ ¥68，即 ¥68/9000 每积分；
    * - 参考模型 Doubao-Seed-2.2-turbo：输入 ¥3/百万 Token、输出 ¥15/百万 Token；
    * - 按输入:输出 = 4:1 混合估算，混合单价 = (4×3 + 1×15) / 5 = ¥5.4/百万 Token；
-   * - 仅「对话」记录参与估算，图片生成、视频生成不折算 Token。
+   * - 仅「对话」记录参与估算，图片生成、视频生成不折算 Token；
+ * - 使用优惠前原价积分（消耗积分 + 折扣/免费抵扣）估算，避免免费或打折记录被低估。
    */
   const DOUBAO_TOKEN_ESTIMATE = (() => {
     const planPoints = 9000;
@@ -105,7 +106,7 @@
       blendedCnyPerMillion,
       cnyPerPoint,
       tokensPerPoint: (cnyPerPoint / blendedCnyPerMillion) * 1_000_000,
-      note: "参考估算，非真实 Token 用量",
+      note: "参考估算，按优惠前原价积分折算，非真实 Token 用量",
     };
   })();
 
@@ -175,6 +176,7 @@
     const sourceMap = new Map();
     let totalPoints = 0;
     let chatPoints = 0;
+    let chatListPoints = 0;
     let savedPoints = 0;
     let freeCount = 0;
     let latestMs = 0;
@@ -188,17 +190,21 @@
       const model = rec.model && String(rec.model).trim() ? String(rec.model).trim() : "—";
       const source = String(rec.source_name || "").trim() || String(rec.source_code || "").trim() || "未知来源";
       totalPoints += info.consumed;
-      if (isChat) chatPoints += info.consumed;
+      if (isChat) {
+        chatPoints += info.consumed;
+        chatListPoints += info.list;
+      }
       savedPoints += info.saved;
       if (info.free) freeCount++;
       if (ts > latestMs) latestMs = ts;
       counts[kind] += 1;
 
       const day = eventDate(ts);
-      const drow = dailyMap.get(day) || { date: day, points: 0, chatPoints: 0, count: 0, chatCount: 0, freeCount: 0, chatFreeCount: 0, savedPoints: 0 };
+      const drow = dailyMap.get(day) || { date: day, points: 0, chatPoints: 0, chatListPoints: 0, count: 0, chatCount: 0, freeCount: 0, chatFreeCount: 0, savedPoints: 0 };
       drow.points += info.consumed;
       if (isChat) {
         drow.chatPoints += info.consumed;
+        drow.chatListPoints += info.list;
         drow.chatCount += 1;
         if (info.free) drow.chatFreeCount += 1;
       }
@@ -207,9 +213,12 @@
       drow.savedPoints += info.saved;
       dailyMap.set(day, drow);
 
-      const mrow = modelMap.get(model) || { name: model, points: 0, chatPoints: 0, count: 0, freeCount: 0, savedPoints: 0 };
+      const mrow = modelMap.get(model) || { name: model, points: 0, chatPoints: 0, chatListPoints: 0, count: 0, freeCount: 0, savedPoints: 0 };
       mrow.points += info.consumed;
-      if (isChat) mrow.chatPoints += info.consumed;
+      if (isChat) {
+        mrow.chatPoints += info.consumed;
+        mrow.chatListPoints += info.list;
+      }
       mrow.count += 1;
       if (info.free) mrow.freeCount += 1;
       mrow.savedPoints += info.saved;
@@ -226,18 +235,19 @@
     const models = Array.from(modelMap.values())
       .sort((a, b) => b.points - a.points || b.count - a.count || a.name.localeCompare(b.name, "zh-CN"))
       .map((row) => Object.assign({}, row, {
-        estimatedTokens: estimateDoubaoChatTokens(row.chatPoints),
+        estimatedTokens: estimateDoubaoChatTokens(row.chatListPoints),
         share: totalPoints > 0 ? row.points / totalPoints : 0,
       }));
     const sources = Array.from(sourceMap.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh-CN"));
     const daily = Array.from(dailyMap.values())
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
-      .map((row) => Object.assign({}, row, { estimatedTokens: estimateDoubaoChatTokens(row.chatPoints) }));
+      .map((row) => Object.assign({}, row, { estimatedTokens: estimateDoubaoChatTokens(row.chatListPoints) }));
     return {
       eventCount: list.length,
       totalPoints,
       chatPoints,
-      estimatedTokens: estimateDoubaoChatTokens(chatPoints),
+      chatListPoints,
+      estimatedTokens: estimateDoubaoChatTokens(chatListPoints),
       savedPoints,
       freeCount,
       counts,
@@ -276,6 +286,7 @@
         label: day.length >= 10 ? day.slice(5) : day,
         points: 0,
         chatPoints: 0,
+        chatListPoints: 0,
         count: 0,
         chatCount: 0,
         freeCount: 0,
@@ -284,7 +295,10 @@
         sliceMap: new Map(),
       };
       drow.points += info.consumed;
-      if (isChat) drow.chatPoints += info.consumed;
+      if (isChat) {
+        drow.chatPoints += info.consumed;
+        drow.chatListPoints += info.list;
+      }
       drow.count += 1;
       if (isChat) drow.chatCount += 1;
       if (info.free) drow.freeCount += 1;
@@ -295,6 +309,7 @@
         model,
         points: 0,
         chatPoints: 0,
+        chatListPoints: 0,
         count: 0,
         chatCount: 0,
         freeCount: 0,
@@ -302,7 +317,10 @@
         savedPoints: 0,
       };
       srow.points += info.consumed;
-      if (isChat) srow.chatPoints += info.consumed;
+      if (isChat) {
+        srow.chatPoints += info.consumed;
+        srow.chatListPoints += info.list;
+      }
       srow.count += 1;
       if (isChat) srow.chatCount += 1;
       if (info.free) srow.freeCount += 1;
@@ -321,14 +339,15 @@
         const slices = models
           .map((name) => row.sliceMap.get(name))
           .filter(Boolean)
-          .map((slice) => Object.assign({}, slice, { estimatedTokens: estimateDoubaoChatTokens(slice.chatPoints) }));
+          .map((slice) => Object.assign({}, slice, { estimatedTokens: estimateDoubaoChatTokens(slice.chatListPoints) }));
         return {
           key: row.key,
           date: row.date,
           label: row.label,
           points: row.points,
           chatPoints: row.chatPoints,
-          estimatedTokens: estimateDoubaoChatTokens(row.chatPoints),
+          chatListPoints: row.chatListPoints,
+          estimatedTokens: estimateDoubaoChatTokens(row.chatListPoints),
           count: row.count,
           chatCount: row.chatCount,
           freeCount: row.freeCount,

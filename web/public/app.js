@@ -3556,7 +3556,7 @@
         : "点模型名可筛选明细";
     }
     el.doubaoModelsHead.innerHTML =
-      '<tr><th>模型</th><th class="num">消耗积分</th><th class="num" title="仅对话模型按参考口径估算">≈ Token（估）</th><th class="num">次数</th><th class="num">免费次数</th><th class="num">节省积分</th><th class="num">占比</th></tr>';
+      '<tr><th>模型</th><th class="num">消耗积分</th><th class="num" title="仅对话模型按优惠前原价积分（含免费/折扣抵扣）估算">≈ Token（估）</th><th class="num">次数</th><th class="num">免费次数</th><th class="num">节省积分</th><th class="num">占比</th></tr>';
     if (!report.models.length) {
       el.doubaoModelsBody.innerHTML = '<tr><td colspan="7" class="empty-row">当前筛选没有豆包消耗</td></tr>';
       return;
@@ -3568,7 +3568,7 @@
         "<tr>" +
         `<td><button type="button" class="model-link${active}" data-model="${escapeHtml(row.name)}">${escapeHtml(row.name)}</button></td>` +
         `<td class="num">${row.points > 0 ? escapeHtml(R.formatPoints(row.points)) : "—"}</td>` +
-        `<td class="num" title="${row.estimatedTokens > 0 ? "按对话积分参考估算" : "图片/视频或零积分不参与 Token 估算"}">${row.estimatedTokens > 0 ? escapeHtml(R.formatTokenCount(row.estimatedTokens)) : "—"}</td>` +
+        `<td class="num" title="${row.estimatedTokens > 0 ? "按对话优惠前原价积分估算（已计入折扣与免费抵扣）" : "图片/视频或零原价积分不参与 Token 估算"}">${row.estimatedTokens > 0 ? escapeHtml(R.formatTokenCount(row.estimatedTokens)) : "—"}</td>` +
         `<td class="num">${row.count}</td>` +
         `<td class="num">${row.freeCount > 0 ? row.freeCount : "—"}</td>` +
         `<td class="num">${row.savedPoints > 0 ? escapeHtml(R.formatPoints(row.savedPoints)) : "—"}</td>` +
@@ -3688,7 +3688,7 @@
     const tokensPerPointText = Math.round(Number(est.tokensPerPoint) || 0).toLocaleString("en-US");
     const cells = [
       ["消耗积分", R.formatPoints(report.totalPoints), `${paidCount} 次计费`],
-      ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), `仅对话 · ${tokensPerPointText} Token/积分`],
+      ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), `仅对话 · 含折扣 · ${tokensPerPointText} Token/积分`],
       ["节省积分", R.formatPoints(report.savedPoints), `免费 ${Number(report.freeCount) || 0} 次`],
       ["对话", Number(counts.chat || 0).toLocaleString("en-US"), ""],
       ["图片生成", Number(counts.image || 0).toLocaleString("en-US"), ""],
@@ -3701,7 +3701,7 @@
       el.doubaoEstimateNote.textContent =
         `≈ Token 为参考估算，不是真实 Token 用量：按标准套餐 ${Number(est.planPoints).toLocaleString("en-US")} 积分 ≈ ¥${est.planCny}、` +
         `${est.model} 输入 ¥${est.inputCnyPerMillion} / 输出 ¥${est.outputCnyPerMillion}（每百万 Token，输入:输出 = ${est.inputOutputRatio}，混合 ¥${blended}/百万）折算；` +
-        `仅对话计入（输入占 ${ratio}%），图片、视频及免费记录不计入。`;
+        `仅对话计入，按优惠前原价积分（消耗积分 + 折扣/免费抵扣）折算，输入占 ${ratio}%；图片、视频不计入。`;
     }
     const metaParts = [];
     metaParts.push(`模型 ${Number(report.modelsCount) || 0} 个`);
@@ -3817,7 +3817,7 @@
     const tokensPerPointText = Math.round(Number(est.tokensPerPoint) || 0).toLocaleString("en-US");
     const cells = [
       ["消耗积分", R.formatPoints(report.totalPoints), `${paidCount} 次计费`],
-      ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), `仅对话 · ${tokensPerPointText} Token/积分`],
+      ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), `仅对话 · 含折扣 · ${tokensPerPointText} Token/积分`],
       ["节省积分", R.formatPoints(report.savedPoints), `免费 ${report.freeCount} 次`],
       ["对话", counts.chat.toLocaleString("en-US"), ""],
       ["图片生成", counts.image.toLocaleString("en-US"), ""],
@@ -3830,7 +3830,7 @@
       el.doubaoEstimateNote.textContent =
         `≈ Token 为参考估算，不是真实 Token 用量：按标准套餐 ${est.planPoints.toLocaleString("en-US")} 积分 ≈ ¥${est.planCny}、` +
         `${est.model} 输入 ¥${est.inputCnyPerMillion} / 输出 ¥${est.outputCnyPerMillion}（每百万 Token，输入:输出 = ${est.inputOutputRatio}，混合 ¥${blended}/百万）折算；` +
-        `仅对话计入（输入占 ${ratio}%），图片、视频及免费记录不计入。`;
+        `仅对话计入，按优惠前原价积分（消耗积分 + 折扣/免费抵扣）折算，输入占 ${ratio}%；图片、视频不计入。`;
     }
 
     const metaParts = [];

@@ -498,7 +498,7 @@ DOUBAO_TOKEN_ESTIMATE = {
     "blendedCnyPerMillion": 5.4,
     "cnyPerPoint": 68.0 / 9000.0,
     "tokensPerPoint": ((68.0 / 9000.0) / 5.4) * 1_000_000.0,
-    "note": "参考估算，非真实 Token 用量",
+    "note": "参考估算，按优惠前原价积分折算，非真实 Token 用量",
 }
 
 
@@ -562,7 +562,7 @@ def build_doubao_report(records) -> dict:
     daily_map: dict[str, dict] = {}
     model_map: dict[str, dict] = {}
     source_map: dict[str, dict] = {}
-    total_points = chat_points = saved_points = 0.0
+    total_points = chat_points = chat_list_points = saved_points = 0.0
     free_count = 0
     latest_ms = 0
 
@@ -577,6 +577,7 @@ def build_doubao_report(records) -> dict:
         total_points += info["consumed"]
         if is_chat:
             chat_points += info["consumed"]
+            chat_list_points += info["list"]
         saved_points += info["saved"]
         if info["free"]:
             free_count += 1
@@ -586,12 +587,13 @@ def build_doubao_report(records) -> dict:
 
         day = event_date(ts)
         drow = daily_map.get(day) or {
-            "date": day, "points": 0.0, "chatPoints": 0.0, "count": 0,
+            "date": day, "points": 0.0, "chatPoints": 0.0, "chatListPoints": 0.0, "count": 0,
             "chatCount": 0, "freeCount": 0, "chatFreeCount": 0, "savedPoints": 0.0,
         }
         drow["points"] += info["consumed"]
         if is_chat:
             drow["chatPoints"] += info["consumed"]
+            drow["chatListPoints"] += info["list"]
             drow["chatCount"] += 1
             if info["free"]:
                 drow["chatFreeCount"] += 1
@@ -602,11 +604,12 @@ def build_doubao_report(records) -> dict:
         daily_map[day] = drow
 
         mrow = model_map.get(model) or {
-            "name": model, "points": 0.0, "chatPoints": 0.0, "count": 0, "freeCount": 0, "savedPoints": 0.0,
+            "name": model, "points": 0.0, "chatPoints": 0.0, "chatListPoints": 0.0, "count": 0, "freeCount": 0, "savedPoints": 0.0,
         }
         mrow["points"] += info["consumed"]
         if is_chat:
             mrow["chatPoints"] += info["consumed"]
+            mrow["chatListPoints"] += info["list"]
         mrow["count"] += 1
         if info["free"]:
             mrow["freeCount"] += 1
@@ -624,20 +627,21 @@ def build_doubao_report(records) -> dict:
     models = []
     for row in sorted(model_map.values(), key=lambda r: (-r["points"], -r["count"], r["name"])):
         item = dict(row)
-        item["estimatedTokens"] = estimate_doubao_chat_tokens(row["chatPoints"])
+        item["estimatedTokens"] = estimate_doubao_chat_tokens(row["chatListPoints"])
         item["share"] = (row["points"] / total_points) if total_points > 0 else 0.0
         models.append(item)
     sources = sorted(source_map.values(), key=lambda r: (-r["count"], r["name"]))
     daily = []
     for row in sorted(daily_map.values(), key=lambda r: r["date"]):
         item = dict(row)
-        item["estimatedTokens"] = estimate_doubao_chat_tokens(row["chatPoints"])
+        item["estimatedTokens"] = estimate_doubao_chat_tokens(row["chatListPoints"])
         daily.append(item)
     return {
         "eventCount": len(records),
         "totalPoints": total_points,
         "chatPoints": chat_points,
-        "estimatedTokens": estimate_doubao_chat_tokens(chat_points),
+        "chatListPoints": chat_list_points,
+        "estimatedTokens": estimate_doubao_chat_tokens(chat_list_points),
         "savedPoints": saved_points,
         "freeCount": free_count,
         "counts": counts,
@@ -673,6 +677,7 @@ def build_doubao_chart(records) -> dict:
             "key": day,
             "points": 0.0,
             "chatPoints": 0.0,
+            "chatListPoints": 0.0,
             "count": 0,
             "chatCount": 0,
             "freeCount": 0,
@@ -683,6 +688,7 @@ def build_doubao_chart(records) -> dict:
         drow["points"] += info["consumed"]
         if is_chat:
             drow["chatPoints"] += info["consumed"]
+            drow["chatListPoints"] += info["list"]
         drow["count"] += 1
         if is_chat:
             drow["chatCount"] += 1
@@ -696,6 +702,7 @@ def build_doubao_chart(records) -> dict:
             "model": model,
             "points": 0.0,
             "chatPoints": 0.0,
+            "chatListPoints": 0.0,
             "count": 0,
             "chatCount": 0,
             "freeCount": 0,
@@ -705,6 +712,7 @@ def build_doubao_chart(records) -> dict:
         cell["points"] += info["consumed"]
         if is_chat:
             cell["chatPoints"] += info["consumed"]
+            cell["chatListPoints"] += info["list"]
         cell["count"] += 1
         if is_chat:
             cell["chatCount"] += 1
@@ -730,7 +738,7 @@ def build_doubao_chart(records) -> dict:
             if not cell:
                 continue
             item = dict(cell)
-            item["estimatedTokens"] = estimate_doubao_chat_tokens(cell["chatPoints"])
+            item["estimatedTokens"] = estimate_doubao_chat_tokens(cell["chatListPoints"])
             slices.append(item)
         buckets.append({
             "key": day,
@@ -738,7 +746,8 @@ def build_doubao_chart(records) -> dict:
             "label": day[5:] if len(day) >= 10 else day,
             "points": drow["points"],
             "chatPoints": drow["chatPoints"],
-            "estimatedTokens": estimate_doubao_chat_tokens(drow["chatPoints"]),
+            "chatListPoints": drow["chatListPoints"],
+            "estimatedTokens": estimate_doubao_chat_tokens(drow["chatListPoints"]),
             "count": drow["count"],
             "chatCount": drow["chatCount"],
             "freeCount": drow["freeCount"],
