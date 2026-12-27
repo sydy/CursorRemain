@@ -82,6 +82,25 @@ struct FlyoutTrendBar: Identifiable {
     let isToday: Bool
 }
 
+enum FlyoutTrendChartStyle: String, CaseIterable {
+    case bars
+    case line
+
+    static let storageKey = "flyoutTrendChartStyle"
+
+    static var persisted: FlyoutTrendChartStyle {
+        if let raw = UserDefaults.standard.string(forKey: storageKey),
+           let style = FlyoutTrendChartStyle(rawValue: raw) {
+            return style
+        }
+        return .bars
+    }
+
+    static func persist(_ style: FlyoutTrendChartStyle) {
+        UserDefaults.standard.set(style.rawValue, forKey: storageKey)
+    }
+}
+
 enum FlyoutFormat {
     static func percent(_ value: Double, showLessThanOne: Bool = false) -> String {
         let clamped = min(100, max(0, value))
@@ -336,6 +355,7 @@ private struct FlyoutTheme {
 struct FlyoutView: View {
     @ObservedObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
+    @State private var trendStyle: FlyoutTrendChartStyle = .persisted
 
     private var dark: Bool { colorScheme == .dark }
 
@@ -697,21 +717,33 @@ struct FlyoutView: View {
     private func cursorTrend(_ usage: UsageSnapshot, theme: FlyoutTheme) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
-                FlyoutTrendIcon(theme: theme)
+                FlyoutTrendIcon(style: trendStyle, theme: theme)
                     .frame(width: 18, height: 18)
 
                 Text("近 7 天消耗")
                     .font(.system(size: 12.2, weight: .semibold))
                     .foregroundStyle(theme.cursorTrendTitle)
 
-                Spacer(minLength: 6)
+                Spacer(minLength: 5)
                 estimatePill(usage, theme: theme)
+                FlyoutTrendSwitch(selected: trendStyle, theme: theme) { style in
+                    guard style != trendStyle else { return }
+                    trendStyle = style
+                    FlyoutTrendChartStyle.persist(style)
+                }
             }
             .frame(height: 20)
 
-            FlyoutTrendBars(points: store.historyPoints, theme: theme)
-                .frame(height: 62)
-                .padding(.top, 2)
+            Group {
+                switch trendStyle {
+                case .bars:
+                    FlyoutTrendBars(points: store.historyPoints, theme: theme)
+                case .line:
+                    FlyoutTrendLine(points: store.historyPoints, theme: theme)
+                }
+            }
+            .frame(height: 62)
+            .padding(.top, 2)
         }
         .frame(height: FlyoutLayout.cursorTrendHeight, alignment: .top)
     }
@@ -1434,6 +1466,7 @@ private struct FlyoutSparkle: Shape {
 }
 
 private struct FlyoutTrendIcon: View {
+    let style: FlyoutTrendChartStyle
     let theme: FlyoutTheme
 
     var body: some View {
@@ -1441,21 +1474,80 @@ private struct FlyoutTrendIcon: View {
             RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                 .fill(theme.cursorTrendIconBg)
             GeometryReader { geo in
+                let w = geo.size.width
                 let h = geo.size.height
-                HStack(alignment: .bottom, spacing: 1.4) {
-                    ForEach([0.34, 0.54, 0.74, 0.96], id: \.self) { ratio in
-                        Capsule()
-                            .fill(theme.trendLine.opacity(ratio > 0.9 ? 0.95 : 0.72))
-                            .frame(width: 2.4, height: h * ratio)
+                switch style {
+                case .bars:
+                    HStack(alignment: .bottom, spacing: 1.4) {
+                        ForEach([0.34, 0.54, 0.74, 0.96], id: \.self) { ratio in
+                            Capsule()
+                                .fill(theme.trendLine.opacity(ratio > 0.9 ? 0.95 : 0.72))
+                                .frame(width: 2.4, height: h * ratio)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                case .line:
+                    ZStack {
+                        Path { path in
+                            path.move(to: CGPoint(x: w * 0.20, y: h * 0.72))
+                            path.addLine(to: CGPoint(x: w * 0.40, y: h * 0.46))
+                            path.addLine(to: CGPoint(x: w * 0.62, y: h * 0.58))
+                            path.addLine(to: CGPoint(x: w * 0.82, y: h * 0.26))
+                        }
+                        .stroke(theme.trendLine, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                        Circle()
+                            .fill(theme.trendLine)
+                            .frame(width: 3, height: 3)
+                            .position(x: w * 0.82, y: h * 0.26)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
             .padding(3.4)
         }
         .overlay(
             RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                 .strokeBorder(Color.white.opacity(theme.dark ? 0.06 : 0.45), lineWidth: 0.6)
+        )
+    }
+}
+
+private struct FlyoutTrendSwitch: View {
+    let selected: FlyoutTrendChartStyle
+    let theme: FlyoutTheme
+    let onSelect: (FlyoutTrendChartStyle) -> Void
+
+    var body: some View {
+        HStack(spacing: 1) {
+            ForEach(FlyoutTrendChartStyle.allCases, id: \.self) { style in
+                let active = style == selected
+                Button {
+                    onSelect(style)
+                } label: {
+                    Image(systemName: style == .bars ? "chart.bar.fill" : "chart.line.uptrend.xyaxis")
+                        .font(.system(size: 8.8, weight: .semibold))
+                        .foregroundStyle(active ? theme.trendLine : theme.trendAxis.opacity(0.85))
+                        .frame(width: 20, height: 16)
+                        .background {
+                            if active {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(theme.dark ? Color.white.opacity(0.11) : Color.white.opacity(0.86))
+                                    .shadow(color: theme.trendLine.opacity(theme.dark ? 0.20 : 0.13), radius: 1.5, x: 0, y: 0.7)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .help(style == .bars ? "柱状图" : "折线图")
+                .accessibilityLabel(style == .bars ? "切换为柱状图" : "切换为折线图")
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(theme.trendLine.opacity(theme.dark ? 0.13 : 0.085))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(theme.trendLine.opacity(theme.dark ? 0.18 : 0.14), lineWidth: 0.7)
         )
     }
 }
@@ -1826,6 +1918,135 @@ private struct FlyoutTrendBars: View {
                         .font(.system(size: 9.0, weight: bar.isToday ? .semibold : .medium))
                         .monospacedDigit()
                         .foregroundStyle(bar.isToday ? theme.cursorTrendTitle.opacity(0.82) : theme.trendAxis)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 12)
+            .padding(.top, 2.5)
+        }
+    }
+}
+
+private struct FlyoutTrendLine: View {
+    let points: [HistoryPoint]
+    let theme: FlyoutTheme
+
+    private let labelHeight: CGFloat = 10
+    private let plotHeight: CGFloat = 36
+    private let topPad: CGFloat = 12
+    private let bottomPad: CGFloat = 1
+
+    var body: some View {
+        let days = FlyoutFormat.trendBars(points)
+        let maxUsed = days.map(\.used).max() ?? 0
+        let hasData = points.count >= 2
+        let hasUsage = hasData && maxUsed > 0.05
+
+        VStack(spacing: 0) {
+            ZStack {
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    let h = geo.size.height
+                    let usableHeight = max(1, h - topPad - bottomPad)
+                    let baseline = h - bottomPad
+                    let step = w / CGFloat(max(1, days.count))
+                    let scaleMax = max(0.05, maxUsed)
+                    let positions: [CGPoint] = days.enumerated().map { index, day in
+                        CGPoint(
+                            x: step * (CGFloat(index) + 0.5),
+                            y: topPad + usableHeight * CGFloat(1 - min(1, max(0, day.used / scaleMax)))
+                        )
+                    }
+
+                    ZStack(alignment: .topLeading) {
+                        if hasUsage {
+                            Path { path in
+                                let ys = [topPad + usableHeight * 0.33, topPad + usableHeight * 0.68]
+                                for y in ys {
+                                    path.move(to: CGPoint(x: step * 0.5, y: y))
+                                    path.addLine(to: CGPoint(x: w - step * 0.5, y: y))
+                                }
+                            }
+                            .stroke(theme.trendLine.opacity(theme.dark ? 0.16 : 0.13), style: StrokeStyle(lineWidth: 0.6, dash: [2.5, 3]))
+
+                            Path { path in
+                                guard let first = positions.first, let last = positions.last else { return }
+                                path.move(to: CGPoint(x: first.x, y: baseline))
+                                for point in positions {
+                                    path.addLine(to: point)
+                                }
+                                path.addLine(to: CGPoint(x: last.x, y: baseline))
+                                path.closeSubpath()
+                            }
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        theme.trendLine.opacity(theme.dark ? 0.30 : 0.24),
+                                        theme.trendLine.opacity(theme.dark ? 0.07 : 0.04)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+
+                            Path { path in
+                                guard let first = positions.first else { return }
+                                path.move(to: first)
+                                for point in positions.dropFirst() {
+                                    path.addLine(to: point)
+                                }
+                            }
+                            .stroke(theme.trendLine, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                            .shadow(color: theme.trendLine.opacity(theme.dark ? 0.28 : 0.20), radius: 2.5, x: 0, y: 1)
+                        }
+
+                        ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
+                            if index < positions.count {
+                                let point = positions[index]
+                                if hasUsage {
+                                    Circle()
+                                        .fill(theme.dark ? Color(hex: 0x152238) : Color.white)
+                                        .frame(width: day.isToday ? 6.4 : 5.4, height: day.isToday ? 6.4 : 5.4)
+                                        .overlay(
+                                            Circle()
+                                                .fill(theme.trendLine)
+                                                .frame(width: day.isToday ? 4.2 : 3.4, height: day.isToday ? 4.2 : 3.4)
+                                        )
+                                        .position(point)
+                                }
+                                Text(hasUsage ? FlyoutFormat.barValueText(day.used) : " ")
+                                    .font(.system(size: 8.2, weight: day.isToday ? .bold : .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(day.isToday ? theme.trendLine : theme.trendAxis)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                    .frame(width: 30, height: labelHeight, alignment: .center)
+                                    .position(x: point.x, y: max(5, point.y - 9.5))
+                            }
+                        }
+                    }
+                }
+
+                if !hasUsage {
+                    Text(points.count >= 2 ? "近 7 天暂无消耗" : "刷新几次后显示每日消耗")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(theme.trendAxis)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(theme.cursorFactBg.opacity(0.9), in: Capsule())
+                        .offset(y: 4)
+                }
+            }
+            .frame(height: labelHeight + 1.5 + plotHeight)
+
+            HStack(spacing: 0) {
+                ForEach(days) { day in
+                    Text(day.label)
+                        .font(.system(size: 9.0, weight: day.isToday ? .semibold : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(day.isToday ? theme.cursorTrendTitle.opacity(0.82) : theme.trendAxis)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
