@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import math
 import mimetypes
@@ -73,12 +74,10 @@ DOUBAO_USAGE_FIELDS = (
     "category",
 )
 EVENT_FIELDS = (
-    "id",
     "timestamp_ms",
     "model",
     "kind",
     "user_email",
-    "owning_user",
     "tokens",
     "input_tokens",
     "output_tokens",
@@ -730,7 +729,23 @@ class Handler(BaseHTTPRequestHandler):
         email = me.get("email", "")
         storage = me.get("sync_storage", "server")
         payload = self.upstream.store(token)
-        self._json(200, sanitize_snapshot(payload, email, storage))
+        snapshot = sanitize_snapshot(payload, email, storage)
+        etag_source = f"{email}|{snapshot.get('revision', 0)}|{snapshot.get('updated_at', '')}"
+        etag = '"' + hashlib.sha256(etag_source.encode("utf-8")).hexdigest()[:20] + '"'
+        headers = {"Cache-Control": "private, no-cache", "ETag": etag}
+        inm = (self.headers.get("X-Snapshot-If-None-Match") or self.headers.get("If-None-Match") or "").strip()
+        candidates = []
+        for part in inm.split(","):
+            token = part.strip()
+            if token.startswith("W/"):
+                token = token[2:].strip()
+            if token:
+                candidates.append(token)
+        if "*" in candidates or etag in candidates:
+            self._send(304, b"", "application/json; charset=utf-8", headers)
+            return
+        body = json.dumps(snapshot, ensure_ascii=False).encode("utf-8")
+        self._send(200, body, "application/json; charset=utf-8", headers)
 
     def _handle_login(self):
         if self.mode == "local":

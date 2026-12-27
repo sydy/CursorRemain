@@ -980,11 +980,16 @@
   async function api(path, options) {
     const opts = Object.assign({ credentials: "same-origin", headers: { Accept: "application/json" } }, options || {});
     const resp = await fetch(path, opts);
+    if (resp.status === 304) return { __notModified: true };
     let data = null;
     try {
       data = await resp.json();
     } catch (err) {
       data = null;
+    }
+    if (path === "/api/snapshot" && resp.ok && data && typeof data === "object") {
+      const etag = resp.headers.get("ETag");
+      if (etag) data._etag = etag;
     }
     if (!resp.ok) {
       const error = new Error((data && data.detail) || "请求失败（" + resp.status + "）");
@@ -992,6 +997,86 @@
       throw error;
     }
     return data;
+  }
+
+  /* ---------- 首屏快照缓存：打开页面先渲染上次云端快照，再后台校验刷新 ---------- */
+
+  const SNAPSHOT_CACHE_DB = "cr-web-cache";
+  const SNAPSHOT_CACHE_STORE = "kv";
+  const SNAPSHOT_CACHE_KEY = "snapshot";
+
+  function openSnapshotCache() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error("indexedDB unavailable"));
+        return;
+      }
+      const req = window.indexedDB.open(SNAPSHOT_CACHE_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(SNAPSHOT_CACHE_STORE)) db.createObjectStore(SNAPSHOT_CACHE_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error("open cache failed"));
+      req.onblocked = () => reject(new Error("open cache blocked"));
+    });
+  }
+
+  async function readSnapshotCache() {
+    try {
+      const db = await openSnapshotCache();
+      try {
+        return await new Promise((resolve) => {
+          const tx = db.transaction(SNAPSHOT_CACHE_STORE, "readonly");
+          const req = tx.objectStore(SNAPSHOT_CACHE_STORE).get(SNAPSHOT_CACHE_KEY);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+      } finally {
+        db.close();
+      }
+    } catch (err) {
+      return null;
+    }
+  }
+
+  async function writeSnapshotCache(snap) {
+    if (!snap || typeof snap !== "object") return;
+    try {
+      const db = await openSnapshotCache();
+      try {
+        await new Promise((resolve) => {
+          const tx = db.transaction(SNAPSHOT_CACHE_STORE, "readwrite");
+          tx.objectStore(SNAPSHOT_CACHE_STORE).put(snap, SNAPSHOT_CACHE_KEY);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        });
+      } finally {
+        db.close();
+      }
+    } catch (err) {
+      /* 隐私模式或空间不足时忽略缓存失败 */
+    }
+  }
+
+  async function clearSnapshotCache() {
+    try {
+      const db = await openSnapshotCache();
+      try {
+        await new Promise((resolve) => {
+          const tx = db.transaction(SNAPSHOT_CACHE_STORE, "readwrite");
+          tx.objectStore(SNAPSHOT_CACHE_STORE).delete(SNAPSHOT_CACHE_KEY);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        });
+      } finally {
+        db.close();
+      }
+    } catch (err) {
+      /* ignore */
+    }
   }
 
   function kindKey(kind) {
@@ -1018,6 +1103,7 @@
   }
 
   function showLogin() {
+    clearSnapshotCache();
     if (el.loadingView) el.loadingView.classList.add("hidden");
     if (el.appView) el.appView.classList.add("hidden");
     if (el.loginView) el.loginView.classList.remove("hidden");
@@ -1521,6 +1607,7 @@
     el.loginView.classList.add("hidden");
     el.appView.classList.remove("hidden");
     switchView(state.view);
+    if (!state.desktop && snap.storage !== "local") writeSnapshotCache(snap);
   }
 
   function applyQueryStateToUi() {
@@ -3476,11 +3563,47 @@
     }
     showLoading();
     try {
+      const cached = await readSnapshotCache();
+      if (cached && Array.isArray(cached.accounts)) {
+        let me = null;
+        try {
+          me = await api("/api/me");
+        } catch (err) {
+          if (err.status === 401) {
+            showLogin();
+            return;
+          }
+        }
+        if (me && (!cached.email || cached.email === me.email)) {
+          enterApp(cached);
+          refreshSnapshotInBackground();
+          return;
+        }
+      }
       const snap = await api("/api/snapshot");
       enterApp(snap);
     } catch (err) {
       showLogin();
       if (err.status !== 401) showLoginError(err.message || "无法加载数据");
+    }
+  }
+
+  async function refreshSnapshotInBackground() {
+    try {
+      const current = state.snap;
+      const headers = { Accept: "application/json" };
+      if (current && current._etag) headers["X-Snapshot-If-None-Match"] = current._etag;
+      const snap = await api("/api/snapshot", { headers });
+      if (snap && snap.__notModified) return;
+      if (current && snap && snap.revision === current.revision && snap.updated_at === current.updated_at) return;
+      if (snap && Array.isArray(snap.accounts)) enterApp(snap, true);
+    } catch (err) {
+      if (err.status === 401) {
+        state.snap = null;
+        showLogin();
+        showLoginError("登录已过期，请重新登录");
+      }
+      /* 网络失败时保留已渲染的缓存快照 */
     }
   }
 
