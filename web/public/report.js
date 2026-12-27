@@ -476,7 +476,7 @@
 
   /* 对齐 core cny_by_id：返回 { byId, plan, onDemand, monthly, rate, actual, usesActual, windowPlan } */
   function cnyById(events, spend, allocation, nowMs) {
-    if (!spend) return { byId: {}, plan: 0, onDemand: 0, monthly: 0, rate: 0, actual: 0, usesActual: false, windowPlan: 0 };
+    if (!spend) return { byId: {}, byRef: new Map(), plan: 0, onDemand: 0, monthly: 0, rate: 0, actual: 0, usesActual: false, windowPlan: 0 };
     const rate = clampRate(spend.usd_cny_rate === undefined ? DEFAULT_RATE : spend.usd_cny_rate);
     const monthly = resolveMonthly(spend.monthly_plan_usd, spend.membership_type);
     const actual = clampActual(spend.actual_cny);
@@ -499,15 +499,17 @@
     const includedCount = pool.length;
 
     const byId = {};
+    const byRef = new Map();
     let onDemand = 0;
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
       const amount = inWindow(ev) ? allocateEvent(ev, includedSum, includedCount, windowPlan, rate, usesActual) : 0;
       const key = ev.id ? String(ev.id) : "#" + i;
       byId[key] = amount;
+      byRef.set(ev, amount);
       if (ev.kind === "on_demand") onDemand += amount;
     }
-    return { byId, plan, onDemand, monthly, rate, actual, usesActual, windowPlan };
+    return { byId, byRef, plan, onDemand, monthly, rate, actual, usesActual, windowPlan };
   }
 
   /*
@@ -566,7 +568,7 @@
     for (let i = 0; i < selected.length; i++) {
       const ev = selected[i];
       const key = ev.id ? String(ev.id) : "#" + i;
-      const allocated = split.byId[key] !== undefined ? split.byId[key] : 0;
+      const allocated = split.byRef.has(ev) ? split.byRef.get(ev) : 0;
       const cents = costCents(ev);
       const tokens = Number(ev.tokens) || 0;
       totalTokens += tokens;

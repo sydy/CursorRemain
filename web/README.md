@@ -39,6 +39,7 @@ python3 server.py --host 127.0.0.1 --port 18090 --sync-url http://127.0.0.1:8010
 - 浏览器用「Cursor 余量」云同步账号（邮箱 + 密码）登录；`POST /api/login` 向云同步服务 `/v1/auth/login` 换取访问令牌，放进 `HttpOnly; Secure; SameSite=Lax` Cookie（`cr_web_token`），服务端不保存密码。
 - 认证接口：`POST /api/register`、`POST /api/verify-email`、`POST /api/resend-verification`、`POST /api/password-reset/request`、`POST /api/password-reset/confirm`，均代理到云同步服务并透传业务错误。
 - `GET /api/snapshot` 用 Cookie/`Authorization: Bearer` 读取 `/v1/me` 与 `/v1/store`，按白名单下发账号、设置、Cursor 用量、豆包用量和 `doubao_accounts` 额度概要；Token、密码、Cookie 等敏感字段不会下发，`Cache-Control: no-store`。
+- 数据库查询模式：`GET /api/bootstrap` 读取云端轻量元数据（账号、设置、额度、筛选可选项与记录数，不下发明细）；`GET /api/query/cursor`、`/api/query/doubao` 接收筛选、搜索、排序、分页参数（`page_size=0` 返回全量用于导出），`/api/query/compare` 返回账号对比；服务端从 SQLite 明细索引表查询并返回当前页、KPI、模型汇总、走势与分页信息，浏览器 IndexedDB 只缓存轻量 bootstrap。桌面端本地桥接与 `--snapshot` 本地演示仍走 `/api/snapshot` 整包快照。
 - 云端写入：`PATCH /api/settings`（成本参数）、`PATCH /api/accounts/{id}`（改名/实际月费）、`POST /api/accounts/{id}/active`（默认账号）、`DELETE /api/accounts/{id}`（移除账号）；`POST /api/cloud/password`、`POST /api/cloud/logout`、`DELETE /api/cloud/account` 代理云账号管理。写入时读取最新快照后带 `revision` 做乐观锁更新，冲突自动重试。
 - 只支持云同步的「服务器保存明细」模式；旧版端到端信封模式会提示到桌面端切换。
 - 也接受 `Authorization: Bearer <token>`（用于接口排查与自动测试）。
@@ -62,7 +63,7 @@ python3 server.py --host 127.0.0.1 --port 18090 --sync-url http://127.0.0.1:8010
 - 域名：Cloudflare DNS only `A remain.harker.cn → 81.70.23.233`
 - 代码：`/opt/cursorremain-web/{server.py,public/}`（目录 755、文件 644，属主 `root:root`；服务以 `nobody` 运行，权限不对会报 `Permission denied`）
 - 服务：`systemd` 单元 `cursorremain-web.service`，监听 `127.0.0.1:18090`，参数 `--sync-url http://127.0.0.1:8010 --secure-cookie`
-- 同步服务：CP-1 Docker `cursortokentray-sync`，需包含 `sync_store_doubao_accounts` 表与 `doubao_accounts` 快照字段；旧版同步服务会丢弃豆包额度概要。
+- 同步服务：CP-1 Docker `cursortokentray-sync`（`/opt/cursortokentray-sync`, `/data/sync.db`），包含 `sync_store_doubao_accounts` 表与 `doubao_accounts` 快照字段，以及明细索引表 `sync_detail_index` / `sync_cursor_events` / `sync_doubao_records`；每次快照写入或增量 ingest 会按 revision 重建该用户明细索引，首次查询旧数据时自动补建。
 - Nginx：`/www/server/panel/vhost/nginx/remain.harker.cn.conf`
   - 80 端口只保留 `/.well-known/acme-challenge/` 并 301 到 HTTPS
   - 443 端口反代到 `127.0.0.1:18090`，开启 HSTS、TLS1.2/1.3、gzip 代理压缩

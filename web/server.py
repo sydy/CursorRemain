@@ -187,6 +187,70 @@ def sanitize_snapshot(payload: dict, email: str, storage: str) -> dict:
     }
 
 
+def sanitize_bootstrap(payload: dict, email: str, storage: str) -> dict:
+    """数据库模式的首屏元数据：不含 usage/doubao_usage 数组，只带账号/设置/下拉选项。"""
+    base = sanitize_snapshot(payload, email, storage)
+    base["usage"] = []
+    base["doubao_usage"] = []
+    base["db"] = True
+    query_meta = payload.get("query_meta") if isinstance(payload, dict) else None
+    base["query_meta"] = query_meta if isinstance(query_meta, dict) else {}
+    return base
+
+
+CURSOR_EVENT_OUT_FIELDS = EVENT_FIELDS + ("id", "allocated_cny", "_accountId", "_accountLabel")
+DOUBAO_RECORD_OUT_FIELDS = DOUBAO_USAGE_FIELDS + (
+    "points",
+    "saved_points",
+    "is_free",
+    "_accountId",
+    "_accountLabel",
+)
+
+
+def sanitize_cursor_query(data: dict) -> dict:
+    data = data if isinstance(data, dict) else {}
+    events = [pick(ev, CURSOR_EVENT_OUT_FIELDS) for ev in (data.get("events") or []) if isinstance(ev, dict)]
+    out = {
+        "revision": data.get("revision", 0),
+        "updated_at": data.get("updated_at", ""),
+        "page": data.get("page", 1),
+        "page_size": data.get("page_size", 50),
+        "total_pages": data.get("total_pages", 1),
+        "total": data.get("total", 0),
+        "has_user": bool(data.get("has_user")),
+        "team_scope": bool(data.get("team_scope")),
+        "model_names": [str(name) for name in (data.get("model_names") or []) if isinstance(name, str)],
+        "report": data.get("report") if isinstance(data.get("report"), dict) else {},
+        "events": events,
+        "usage_charts": data.get("usage_charts") if isinstance(data.get("usage_charts"), dict) else {},
+    }
+    return out
+
+
+def sanitize_doubao_query(data: dict) -> dict:
+    data = data if isinstance(data, dict) else {}
+    records = []
+    for rec in data.get("records") or []:
+        if not isinstance(rec, dict):
+            continue
+        item = pick(rec, DOUBAO_RECORD_OUT_FIELDS)
+        if not item.get("id"):
+            continue
+        records.append(item)
+    return {
+        "revision": data.get("revision", 0),
+        "updated_at": data.get("updated_at", ""),
+        "page": data.get("page", 1),
+        "page_size": data.get("page_size", 50),
+        "total_pages": data.get("total_pages", 1),
+        "total": data.get("total", 0),
+        "model_names": [str(name) for name in (data.get("model_names") or []) if isinstance(name, str)],
+        "report": data.get("report") if isinstance(data.get("report"), dict) else {},
+        "records": records,
+    }
+
+
 class ApiError(Exception):
     def __init__(self, status: int, detail: str):
         super().__init__(detail)
@@ -234,6 +298,12 @@ class Upstream:
 
     def store(self, token: str) -> dict:
         return self.request("GET", "/v1/store", token=token)
+
+    def store_query(self, token: str, kind: str, params: dict | None = None) -> dict:
+        suffix = ""
+        if params:
+            suffix = "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None and v != ""})
+        return self.request("GET", f"/v1/store/query/{kind}{suffix}", token=token)
 
     def put_store(self, token: str, revision: int, snapshot: dict) -> dict:
         return self.request("PUT", "/v1/store", {"revision": revision, "snapshot": snapshot}, token=token)
@@ -351,6 +421,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/snapshot":
                 self._handle_snapshot()
+                return
+            if path == "/api/bootstrap":
+                self._handle_bootstrap()
+                return
+            if path in ("/api/query/cursor", "/api/query/doubao", "/api/query/compare"):
+                self._handle_store_query(path.rsplit("/", 1)[-1])
                 return
             if path.startswith("/api/"):
                 self._error(404, "接口不存在")
@@ -488,7 +564,12 @@ class Handler(BaseHTTPRequestHandler):
             mutator(snap)
             try:
                 written = self.upstream.put_store(token, revision, snap)
-                return sanitize_snapshot(written, email, storage)
+                # 数据库模式下写接口也只回元数据（含最新下拉选项），避免每次改设置都回传整包明细
+                try:
+                    boot = self.upstream.store_query(token, "bootstrap")
+                    return sanitize_bootstrap(boot, email, storage)
+                except ApiError:
+                    return sanitize_snapshot(written, email, storage)
             except ApiError as exc:
                 if exc.status == 409 and attempt < 2:
                     time.sleep(0.08)
@@ -717,6 +798,47 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(401, "未登录")
         me = self.upstream.me(token)
         self._json(200, {"email": me.get("email", ""), "sync_storage": me.get("sync_storage", "server")})
+
+    def _require_cloud_ready(self) -> tuple[str, str, str]:
+        if self.mode == "local":
+            raise ApiError(400, "本地演示模式不支持数据库查询")
+        token = self._token()
+        if not token:
+            raise ApiError(401, "未登录")
+        return token, "", ""
+
+    def _handle_bootstrap(self):
+        if self.mode == "local":
+            raise ApiError(400, "本地演示模式不支持数据库查询")
+        token = self._require_token()
+        me = self.upstream.me(token)
+        payload = self.upstream.store_query(token, "bootstrap")
+        self._json(200, sanitize_bootstrap(payload, me.get("email", ""), me.get("sync_storage", "server")))
+
+    def _handle_store_query(self, kind: str):
+        if self.mode == "local":
+            raise ApiError(400, "本地演示模式不支持数据库查询")
+        token = self._require_token()
+        raw_query = urllib.parse.urlsplit(self.path).query
+        parsed = urllib.parse.parse_qs(raw_query, keep_blank_values=True)
+        allowed = {
+            "cursor": ("account_id", "scope", "kind", "category", "model", "cloud", "search", "start", "end", "sort", "dir", "page", "page_size"),
+            "doubao": ("account_id", "type", "model", "search", "start", "end", "sort", "dir", "page", "page_size"),
+            "compare": (),
+        }.get(kind, ())
+        params = {key: parsed[key][-1] for key in allowed if key in parsed}
+        if kind == "compare":
+            data = self.upstream.store_query(token, "compare")
+            payload = {
+                "revision": data.get("revision", 0),
+                "updated_at": data.get("updated_at", ""),
+                "report": data.get("report") if isinstance(data.get("report"), dict) else {},
+            }
+        elif kind == "cursor":
+            payload = sanitize_cursor_query(self.upstream.store_query(token, "cursor", params))
+        else:
+            payload = sanitize_doubao_query(self.upstream.store_query(token, "doubao", params))
+        self._json(200, payload)
 
     def _handle_snapshot(self):
         if self.mode == "local":

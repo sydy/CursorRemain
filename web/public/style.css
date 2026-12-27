@@ -1422,3 +1422,40 @@ main {
   .settings-form { align-items: stretch; }
   .settings-field { min-width: 0; }
 }
+
+/* 明细分页（数据库查询模式） */
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.18));
+  flex-wrap: wrap;
+}
+.pager.hidden { display: none; }
+.pager-info { font-size: 12px; opacity: 0.72; white-space: nowrap; }
+.pager-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  opacity: 0.78;
+  white-space: nowrap;
+}
+.pager-size select {
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.24));
+  background: transparent;
+  color: inherit;
+}
+.pager .btn:disabled { opacity: 0.4; cursor: default; }
+.pager button { min-width: 60px; }
+@media (max-width: 640px) {
+  .pager { justify-content: center; padding: 10px 8px 12px; gap: 8px; }
+  .pager-size { width: 100%; justify-content: center; }
+}
+.detail-table.loading { opacity: 0.55; transition: opacity 0.15s ease; }

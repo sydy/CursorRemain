@@ -295,6 +295,18 @@
               <button id="empty-reset" class="btn ghost" type="button">清空筛选</button>
             </div>
           </div>
+          <div id="detail-pager" class="pager hidden" role="navigation" aria-label="Cursor 明细分页">
+            <button id="detail-prev" class="btn ghost small" type="button">上一页</button>
+            <span id="detail-page-info" class="pager-info"></span>
+            <button id="detail-next" class="btn ghost small" type="button">下一页</button>
+            <label class="pager-size">每页
+              <select id="detail-page-size" aria-label="每页条数">
+                <option value="50">50 条</option>
+                <option value="100">100 条</option>
+                <option value="200">200 条</option>
+              </select>
+            </label>
+          </div>
         </section>
       </div>
 
@@ -398,6 +410,18 @@
               <p id="doubao-empty-text">当前筛选没有匹配的豆包明细</p>
               <button id="doubao-empty-reset" class="btn ghost" type="button">清空筛选</button>
             </div>
+          </div>
+          <div id="doubao-detail-pager" class="pager hidden" role="navigation" aria-label="豆包明细分页">
+            <button id="doubao-detail-prev" class="btn ghost small" type="button">上一页</button>
+            <span id="doubao-detail-page-info" class="pager-info"></span>
+            <button id="doubao-detail-next" class="btn ghost small" type="button">下一页</button>
+            <label class="pager-size">每页
+              <select id="doubao-detail-page-size" aria-label="每页条数">
+                <option value="50">50 条</option>
+                <option value="100">100 条</option>
+                <option value="200">200 条</option>
+              </select>
+            </label>
           </div>
         </section>
       </div>

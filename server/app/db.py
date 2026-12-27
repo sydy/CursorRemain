@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     email_verified INTEGER NOT NULL DEFAULT 1,
-    sync_storage TEXT NOT NULL DEFAULT 'server',
+    sync_storage TEXT NOT NULL DEFAULT 'envelope',
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sync_store (
@@ -48,6 +48,63 @@ CREATE TABLE IF NOT EXISTS sync_store_usage (
     payload TEXT NOT NULL,
     PRIMARY KEY (user_id, account_id)
 );
+CREATE TABLE IF NOT EXISTS sync_store_doubao_usage (
+    user_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (user_id, account_id)
+);
+CREATE TABLE IF NOT EXISTS sync_store_doubao_accounts (
+    user_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (user_id, account_id)
+);
+CREATE TABLE IF NOT EXISTS sync_detail_index (
+    user_id TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL DEFAULT 0,
+    indexed_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS sync_cursor_events (
+    user_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'mine',
+    event_key TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT '',
+    user_email TEXT NOT NULL DEFAULT '',
+    tokens INTEGER NOT NULL DEFAULT 0,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    charged_cents REAL,
+    total_cents REAL,
+    is_headless INTEGER NOT NULL DEFAULT 0,
+    is_chargeable INTEGER NOT NULL DEFAULT 0,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (user_id, account_id, scope, event_key)
+);
+CREATE TABLE IF NOT EXISTS sync_doubao_records (
+    user_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    record_key TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL,
+    PRIMARY KEY (user_id, account_id, record_key)
+);
+CREATE TABLE IF NOT EXISTS sync_store_leases (
+    user_id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    device_name TEXT NOT NULL DEFAULT '',
+    acquired_at TEXT NOT NULL,
+    heartbeat_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS refresh_tokens (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -56,6 +113,12 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
     revoked INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS sync_blobs (
+    user_id TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL,
+    envelope TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS assistant_sync (
     user_id TEXT PRIMARY KEY,
     revision INTEGER NOT NULL,
     envelope TEXT NOT NULL,
@@ -78,6 +141,10 @@ CREATE TABLE IF NOT EXISTS email_code_limits (
 );
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_refresh_user ON refresh_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_cursor_events_user_scope_ts ON sync_cursor_events(user_id, scope, ts);
+CREATE INDEX IF NOT EXISTS idx_cursor_events_user_account_scope_ts ON sync_cursor_events(user_id, account_id, scope, ts);
+CREATE INDEX IF NOT EXISTS idx_doubao_records_user_ts ON sync_doubao_records(user_id, ts);
+CREATE INDEX IF NOT EXISTS idx_doubao_records_user_account_ts ON sync_doubao_records(user_id, account_id, ts);
 """
 
 
@@ -134,8 +201,6 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
-    # 删除/覆盖的页立即清零，避免旧的明文行残留可被恢复。
-    conn.execute("PRAGMA secure_delete=ON")
     conn.executescript(SCHEMA)
     # Keep existing installations working: accounts created before email
     # verification was introduced are treated as verified.
@@ -143,7 +208,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     if "email_verified" not in columns:
         conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
     if "sync_storage" not in columns:
-        conn.execute("ALTER TABLE users ADD COLUMN sync_storage TEXT NOT NULL DEFAULT 'server'")
+        conn.execute("ALTER TABLE users ADD COLUMN sync_storage TEXT NOT NULL DEFAULT 'envelope'")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_email_codes_user_purpose ON email_codes(user_id, purpose)")
     conn.commit()
     try:
@@ -159,14 +224,6 @@ def get_conn() -> sqlite3.Connection:
         if _CONN is None:
             _CONN = connect()
         return _CONN
-
-
-def close_for_tests() -> None:
-    global _CONN
-    with _LOCK:
-        if _CONN is not None:
-            _CONN.close()
-            _CONN = None
 
 
 def reset_for_tests(path: Path) -> None:

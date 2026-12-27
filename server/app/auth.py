@@ -71,9 +71,6 @@ def client_ip(request: Request) -> str:
 
 
 class RateLimiter:
-    # 单进程内存表，键是客户端 IP；攻击者换 IP 会不断新增键，需要上限与清理。
-    MAX_KEYS = 20_000
-
     def __init__(self) -> None:
         self._hits: dict[str, list[float]] = {}
 
@@ -82,24 +79,10 @@ class RateLimiter:
         cutoff = window - 60
         bucket = [t for t in self._hits.get(key, []) if t > cutoff]
         if len(bucket) >= limit:
-            self._store(key, bucket)
+            self._hits[key] = bucket
             raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试")
         bucket.append(window)
-        self._store(key, bucket)
-
-    def _store(self, key: str, bucket: list[float]) -> None:
-        if bucket:
-            self._hits[key] = bucket
-        else:
-            self._hits.pop(key, None)
-        if len(self._hits) > self.MAX_KEYS:
-            self._sweep()
-
-    def _sweep(self) -> None:
-        """丢掉一分钟内没有新请求的空桶/过期桶，控制键数量。"""
-        cutoff = now().timestamp() - 60
-        for key in [k for k, v in self._hits.items() if not v or v[-1] <= cutoff]:
-            self._hits.pop(key, None)
+        self._hits[key] = bucket
 
     def reset(self) -> None:
         self._hits.clear()
@@ -164,7 +147,13 @@ def revoke_refresh(raw: str) -> None:
         conn.commit()
 
 
-def rotate_refresh(raw: str) -> tuple[str, str]:
+def use_refresh(raw: str) -> str:
+    """校验 refresh token，并把有效期往后顺延（滑动过期）。
+
+    这里刻意不做一次性轮换：轮换会让任何一次响应丢失（断网、超时、5xx）或
+    多端并发刷新永久作废会话，这正是客户端反复提示“登录已过期”的根源。
+    只有客户端持有原始 token，退出登录 / 改密码 / 重置密码仍会立即吊销。
+    """
     digest = hash_refresh(raw)
     with lock():
         conn = get_conn()
@@ -182,13 +171,12 @@ def rotate_refresh(raw: str) -> tuple[str, str]:
             conn.execute("UPDATE refresh_tokens SET revoked = 1 WHERE id = ?", (row["id"],))
             conn.commit()
             raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
-        conn.execute("UPDATE refresh_tokens SET revoked = 1 WHERE id = ?", (row["id"],))
+        conn.execute(
+            "UPDATE refresh_tokens SET expires_at = ? WHERE id = ?",
+            (now_iso(now() + timedelta(days=settings.REFRESH_DAYS)), row["id"]),
+        )
         conn.commit()
-        user_id = str(row["user_id"])
-    user = get_user(user_id)
-    if user is None:
-        raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
-    return create_access_token(user["id"], user["email"]), issue_refresh(user["id"])
+        return str(row["user_id"])
 
 
 def get_user(user_id: str) -> dict | None:
@@ -349,6 +337,9 @@ def delete_user(user_id: str) -> None:
         conn.execute("DELETE FROM sync_store_accounts WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM sync_store_deleted WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM sync_store_usage WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM sync_store_doubao_usage WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM sync_store_doubao_accounts WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM assistant_sync WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM refresh_tokens WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM email_codes WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM email_code_limits WHERE user_id = ?", (user_id,))
@@ -372,6 +363,6 @@ def token_payload(user: dict, refresh: str) -> dict:
         "access_token": create_access_token(user["id"], user["email"]),
         "refresh_token": refresh,
         "email": user["email"],
-        "sync_storage": user.get("sync_storage") or "server",
+        "sync_storage": user.get("sync_storage") or "envelope",
         "expires_in": settings.ACCESS_MINUTES * 60,
     }

@@ -83,6 +83,7 @@ swift run --package-path macos CursorRemain
 - 同步上传会先裁剪到 4MB 明文预算，再 gzip 压缩（约 3MB 快照压到 350KB 左右）；CP-1 同步服务 `/v1/sync`、`/v1/store`、`/v1/assistant/sync` 支持 `Content-Encoding: gzip` 请求体。
 - 用量明细与豆包使用明细以云端为唯一数据源：本机不再持久化明细文件，旧版本留下的明细首次启动增量上传云端后删除；本机采集仅保存在内存缓存中并通过 `/v1/store/ingest` 增量上传，账号与设置同步继续只上传配置。
 - macOS / Windows 多端通过 `/v1/store/collector` 采集租约互斥，同一账号同一时间只允许一台主设备采集 Cursor 历史/events 与豆包明细；备用设备保持轻量并自动跟随租约切换。
+- 同步服务把 Cursor / 豆包明细拆表写入 SQLite（`sync_cursor_events`、`sync_doubao_records`），Web 明细改为服务端分页 SQL 查询：`GET /api/bootstrap` 只返回约 3KB 的轻量元数据，`GET /api/query/{cursor,doubao,compare}` 按筛选、排序、分页返回当前页与聚合；导出 CSV 时按 `page_size=0` 拉取全量。桌面端本地数据桥接与 `--snapshot` 本地演示模式保持原有整包快照路径。
 
 ### Rust Core
 

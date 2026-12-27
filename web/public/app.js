@@ -177,6 +177,11 @@
     detailHead: $("#detail-head"),
     detailBody: $("#detail-body"),
     detailTable: $("#detail-table"),
+    detailPager: $("#detail-pager"),
+    detailPrev: $("#detail-prev"),
+    detailNext: $("#detail-next"),
+    detailPageInfo: $("#detail-page-info"),
+    detailPageSize: $("#detail-page-size"),
     emptyState: $("#empty-state"),
     emptyText: $("#empty-text"),
     emptyReset: $("#empty-reset"),
@@ -225,6 +230,11 @@
     doubaoEmpty: $("#doubao-empty-state"),
     doubaoEmptyText: $("#doubao-empty-text"),
     doubaoEmptyReset: $("#doubao-empty-reset"),
+    doubaoPager: $("#doubao-detail-pager"),
+    doubaoPrev: $("#doubao-detail-prev"),
+    doubaoNext: $("#doubao-detail-next"),
+    doubaoPageInfo: $("#doubao-detail-page-info"),
+    doubaoPageSize: $("#doubao-detail-page-size"),
 
     compareHint: $("#compare-hint"),
     compareMeta: $("#compare-meta"),
@@ -306,6 +316,23 @@
     compareReport: null,
     doubaoQuotaAccounts: [],
     settingsOpen: false,
+    // 数据库查询模式（线上 Web 使用；桌面端与本地演示仍走内存快照）
+    dbMode: false,
+    queryMeta: null,
+    cursorPage: 1,
+    cursorPageSize: 50,
+    cursorQueryKey: "",
+    cursorResult: null,
+    cursorSeq: 0,
+    cursorAbort: null,
+    doubaoPage: 1,
+    doubaoPageSize: 50,
+    doubaoQueryKey: "",
+    doubaoResult: null,
+    doubaoSeq: 0,
+    doubaoAbort: null,
+    compareSeq: 0,
+    compareRevision: null,
   };
 
   const rangePickers = { cursor: null, doubao: null };
@@ -1004,6 +1031,7 @@
   const SNAPSHOT_CACHE_DB = "cr-web-cache";
   const SNAPSHOT_CACHE_STORE = "kv";
   const SNAPSHOT_CACHE_KEY = "snapshot";
+  const BOOTSTRAP_CACHE_KEY = "bootstrap";
 
   function openSnapshotCache() {
     return new Promise((resolve, reject) => {
@@ -1022,13 +1050,13 @@
     });
   }
 
-  async function readSnapshotCache() {
+  async function readCacheKey(key) {
     try {
       const db = await openSnapshotCache();
       try {
         return await new Promise((resolve) => {
           const tx = db.transaction(SNAPSHOT_CACHE_STORE, "readonly");
-          const req = tx.objectStore(SNAPSHOT_CACHE_STORE).get(SNAPSHOT_CACHE_KEY);
+          const req = tx.objectStore(SNAPSHOT_CACHE_STORE).get(key);
           req.onsuccess = () => resolve(req.result || null);
           req.onerror = () => resolve(null);
         });
@@ -1040,14 +1068,14 @@
     }
   }
 
-  async function writeSnapshotCache(snap) {
-    if (!snap || typeof snap !== "object") return;
+  async function writeCacheKey(key, value) {
+    if (!value || typeof value !== "object") return;
     try {
       const db = await openSnapshotCache();
       try {
         await new Promise((resolve) => {
           const tx = db.transaction(SNAPSHOT_CACHE_STORE, "readwrite");
-          tx.objectStore(SNAPSHOT_CACHE_STORE).put(snap, SNAPSHOT_CACHE_KEY);
+          tx.objectStore(SNAPSHOT_CACHE_STORE).put(value, key);
           tx.oncomplete = () => resolve();
           tx.onerror = () => resolve();
           tx.onabort = () => resolve();
@@ -1060,13 +1088,13 @@
     }
   }
 
-  async function clearSnapshotCache() {
+  async function deleteCacheKeys(keys) {
     try {
       const db = await openSnapshotCache();
       try {
         await new Promise((resolve) => {
           const tx = db.transaction(SNAPSHOT_CACHE_STORE, "readwrite");
-          tx.objectStore(SNAPSHOT_CACHE_STORE).delete(SNAPSHOT_CACHE_KEY);
+          for (const key of keys) tx.objectStore(SNAPSHOT_CACHE_STORE).delete(key);
           tx.oncomplete = () => resolve();
           tx.onerror = () => resolve();
           tx.onabort = () => resolve();
@@ -1077,6 +1105,23 @@
     } catch (err) {
       /* ignore */
     }
+  }
+
+  function readBootstrapCache() {
+    return readCacheKey(BOOTSTRAP_CACHE_KEY);
+  }
+
+  function writeBootstrapCache(snap) {
+    if (!snap || !snap.db) return;
+    return writeCacheKey(BOOTSTRAP_CACHE_KEY, snap);
+  }
+
+  async function clearSnapshotCache() {
+    await deleteCacheKeys([SNAPSHOT_CACHE_KEY, BOOTSTRAP_CACHE_KEY]);
+  }
+
+  async function clearLegacySnapshotCache() {
+    await deleteCacheKeys([SNAPSHOT_CACHE_KEY]);
   }
 
   function kindKey(kind) {
@@ -1133,8 +1178,8 @@
         body: JSON.stringify({ email, password }),
       });
       el.loginPassword.value = "";
-      const snap = await api("/api/snapshot");
-      enterApp(snap);
+      const loaded = await loadBootstrapOrLocal();
+      enterApp(loaded.snap);
     } catch (err) {
       showLoginError(err.status === 401 ? "邮箱或密码不正确（与云同步账号一致）" : err.message || "登录失败");
     } finally {
@@ -1537,45 +1582,92 @@
     const keepView = Boolean(preserveView && state.snap);
     state.snap = snap;
     state.desktop = Boolean(snap.desktop);
+    state.dbMode = Boolean(snap.db);
+    state.queryMeta = snap.query_meta && typeof snap.query_meta === "object" ? snap.query_meta : null;
     state.accounts = (snap.accounts || []).filter((acc) => acc && acc.id);
     state.activeAccountId = snap.active_account_id || (state.accounts[0] && state.accounts[0].id) || "";
 
-    const labelById = new Map(state.accounts.map((acc) => [acc.id, acc.label || acc.id]));
-    state.allEvents = [];
-    state.eventsByAccount = new Map();
-    for (const acc of state.accounts) state.eventsByAccount.set(acc.id, []);
-    for (const row of snap.usage || []) {
-      if (!row || !state.eventsByAccount.has(row.account_id)) continue;
-      const label = labelById.get(row.account_id) || row.account_id;
-      const list = (row.events || []).map((ev) => Object.assign({}, ev, { _accountId: row.account_id, _accountLabel: label }));
-      state.eventsByAccount.set(row.account_id, list);
-      for (const ev of list) state.allEvents.push(ev);
-    }
-    state.allTeamEvents = [];
-    state.teamEventsByAccount = new Map();
-    for (const acc of state.accounts) state.teamEventsByAccount.set(acc.id, []);
-    const teamRows = [];
-    for (const row of snap.usage || []) {
-      if (row && row.account_id && Array.isArray(row.team_events) && row.team_events.length) {
-        teamRows.push({ account_id: row.account_id, events: row.team_events });
+    if (state.dbMode) {
+      // 数据库查询模式：不在页面内存里存整包明细，只保留账号/设置等元数据
+      const cursorMeta = (state.queryMeta && state.queryMeta.cursor) || {};
+      const doubaoMeta = (state.queryMeta && state.queryMeta.doubao) || {};
+      state.allEvents = [];
+      state.eventsByAccount = new Map(state.accounts.map((acc) => [acc.id, []]));
+      state.allTeamEvents = [];
+      state.teamEventsByAccount = new Map(state.accounts.map((acc) => [acc.id, []]));
+      state.teamAvailable = Boolean(cursorMeta.team_available);
+      if (!state.teamAvailable) state.filters.scope = "mine";
+      state.doubaoRecords = [];
+      const seenD = new Set();
+      state.doubaoAccounts = (Array.isArray(doubaoMeta.accounts) ? doubaoMeta.accounts : [])
+        .map((item) => {
+          const id = String((item && (item.account_id || item.id)) || "");
+          const label = String((item && (item.label || item.account_id || item.id)) || "");
+          return id ? { id, label: label || id } : null;
+        })
+        .filter((item) => {
+          if (!item || seenD.has(item.id)) return false;
+          seenD.add(item.id);
+          return true;
+        })
+        .sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
+      if (el.doubaoTabCount) {
+        el.doubaoTabCount.textContent = doubaoMeta.record_count
+          ? Number(doubaoMeta.record_count).toLocaleString("en-US")
+          : "";
       }
-    }
-    for (const row of snap.team_events || []) teamRows.push(row);
-    for (const row of teamRows) {
-      if (!row || !state.teamEventsByAccount.has(row.account_id)) continue;
-      const label = labelById.get(row.account_id) || row.account_id;
-      const list = (row.events || []).map((ev) => Object.assign({}, ev, { _accountId: row.account_id, _accountLabel: label }));
-      state.teamEventsByAccount.set(row.account_id, list);
-      for (const ev of list) state.allTeamEvents.push(ev);
-    }
-    const hasTeamMembership = state.accounts.some((acc) => {
-      const m = String(acc.membership_type || "").trim().toLowerCase();
-      return m === "team" || m === "teams" || m === "business" || m === "enterprise" || m === "enterprise_trial";
-    });
-    state.teamAvailable = state.allTeamEvents.length > 0 || hasTeamMembership;
-    if (!state.teamAvailable) state.filters.scope = "mine";
+      // 元数据刷新后清空旧查询结果，回到当前标签时按新 revision 重新查
+      state.cursorResult = null;
+      state.cursorQueryKey = "";
+      state.cursorPage = 1;
+      state.cursorSeq += 1;
+      if (state.cursorAbort) { try { state.cursorAbort.abort(); } catch (_) { /* ignore */ } state.cursorAbort = null; }
+      state.doubaoResult = null;
+      state.doubaoQueryKey = "";
+      state.doubaoPage = 1;
+      state.doubaoSeq += 1;
+      if (state.doubaoAbort) { try { state.doubaoAbort.abort(); } catch (_) { /* ignore */ } state.doubaoAbort = null; }
+      state.compareReport = null;
+      state.compareRevision = null;
+      state.compareSeq += 1;
+    } else {
+      const labelById = new Map(state.accounts.map((acc) => [acc.id, acc.label || acc.id]));
+      state.allEvents = [];
+      state.eventsByAccount = new Map();
+      for (const acc of state.accounts) state.eventsByAccount.set(acc.id, []);
+      for (const row of snap.usage || []) {
+        if (!row || !state.eventsByAccount.has(row.account_id)) continue;
+        const label = labelById.get(row.account_id) || row.account_id;
+        const list = (row.events || []).map((ev) => Object.assign({}, ev, { _accountId: row.account_id, _accountLabel: label }));
+        state.eventsByAccount.set(row.account_id, list);
+        for (const ev of list) state.allEvents.push(ev);
+      }
+      state.allTeamEvents = [];
+      state.teamEventsByAccount = new Map();
+      for (const acc of state.accounts) state.teamEventsByAccount.set(acc.id, []);
+      const teamRows = [];
+      for (const row of snap.usage || []) {
+        if (row && row.account_id && Array.isArray(row.team_events) && row.team_events.length) {
+          teamRows.push({ account_id: row.account_id, events: row.team_events });
+        }
+      }
+      for (const row of snap.team_events || []) teamRows.push(row);
+      for (const row of teamRows) {
+        if (!row || !state.teamEventsByAccount.has(row.account_id)) continue;
+        const label = labelById.get(row.account_id) || row.account_id;
+        const list = (row.events || []).map((ev) => Object.assign({}, ev, { _accountId: row.account_id, _accountLabel: label }));
+        state.teamEventsByAccount.set(row.account_id, list);
+        for (const ev of list) state.allTeamEvents.push(ev);
+      }
+      const hasTeamMembership = state.accounts.some((acc) => {
+        const m = String(acc.membership_type || "").trim().toLowerCase();
+        return m === "team" || m === "teams" || m === "business" || m === "enterprise" || m === "enterprise_trial";
+      });
+      state.teamAvailable = state.allTeamEvents.length > 0 || hasTeamMembership;
+      if (!state.teamAvailable) state.filters.scope = "mine";
 
-    loadDoubaoData(snap);
+      loadDoubaoData(snap);
+    }
     rebuildDoubaoAccountOptions();
 
     // 账号下拉
@@ -1607,7 +1699,10 @@
     el.loginView.classList.add("hidden");
     el.appView.classList.remove("hidden");
     switchView(state.view);
-    if (!state.desktop && snap.storage !== "local") writeSnapshotCache(snap);
+    if (state.dbMode) {
+      writeBootstrapCache(snap);
+      clearLegacySnapshotCache();
+    }
   }
 
   function applyQueryStateToUi() {
@@ -1675,6 +1770,10 @@
   }
 
   function rebuildModelOptions() {
+    if (state.dbMode) {
+      rebuildCursorModelOptionsFromMeta();
+      return;
+    }
     const totals = new Map();
     for (const ev of scopeEventsForAccountFilter()) {
       const name = ev.model && String(ev.model).trim() ? String(ev.model) : "";
@@ -1689,6 +1788,189 @@
       state.modelNames.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
     if (state.filters.model && !state.modelNames.includes(state.filters.model)) state.filters.model = "";
     el.fModel.value = state.filters.model;
+  }
+
+  /* ---------- 数据库查询模式（线上 Web） ---------- */
+
+  function rebuildCursorModelOptionsFromMeta() {
+    const scope = state.teamAvailable && state.filters.scope === "team" ? "team" : "mine";
+    const cursorMeta = (state.queryMeta && state.queryMeta.cursor) || {};
+    const scopeOpts = (cursorMeta.model_options && cursorMeta.model_options[scope]) || {};
+    const names = state.filters.account === "all"
+      ? (Array.isArray(scopeOpts.all) ? scopeOpts.all : [])
+      : (scopeOpts.by_account && Array.isArray(scopeOpts.by_account[state.filters.account]) ? scopeOpts.by_account[state.filters.account] : []);
+    state.modelNames = names.slice();
+    if (!el.fModel) return;
+    el.fModel.innerHTML =
+      '<option value="">全部模型</option>' +
+      state.modelNames.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+    if (state.filters.model && !state.modelNames.includes(state.filters.model)) {
+      state.filters.model = "";
+    }
+    el.fModel.value = state.filters.model;
+  }
+
+  function cursorQueryKey() {
+    const f = state.filters;
+    return JSON.stringify([
+      f.account, f.scope, f.startDate, f.endDate, f.kind, f.category, f.model, f.cloud,
+      state.search, state.sort.key, state.sort.dir,
+    ]);
+  }
+
+  function cursorQueryParams(page, pageSize) {
+    const f = state.filters;
+    const params = new URLSearchParams();
+    params.set("account_id", f.account || "all");
+    params.set("scope", state.teamAvailable && f.scope === "team" ? "team" : "mine");
+    if (f.kind) params.set("kind", f.kind);
+    if (f.category) params.set("category", f.category);
+    if (f.model) params.set("model", f.model);
+    if (f.cloud) params.set("cloud", f.cloud);
+    if (state.search) params.set("search", state.search);
+    if (f.startDate) params.set("start", f.startDate);
+    if (f.endDate) params.set("end", f.endDate);
+    params.set("sort", state.sort.key || "date");
+    params.set("dir", state.sort.dir === "asc" ? "asc" : "desc");
+    params.set("page", String(page || 1));
+    params.set("page_size", String(pageSize === undefined ? state.cursorPageSize : pageSize));
+    return params;
+  }
+
+  function requestCursorQuery(page) {
+    if (!state.dbMode) return;
+    const seq = ++state.cursorSeq;
+    if (state.cursorAbort) {
+      try { state.cursorAbort.abort(); } catch (_) { /* ignore */ }
+      state.cursorAbort = null;
+    }
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    state.cursorAbort = controller;
+    const targetPage = page || state.cursorPage || 1;
+    const opts = { headers: { Accept: "application/json" } };
+    if (controller && controller.signal) opts.signal = controller.signal;
+    if (!state.cursorResult || state.cursorResult.page !== targetPage && Number(state.cursorResult.total_pages) > 1) {
+      if (state.cursorResult) {
+        el.detailHint.textContent = "加载中…";
+        el.detailTable.classList.add("loading");
+      } else {
+        el.detailHint.textContent = "加载中…";
+        el.detailCount.textContent = "…";
+        el.detailPager.classList.add("hidden");
+      }
+    }
+    api("/api/query/cursor?" + cursorQueryParams(targetPage).toString(), opts)
+      .then((data) => {
+        if (seq !== state.cursorSeq) return;
+        state.cursorAbort = null;
+        state.cursorResult = data;
+        state.cursorPage = Number(data.page) || 1;
+        paintCursorQuery(data);
+      })
+      .catch((err) => {
+        if (err && err.name === "AbortError") return;
+        if (seq !== state.cursorSeq) return;
+        state.cursorAbort = null;
+        if (err && err.status === 401) {
+          state.snap = null;
+          showLogin();
+          showLoginError("登录已过期，请重新登录");
+          return;
+        }
+        if (!state.cursorResult) {
+          el.detailTable.classList.add("hidden");
+          el.emptyState.classList.remove("hidden");
+          el.emptyText.textContent = (err && err.message) || "明细加载失败，请稍后重试";
+          el.detailHint.textContent = "加载失败";
+          el.detailCount.textContent = "";
+          el.exportBtn.disabled = true;
+          el.detailPager.classList.add("hidden");
+        } else {
+          el.detailHint.textContent = (err && err.message) || "加载失败";
+          el.detailTable.classList.remove("loading");
+          toast((err && err.message) || "明细加载失败");
+        }
+      });
+  }
+
+  function renderCursorPager(data) {
+    if (!el.detailPager) return;
+    const total = Number(data.total) || 0;
+    const totalPages = Math.max(1, Number(data.total_pages) || 1);
+    const page = Number(data.page) || 1;
+    const pageSize = Number(data.page_size) || 0;
+    if (!total || pageSize <= 0 || totalPages <= 1) {
+      el.detailPager.classList.add("hidden");
+      return;
+    }
+    el.detailPager.classList.remove("hidden");
+    if (el.detailPageInfo) el.detailPageInfo.textContent = `第 ${page} / ${totalPages} 页 · 每页 ${pageSize} 条`;
+    if (el.detailPrev) el.detailPrev.disabled = page <= 1;
+    if (el.detailNext) el.detailNext.disabled = page >= totalPages;
+    if (el.detailPageSize) el.detailPageSize.value = String([50, 100, 200].includes(pageSize) ? pageSize : 50);
+  }
+
+  function filterUsageChartHidden(series) {
+    if (!series) return series;
+    const hidden = new Set(state.chartHiddenModels || []);
+    if (!hidden.size) return series;
+    const buckets = (series.buckets || []).map((bucket) => {
+      const slices = (bucket.slices || []).filter((slice) => !hidden.has(slice.model));
+      let tokens = 0, cents = 0, count = 0;
+      for (const slice of slices) {
+        tokens += Number(slice.tokens) || 0;
+        cents += Number(slice.cents) || 0;
+        count += Number(slice.count) || 0;
+      }
+      return Object.assign({}, bucket, { slices, tokens, cents, count });
+    });
+    return Object.assign({}, series, { buckets });
+  }
+
+  function renderCursorChartFromResult() {
+    const result = state.cursorResult;
+    if (!result || !result.usage_charts) return;
+    const raw = state.chartHourly ? result.usage_charts.hourly : result.usage_charts.daily;
+    state.usageChart = filterUsageChartHidden(raw);
+    renderUsageChart(state.usageChart);
+  }
+
+  function paintCursorQuery(data) {
+    if (!data) return;
+    const report = data.report || {};
+    const events = Array.isArray(data.events) ? data.events : [];
+    const teamScope = Boolean(data.team_scope);
+    const accountFilter = state.filters.account;
+    const scopeAccount = accountFilter === "all"
+      ? (state.accounts.find((acc) => acc.id === state.activeAccountId) || state.accounts[0] || null)
+      : (state.accounts.find((acc) => acc.id === accountFilter) || null);
+    state.current = {
+      report,
+      events,
+      scopeAccount,
+      hasUser: Boolean(data.has_user),
+      teamScope,
+      db: true,
+      total: Number(data.total) || 0,
+      page: Number(data.page) || 1,
+      pageSize: Number(data.page_size) || 0,
+      totalPages: Number(data.total_pages) || 1,
+    };
+    if (Array.isArray(data.model_names) && el.fModel) {
+      state.modelNames = data.model_names.slice();
+      el.fModel.innerHTML =
+        '<option value="">全部模型</option>' +
+        state.modelNames.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+      el.fModel.value = state.filters.model;
+    }
+    renderKpi(report);
+    renderMeta(report);
+    renderCursorTrend(report);
+    renderCursorChartFromResult();
+    renderModels(report);
+    renderDetails(report, events, Boolean(data.has_user));
+    renderCursorPager(data);
+    renderBanner();
   }
 
   /* ---------- 计算与渲染 ---------- */
@@ -1770,6 +2052,22 @@
     el.filterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "当前月";
     el.filterBadge.classList.toggle("active", filterCount > 0);
     renderCursorFilterChips();
+    if (state.dbMode) {
+      const key = cursorQueryKey();
+      if (key !== state.cursorQueryKey) {
+        state.cursorQueryKey = key;
+        state.cursorPage = 1;
+        state.cursorResult = null;
+      }
+      const cached = state.cursorResult;
+      if (cached && Number(cached.page) === state.cursorPage) {
+        paintCursorQuery(cached);
+      } else {
+        requestCursorQuery(state.cursorPage);
+      }
+      renderBanner();
+      return;
+    }
     const accountFilter = state.filters.account;
     const teamScope = state.teamAvailable && state.filters.scope === "team";
     let scopeEvents;
@@ -1816,19 +2114,26 @@
     } else if (state.view === "compare" || state.view === "quota") {
       banner = "";
     } else if (state.view === "doubao") {
-      if (!state.doubaoRecords.length) {
+      const hasDoubao = state.dbMode
+        ? Boolean(state.queryMeta && state.queryMeta.doubao && Number(state.queryMeta.doubao.record_count) > 0)
+        : state.doubaoRecords.length > 0;
+      if (!hasDoubao) {
         banner = state.desktop
           ? "本机还没有豆包使用明细，点右上角「同步」刷新一次。"
-          : "云端快照里还没有豆包使用明细，先在桌面端刷新一次并同步。";
+          : state.dbMode
+            ? "云端还没有豆包使用明细，先在桌面端刷新一次并同步。"
+            : "云端快照里还没有豆包使用明细，先在桌面端刷新一次并同步。";
       }
     } else if (!state.accounts.length) {
       banner = "还没有可查看的 Cursor 账号，先在桌面端添加账号。";
-    } else if (state.current && state.current.teamScope && !state.current.report.events.length) {
-      banner = "当前云端快照还没有「全员」用量明细；桌面端同步团队用量后会自动显示。";
-    } else if (!state.allEvents.length) {
+    } else if (state.current && state.current.teamScope && !Number(state.current.report.eventCount || 0)) {
+      banner = "当前云端还没有「全员」用量明细；桌面端同步团队用量后会自动显示。";
+    } else if (state.dbMode ? !(state.queryMeta && state.queryMeta.cursor && Number(state.queryMeta.cursor.event_count) > 0) : !state.allEvents.length) {
       banner = state.desktop
         ? "本机还没有用量明细，点右上角「同步」拉取一次。"
-        : "云端快照里还没有用量明细，先在桌面端「设置 → 云同步」同步一次。";
+        : state.dbMode
+          ? "云端还没有用量明细，先在桌面端「设置 → 云同步」同步一次。"
+          : "云端快照里还没有用量明细，先在桌面端「设置 → 云同步」同步一次。";
     }
     el.banner.textContent = banner;
     el.banner.classList.toggle("hidden", !banner);
@@ -1845,8 +2150,12 @@
       return;
     }
     const parts = state.view === "doubao"
-      ? ["Web 版", "豆包明细来自云同步快照（最多保留约 120 天）· 消耗积分按「消耗」列数值汇总 · Token 为对话积分参考估算"]
-      : ["Web 版", "数据来自云同步快照（最多保留约 120 天）"];
+      ? ["Web 版", state.dbMode
+          ? "豆包明细来自云端明细库（最多保留约 120 天）· 消耗积分按「消耗」列数值汇总 · Token 为对话积分参考估算"
+          : "豆包明细来自云同步快照（最多保留约 120 天）· 消耗积分按「消耗」列数值汇总 · Token 为对话积分参考估算"]
+      : ["Web 版", state.dbMode
+          ? "数据来自云端明细库，按查询条件分页加载（最多保留约 120 天）"
+          : "数据来自云同步快照（最多保留约 120 天）"];
     if (fetchedMs) parts.push("拉取于 " + R.formatTime(fetchedMs));
     parts.push("数据管理、账号管理和成本参数可在右上角「设置」中修改并同步");
     el.footNote.textContent = parts.join(" · ");
@@ -2404,6 +2713,10 @@
 
   function renderCompareView() {
     if (!el.compareWrap) return;
+    if (state.dbMode) {
+      renderCompareFromDb();
+      return;
+    }
     const items = state.accounts.map((acc) => {
       const { spend } = currentSpendAndAllocation(acc);
       return {
@@ -2416,6 +2729,41 @@
       };
     });
     const report = R.buildAccountCompare(items, Date.now());
+    paintCompareReport(report);
+  }
+
+  function renderCompareFromDb() {
+    const revision = state.snap && state.snap.revision;
+    if (state.compareReport && state.compareRevision === revision) {
+      paintCompareReport(state.compareReport);
+      return;
+    }
+    const seq = ++state.compareSeq;
+    if (el.compareMeta) el.compareMeta.textContent = "加载中…";
+    if (!state.compareReport) {
+      el.compareWrap.innerHTML = '<div class="compare-empty">正在从云端明细库汇总账号对比…</div>';
+    }
+    api("/api/query/compare")
+      .then((data) => {
+        if (seq !== state.compareSeq) return;
+        const report = (data && data.report) || { rows: [], groups: [], holding_days: 30 };
+        state.compareRevision = revision;
+        paintCompareReport(report);
+      })
+      .catch((err) => {
+        if (seq !== state.compareSeq) return;
+        if (err && err.status === 401) {
+          state.snap = null;
+          showLogin();
+          showLoginError("登录已过期，请重新登录");
+          return;
+        }
+        if (el.compareMeta) el.compareMeta.textContent = "加载失败";
+        el.compareWrap.innerHTML = `<div class="compare-empty">${escapeHtml((err && err.message) || "账号对比加载失败")}</div>`;
+      });
+  }
+
+  function paintCompareReport(report) {
     state.compareReport = report;
     if (el.compareMeta) el.compareMeta.textContent = report.rows.length ? `${report.rows.length} 个账号 · ${report.groups.length} 个渠道` : "";
     if (!report.rows.length) {
@@ -2642,18 +2990,28 @@
     }
     el.doubaoQuotaHint.textContent = "余量来自桌面端最近一次刷新；消耗积分按使用明细累计";
     const monthRange = R.currentMonthRange(Date.now());
+    const monthlyByAccount = state.dbMode
+      ? (((state.queryMeta && state.queryMeta.doubao) || {}).monthly_by_account || [])
+      : [];
     el.doubaoQuotaGrid.innerHTML = doubaoQuota.map((acc) => {
       let usageText = "";
-      const records = state.doubaoRecords.filter((rec) => {
-        if (!rec || rec._accountId !== acc.id) return false;
-        const ts = Number(rec.timestamp_ms);
-        if (!Number.isFinite(ts)) return false;
-        const day = R.eventDate(ts);
-        return day >= monthRange.start && day <= monthRange.end;
-      });
-      if (records.length) {
-        const points = records.reduce((sum, rec) => sum + (Number(rec.points) || 0), 0);
-        usageText = `本月 ${records.length.toLocaleString("en-US")} 次 · 消耗 ${R.formatPoints(points)} 积分`;
+      if (state.dbMode) {
+        const stat = monthlyByAccount.find((row) => row && String(row.account_id) === String(acc.id));
+        if (stat && Number(stat.count) > 0) {
+          usageText = `本月 ${Number(stat.count).toLocaleString("en-US")} 次 · 消耗 ${R.formatPoints(Number(stat.points) || 0)} 积分`;
+        }
+      } else {
+        const records = state.doubaoRecords.filter((rec) => {
+          if (!rec || rec._accountId !== acc.id) return false;
+          const ts = Number(rec.timestamp_ms);
+          if (!Number.isFinite(ts)) return false;
+          const day = R.eventDate(ts);
+          return day >= monthRange.start && day <= monthRange.end;
+        });
+        if (records.length) {
+          const points = records.reduce((sum, rec) => sum + (Number(rec.points) || 0), 0);
+          usageText = `本月 ${records.length.toLocaleString("en-US")} 次 · 消耗 ${R.formatPoints(points)} 积分`;
+        }
       }
       let quotaSourceText = "";
       if (acc.last_remaining !== null && acc.last_remaining !== undefined && Number.isFinite(Number(acc.last_remaining))) {
@@ -2761,13 +3119,18 @@
 
     if (!events.length) {
       el.detailTable.classList.add("hidden");
+      el.detailTable.classList.remove("loading");
       el.emptyState.classList.remove("hidden");
-      el.emptyText.textContent = state.allEvents.length
+      const hasDataset = state.dbMode
+        ? Boolean(state.queryMeta && state.queryMeta.cursor && Number(state.queryMeta.cursor.event_count) > 0)
+        : state.allEvents.length > 0;
+      el.emptyText.textContent = hasDataset
         ? "当前筛选没有匹配的明细"
-        : "云端快照里还没有用量明细，先在桌面端同步一次";
+        : "云端还没有用量明细，先在桌面端同步一次";
+      if (el.detailPager) el.detailPager.classList.add("hidden");
       return;
     }
-    el.detailTable.classList.remove("hidden");
+    el.detailTable.classList.remove("hidden", "loading");
     el.emptyState.classList.add("hidden");
 
     const rows = events.map((ev) => {
@@ -2861,6 +3224,23 @@
   }
 
   function rebuildDoubaoModelOptions() {
+    if (state.dbMode) {
+      const dmeta = (state.queryMeta && state.queryMeta.doubao) || {};
+      const opts = dmeta.model_options || {};
+      const names = state.doubaoFilters.account === "all"
+        ? (Array.isArray(opts.all) ? opts.all : [])
+        : (opts.by_account && Array.isArray(opts.by_account[state.doubaoFilters.account]) ? opts.by_account[state.doubaoFilters.account] : []);
+      state.doubaoModelNames = names.slice();
+      if (!el.dModel) return;
+      el.dModel.innerHTML =
+        '<option value="">全部模型</option>' +
+        state.doubaoModelNames.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+      if (state.doubaoFilters.model && !state.doubaoModelNames.includes(state.doubaoFilters.model)) {
+        state.doubaoFilters.model = "";
+      }
+      el.dModel.value = state.doubaoFilters.model;
+      return;
+    }
     const counts = new Map();
     for (const rec of doubaoScopeRecords()) {
       const name = rec.model.trim();
@@ -2984,8 +3364,221 @@
     }).join("");
   }
 
+  function doubaoQueryKey() {
+    const f = state.doubaoFilters;
+    return JSON.stringify([
+      f.account, f.startDate, f.endDate, f.type, f.model,
+      state.doubaoSearch, state.doubaoSort.key, state.doubaoSort.dir,
+    ]);
+  }
+
+  function doubaoQueryParams(page, pageSize) {
+    const f = state.doubaoFilters;
+    const params = new URLSearchParams();
+    params.set("account_id", f.account || "all");
+    if (f.type) params.set("type", f.type);
+    if (f.model) params.set("model", f.model);
+    if (state.doubaoSearch) params.set("search", state.doubaoSearch);
+    if (f.startDate) params.set("start", f.startDate);
+    if (f.endDate) params.set("end", f.endDate);
+    params.set("sort", state.doubaoSort.key || "date");
+    params.set("dir", state.doubaoSort.dir === "asc" ? "asc" : "desc");
+    params.set("page", String(page || 1));
+    params.set("page_size", String(pageSize === undefined ? state.doubaoPageSize : pageSize));
+    return params;
+  }
+
+  function requestDoubaoQuery(page) {
+    if (!state.dbMode) return;
+    const seq = ++state.doubaoSeq;
+    if (state.doubaoAbort) {
+      try { state.doubaoAbort.abort(); } catch (_) { /* ignore */ }
+      state.doubaoAbort = null;
+    }
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    state.doubaoAbort = controller;
+    const targetPage = page || state.doubaoPage || 1;
+    const opts = { headers: { Accept: "application/json" } };
+    if (controller && controller.signal) opts.signal = controller.signal;
+    if (!state.doubaoResult) {
+      el.doubaoHint.textContent = "加载中…";
+      el.doubaoCount.textContent = "…";
+      if (el.doubaoPager) el.doubaoPager.classList.add("hidden");
+    } else {
+      el.doubaoHint.textContent = "加载中…";
+    }
+    api("/api/query/doubao?" + doubaoQueryParams(targetPage).toString(), opts)
+      .then((data) => {
+        if (seq !== state.doubaoSeq) return;
+        state.doubaoAbort = null;
+        state.doubaoResult = data;
+        state.doubaoPage = Number(data.page) || 1;
+        paintDoubaoQuery(data);
+      })
+      .catch((err) => {
+        if (err && err.name === "AbortError") return;
+        if (seq !== state.doubaoSeq) return;
+        state.doubaoAbort = null;
+        if (err && err.status === 401) {
+          state.snap = null;
+          showLogin();
+          showLoginError("登录已过期，请重新登录");
+          return;
+        }
+        if (!state.doubaoResult) {
+          el.doubaoTable.classList.add("hidden");
+          el.doubaoEmpty.classList.remove("hidden");
+          el.doubaoEmptyText.textContent = (err && err.message) || "豆包明细加载失败，请稍后重试";
+          el.doubaoHint.textContent = "加载失败";
+          el.doubaoCount.textContent = "";
+          el.doubaoExportBtn.disabled = true;
+          if (el.doubaoPager) el.doubaoPager.classList.add("hidden");
+        } else {
+          el.doubaoHint.textContent = (err && err.message) || "加载失败";
+          toast((err && err.message) || "豆包明细加载失败");
+        }
+      });
+  }
+
+  function renderDoubaoPager(data) {
+    if (!el.doubaoPager) return;
+    const total = Number(data.total) || 0;
+    const totalPages = Math.max(1, Number(data.total_pages) || 1);
+    const page = Number(data.page) || 1;
+    const pageSize = Number(data.page_size) || 0;
+    if (!total || pageSize <= 0 || totalPages <= 1) {
+      el.doubaoPager.classList.add("hidden");
+      return;
+    }
+    el.doubaoPager.classList.remove("hidden");
+    if (el.doubaoPageInfo) el.doubaoPageInfo.textContent = `第 ${page} / ${totalPages} 页 · 每页 ${pageSize} 条`;
+    if (el.doubaoPrev) el.doubaoPrev.disabled = page <= 1;
+    if (el.doubaoNext) el.doubaoNext.disabled = page >= totalPages;
+    if (el.doubaoPageSize) el.doubaoPageSize.value = String([50, 100, 200].includes(pageSize) ? pageSize : 50);
+  }
+
+  function paintDoubaoQuery(data) {
+    if (!data || !el.doubaoKpi) return;
+    const report = data.report || {};
+    const records = Array.isArray(data.records) ? data.records : [];
+    const dmeta = (state.queryMeta && state.queryMeta.doubao) || {};
+    const total = Number(data.total) || 0;
+    state.doubaoCurrent = { records, report, db: true, total, page: Number(data.page) || 1, pageSize: Number(data.page_size) || 0, totalPages: Number(data.total_pages) || 1 };
+    const counts = report.counts || { image: 0, video: 0, chat: 0 };
+    const paidCount = Math.max(0, (Number(report.eventCount) || 0) - (Number(report.freeCount) || 0));
+
+    const est = report.tokenEstimate || R.DOUBAO_TOKEN_ESTIMATE;
+    const tokensPerPointText = Math.round(Number(est.tokensPerPoint) || 0).toLocaleString("en-US");
+    const cells = [
+      ["消耗积分", R.formatPoints(report.totalPoints), `${paidCount} 次计费`],
+      ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), `仅对话 · ${tokensPerPointText} Token/积分`],
+      ["节省积分", R.formatPoints(report.savedPoints), `免费 ${Number(report.freeCount) || 0} 次`],
+      ["对话", Number(counts.chat || 0).toLocaleString("en-US"), ""],
+      ["图片生成", Number(counts.image || 0).toLocaleString("en-US"), ""],
+      ["视频生成", Number(counts.video || 0).toLocaleString("en-US"), ""],
+    ];
+    renderKpiCells(el.doubaoKpi, cells);
+    if (el.doubaoEstimateNote) {
+      const blended = Number(est.blendedCnyPerMillion || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+      const ratio = Math.round((Number(est.inputShare) || 0) * 100);
+      el.doubaoEstimateNote.textContent =
+        `≈ Token 为参考估算，不是真实 Token 用量：按标准套餐 ${Number(est.planPoints).toLocaleString("en-US")} 积分 ≈ ¥${est.planCny}、` +
+        `${est.model} 输入 ¥${est.inputCnyPerMillion} / 输出 ¥${est.outputCnyPerMillion}（每百万 Token，输入:输出 = ${est.inputOutputRatio}，混合 ¥${blended}/百万）折算；` +
+        `仅对话计入（输入占 ${ratio}%），图片、视频及免费记录不计入。`;
+    }
+    const metaParts = [];
+    metaParts.push(`模型 ${Number(report.modelsCount) || 0} 个`);
+    metaParts.push(`使用记录 ${Number(report.eventCount || 0).toLocaleString("en-US")} 条`);
+    if (Array.isArray(report.sources) && report.sources.length) metaParts.push(report.sources.map((row) => `${row.name} ${row.count}`).join(" · "));
+    if (report.latestMs) metaParts.push(`最近记录 ${R.formatTime(report.latestMs)}`);
+    if (dmeta.record_count) metaParts.push(`云端明细 ${Number(dmeta.record_count).toLocaleString("en-US")} 条（最多保留约 120 天）`);
+    el.doubaoMeta.innerHTML = metaParts.map((text) => `<span>${escapeHtml(text)}</span>`).join("");
+
+    renderDoubaoTrend(report);
+    renderDoubaoModels(report);
+
+    const showAccount = state.doubaoAccounts.length > 1;
+    const columns = [
+      { key: "date", label: "时间 (本地时间)", cls: "" },
+      showAccount ? { key: "account", label: "账号", cls: "" } : null,
+      { key: "type", label: "类型", cls: "" },
+      { key: "model", label: "模型", cls: "" },
+      { key: "title", label: "内容", cls: "" },
+      { key: "source", label: "额度来源", cls: "" },
+      { key: "cost", label: "消耗积分", cls: "num" },
+    ].filter(Boolean);
+    el.doubaoHead.innerHTML =
+      "<tr>" +
+      columns
+        .map((col) => {
+          const sorted = state.doubaoSort.key === col.key;
+          const arrow = sorted ? `<span class="arrow">${state.doubaoSort.dir === "asc" ? "▲" : "▼"}</span>` : "";
+          return `<th class="${col.cls}${sorted ? " sorted" : ""}" data-key="${col.key}"><button type="button" class="th-btn" title="点击排序">${escapeHtml(col.label)}${arrow}</button></th>`;
+        })
+        .join("") +
+      "</tr>";
+    const filterCount = activeDoubaoFilterCount();
+    el.doubaoCount.textContent = `共 ${total.toLocaleString("en-US")} 条`;
+    el.doubaoHint.textContent = filterCount > 0 ? "已按条件筛选 · 点表头可排序" : "点表头可排序";
+    el.doubaoExportBtn.disabled = total === 0;
+
+    if (!records.length) {
+      el.doubaoTable.classList.add("hidden");
+      el.doubaoEmpty.classList.remove("hidden");
+      el.doubaoEmptyText.textContent = dmeta.record_count
+        ? "当前筛选没有匹配的豆包明细"
+        : "云端还没有豆包使用明细，先在桌面端刷新一次并同步";
+      if (el.doubaoPager) el.doubaoPager.classList.add("hidden");
+      renderBanner();
+      return;
+    }
+    el.doubaoTable.classList.remove("hidden");
+    el.doubaoEmpty.classList.add("hidden");
+    el.doubaoBody.innerHTML = records.map((rec) => {
+      const cells = [];
+      cells.push(`<td class="date-cell">${escapeHtml(R.formatTime(rec.timestamp_ms))}</td>`);
+      if (showAccount) cells.push(`<td>${escapeHtml(rec._accountLabel)}</td>`);
+      const kind = doubaoKind(rec.kind);
+      cells.push(`<td><span class="badge d-kind-${kind}">${escapeHtml(doubaoKindLabel(kind))}</span></td>`);
+      cells.push(`<td class="model-cell" title="${escapeHtml(rec.model)}">${escapeHtml(rec.model || "—")}</td>`);
+      const title = rec.title || "—";
+      cells.push(`<td class="doubao-title-cell" title="${escapeHtml(title)}">${escapeHtml(title)}</td>`);
+      const sourceText = [rec.source_name, rec.discount_text].filter(Boolean).join(" · ") || rec.source_code || "—";
+      cells.push(`<td class="doubao-source-cell" title="${escapeHtml(sourceText)}">${escapeHtml(sourceText)}</td>`);
+      let costHtml;
+      if (Number(rec.points) > 0) costHtml = `<span>${escapeHtml(R.formatPoints(rec.points))}</span>`;
+      else if (rec.is_free) costHtml = "<span>免费</span>";
+      else costHtml = `<span>${escapeHtml(rec.cost_text || "—")}</span>`;
+      if (Number(rec.saved_points) > 0) {
+        const original = Number(rec.points) + Number(rec.saved_points);
+        costHtml += `<span class="doubao-cell-sub">原价 ${escapeHtml(R.formatPoints(original))} 积分</span>`;
+      }
+      cells.push(`<td class="num doubao-cost-cell">${costHtml}</td>`);
+      return `<tr>${cells.join("")}</tr>`;
+    }).join("");
+    renderDoubaoPager(data);
+    renderBanner();
+  }
+
   function renderDoubao() {
     if (!state.snap || !el.doubaoKpi) return;
+    if (state.dbMode) {
+      const filterCount = activeDoubaoFilterCount();
+      el.doubaoFilterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "当前月";
+      el.doubaoFilterBadge.classList.toggle("active", filterCount > 0);
+      renderDoubaoFilterChips();
+      const key = doubaoQueryKey();
+      if (key !== state.doubaoQueryKey) {
+        state.doubaoQueryKey = key;
+        state.doubaoPage = 1;
+        state.doubaoResult = null;
+      }
+      const cached = state.doubaoResult;
+      if (cached && Number(cached.page) === state.doubaoPage) paintDoubaoQuery(cached);
+      else requestDoubaoQuery(state.doubaoPage);
+      renderBanner();
+      return;
+    }
     if (el.doubaoTabCount) {
       el.doubaoTabCount.textContent = state.doubaoRecords.length
         ? state.doubaoRecords.length.toLocaleString("en-US")
@@ -3098,14 +3691,36 @@
     return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
   }
 
-  function exportDoubaoCSV() {
-    const cur = state.doubaoCurrent;
-    if (!cur || !cur.records.length) return;
+  async function exportDoubaoCSV() {
+    const curState = state.doubaoCurrent;
+    if (!curState) return;
+    let records = curState.records || [];
+    if (state.dbMode) {
+      const btn = el.doubaoExportBtn;
+      const oldText = btn ? btn.textContent : "";
+      if (btn) { btn.disabled = true; btn.textContent = "导出中…"; }
+      try {
+        const data = await api("/api/query/doubao?" + doubaoQueryParams(1, 0).toString());
+        records = Array.isArray(data.records) ? data.records : [];
+      } catch (err) {
+        if (err && err.status === 401) {
+          state.snap = null;
+          showLogin();
+          showLoginError("登录已过期，请重新登录");
+          return;
+        }
+        toast((err && err.message) || "导出失败");
+        return;
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = oldText || "导出 CSV"; }
+      }
+    }
+    if (!records.length) return;
     const includeAccount = state.doubaoAccounts.length > 1;
     const header = ["时间(本地时间)", "类型", "模型", "内容", "额度来源", "额度来源编码", "消耗", "消耗积分", "估算Token", "节省积分", "原价", "折扣"];
     if (includeAccount) header.unshift("账号");
     const lines = [header.map(doubaoCsvCell).join(",")];
-    for (const rec of cur.records) {
+    for (const rec of records) {
       const cells = [
         R.formatTime(rec.timestamp_ms),
         doubaoKindLabel(rec.kind),
@@ -3130,7 +3745,7 @@
     const day = R.eventDate(Date.now()).replace(/-/g, "");
     const filename = `doubao-usage-${slug}-${day}.csv`;
     if (bridge) {
-      state.exportingCount = cur.records.length;
+      state.exportingCount = records.length;
       bridge.send({ type: "export_csv", filename, content: csv });
       return;
     }
@@ -3143,7 +3758,7 @@
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    toast(`已导出 ${cur.records.length.toLocaleString("en-US")} 条豆包明细`);
+    toast(`已导出 ${records.length.toLocaleString("en-US")} 条豆包明细`);
   }
 
   function switchView(view) {
@@ -3169,19 +3784,43 @@
 
   /* ---------- 导出 ---------- */
 
-  function exportCsv() {
+  async function exportCsv() {
     const cur = state.current;
-    if (!cur || !cur.events.length) return;
+    if (!cur) return;
+    let events = cur.events || [];
+    let report = cur.report || {};
+    if (state.dbMode) {
+      const btn = el.exportBtn;
+      const oldText = btn ? btn.textContent : "";
+      if (btn) { btn.disabled = true; btn.textContent = "导出中…"; }
+      try {
+        const data = await api("/api/query/cursor?" + cursorQueryParams(1, 0).toString());
+        events = Array.isArray(data.events) ? data.events : [];
+        report = data.report || report;
+      } catch (err) {
+        if (err && err.status === 401) {
+          state.snap = null;
+          showLogin();
+          showLoginError("登录已过期，请重新登录");
+          return;
+        }
+        toast((err && err.message) || "导出失败");
+        return;
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = oldText || "导出 CSV"; }
+      }
+    }
+    if (!events.length) return;
     const includeAccount = state.accounts.length > 1;
     const selected = state.filters.account === "all"
       ? null
       : state.accounts.find((acc) => acc.id === state.filters.account);
     const label = selected ? selected.label || selected.id : "all";
     const day = R.eventDate(Date.now()).replace(/-/g, "");
-    const csv = R.eventsToCsv(cur.events, cur.report.usdCnyRate, includeAccount);
+    const csv = R.eventsToCsv(events, report.usdCnyRate, includeAccount);
     const filename = R.exportFilename(label, day);
     if (bridge) {
-      state.exportingCount = cur.events.length;
+      state.exportingCount = events.length;
       bridge.send({ type: "export_csv", filename, content: csv });
       return;
     }
@@ -3194,7 +3833,7 @@
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    toast(`已导出 ${cur.events.length.toLocaleString("en-US")} 条明细`);
+    toast(`已导出 ${events.length.toLocaleString("en-US")} 条明细`);
   }
 
   /* ---------- 桌面端桥接（原生注入 window.CRDesktop） ---------- */
@@ -3481,6 +4120,33 @@
 
     el.exportBtn.addEventListener("click", exportCsv);
 
+    if (el.detailPrev) {
+      el.detailPrev.addEventListener("click", () => {
+        if (!state.dbMode || !state.cursorResult) return;
+        const page = Math.max(1, (Number(state.cursorResult.page) || 1) - 1);
+        state.cursorPage = page;
+        requestCursorQuery(page);
+      });
+    }
+    if (el.detailNext) {
+      el.detailNext.addEventListener("click", () => {
+        if (!state.dbMode || !state.cursorResult) return;
+        const maxPage = Math.max(1, Number(state.cursorResult.total_pages) || 1);
+        const page = Math.min(maxPage, (Number(state.cursorResult.page) || 1) + 1);
+        state.cursorPage = page;
+        requestCursorQuery(page);
+      });
+    }
+    if (el.detailPageSize) {
+      el.detailPageSize.addEventListener("change", () => {
+        if (!state.dbMode) return;
+        state.cursorPageSize = Number(el.detailPageSize.value) || 50;
+        state.cursorPage = 1;
+        state.cursorResult = null;
+        requestCursorQuery(1);
+      });
+    }
+
     el.dAccount.addEventListener("change", () => {
       state.doubaoFilters.account = el.dAccount.value;
       rebuildDoubaoModelOptions();
@@ -3534,6 +4200,33 @@
 
     el.doubaoExportBtn.addEventListener("click", exportDoubaoCSV);
 
+    if (el.doubaoPrev) {
+      el.doubaoPrev.addEventListener("click", () => {
+        if (!state.dbMode || !state.doubaoResult) return;
+        const page = Math.max(1, (Number(state.doubaoResult.page) || 1) - 1);
+        state.doubaoPage = page;
+        requestDoubaoQuery(page);
+      });
+    }
+    if (el.doubaoNext) {
+      el.doubaoNext.addEventListener("click", () => {
+        if (!state.dbMode || !state.doubaoResult) return;
+        const maxPage = Math.max(1, Number(state.doubaoResult.total_pages) || 1);
+        const page = Math.min(maxPage, (Number(state.doubaoResult.page) || 1) + 1);
+        state.doubaoPage = page;
+        requestDoubaoQuery(page);
+      });
+    }
+    if (el.doubaoPageSize) {
+      el.doubaoPageSize.addEventListener("change", () => {
+        if (!state.dbMode) return;
+        state.doubaoPageSize = Number(el.doubaoPageSize.value) || 50;
+        state.doubaoPage = 1;
+        state.doubaoResult = null;
+        requestDoubaoQuery(1);
+      });
+    }
+
     if (el.syncBtn) {
       el.syncBtn.addEventListener("click", () => {
         if (!bridge || state.syncing) return;
@@ -3544,6 +4237,18 @@
   }
 
   /* ---------- 启动 ---------- */
+
+  async function loadBootstrapOrLocal() {
+    try {
+      const boot = await api("/api/bootstrap");
+      if (boot && boot.db) return { db: true, snap: boot };
+    } catch (err) {
+      // 本地演示模式（--snapshot）没有数据库接口，回退到旧的整包快照接口
+      if (!err || (err.status !== 400 && err.status !== 404)) throw err;
+    }
+    const snap = await api("/api/snapshot");
+    return { db: false, snap };
+  }
 
   async function boot() {
     initThemeSwitch();
@@ -3563,47 +4268,51 @@
     }
     showLoading();
     try {
-      const cached = await readSnapshotCache();
-      if (cached && Array.isArray(cached.accounts)) {
+      // 线上 Web：先渲染上次缓存的轻量元数据（不含明细数组），再后台校验并查库
+      const cached = await readBootstrapCache();
+      if (cached && cached.db && Array.isArray(cached.accounts)) {
         let me = null;
         try {
           me = await api("/api/me");
         } catch (err) {
-          if (err.status === 401) {
+          if (err && err.status === 401) {
             showLogin();
             return;
           }
         }
         if (me && (!cached.email || cached.email === me.email)) {
           enterApp(cached);
-          refreshSnapshotInBackground();
+          refreshBootstrapInBackground();
           return;
         }
       }
-      const snap = await api("/api/snapshot");
-      enterApp(snap);
+      clearLegacySnapshotCache();
+      const loaded = await loadBootstrapOrLocal();
+      enterApp(loaded.snap);
     } catch (err) {
+      if (err && err.status === 401) {
+        showLogin();
+        return;
+      }
       showLogin();
-      if (err.status !== 401) showLoginError(err.message || "无法加载数据");
+      showLoginError((err && err.message) || "无法加载数据");
     }
   }
 
-  async function refreshSnapshotInBackground() {
+  async function refreshBootstrapInBackground() {
     try {
       const current = state.snap;
-      const headers = { Accept: "application/json" };
-      if (current && current._etag) headers["X-Snapshot-If-None-Match"] = current._etag;
-      const snap = await api("/api/snapshot", { headers });
-      if (snap && snap.__notModified) return;
-      if (current && snap && snap.revision === current.revision && snap.updated_at === current.updated_at) return;
-      if (snap && Array.isArray(snap.accounts)) enterApp(snap, true);
+      const boot = await api("/api/bootstrap");
+      if (!boot || !boot.db) return;
+      if (current && boot.revision === current.revision && boot.updated_at === current.updated_at) return;
+      if (Array.isArray(boot.accounts)) enterApp(boot, true);
     } catch (err) {
-      if (err.status === 401) {
+      if (err && err.status === 401) {
         state.snap = null;
         showLogin();
         showLoginError("登录已过期，请重新登录");
       }
-      /* 网络失败时保留已渲染的缓存快照 */
+      /* 网络失败时保留已渲染的元数据 */
     }
   }
 
