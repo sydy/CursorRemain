@@ -671,10 +671,11 @@ def build_usage_chart(events, hourly: bool, hidden_models=None) -> dict:
     totals: dict[str, dict] = {}
     for ev in events:
         name = str(ev.get("model") or "").strip() or "—"
-        row = totals.get(name) or {"name": name, "tokens": 0.0, "cents": 0.0, "count": 0}
+        row = totals.get(name) or {"name": name, "tokens": 0.0, "cents": 0.0, "count": 0, "cny": 0.0}
         row["tokens"] += _js_num(ev.get("tokens")) or 0.0
         row["cents"] += cost_cents(ev)
         row["count"] += 1
+        row["cny"] += _js_num(ev.get("allocated_cny")) or 0.0
         totals[name] = row
     models = [
         row["name"] for row in sorted(
@@ -714,31 +715,39 @@ def build_usage_chart(events, hourly: bool, hidden_models=None) -> dict:
         name = str(ev.get("model") or "").strip() or "—"
         if name not in visible_set:
             continue
-        cell = cells.get((key, name)) or {"tokens": 0.0, "cents": 0.0, "count": 0}
+        cell = cells.get((key, name)) or {"tokens": 0.0, "cents": 0.0, "count": 0, "cny": 0.0}
         cell["tokens"] += _js_num(ev.get("tokens")) or 0.0
         cell["cents"] += cost_cents(ev)
         cell["count"] += 1
+        cell["cny"] += _js_num(ev.get("allocated_cny")) or 0.0
         cells[(key, name)] = cell
     multi_day = hourly and keys[0][:10] != keys[-1][:10]
     buckets = []
     for key in keys:
         slices = []
-        tokens = cents = 0.0
+        tokens = cents = cny = 0.0
         count = 0
         for name in visible:
             cell = cells.get((key, name))
-            if not cell or not (cell["tokens"] > 0 or cell["cents"] > 0 or cell["count"] > 0):
+            if not cell or not (cell["tokens"] > 0 or cell["cents"] > 0 or cell["count"] > 0 or cell["cny"] > 0):
                 continue
-            slices.append({"model": name, "tokens": cell["tokens"], "cents": cell["cents"], "count": cell["count"]})
+            slices.append({
+                "model": name,
+                "tokens": cell["tokens"],
+                "cents": cell["cents"],
+                "count": cell["count"],
+                "cny": cell["cny"],
+            })
             tokens += cell["tokens"]
             cents += cell["cents"]
             count += cell["count"]
+            cny += cell["cny"]
         if not hourly:
             label = key[5:] if len(key) >= 10 else key
         else:
             hour = key[11:13] if len(key) >= 13 else key
             label = f"{key[5:10]} {hour}" if multi_day else hour
-        buckets.append({"key": key, "label": label, "tokens": tokens, "cents": cents, "count": count, "slices": slices})
+        buckets.append({"key": key, "label": label, "tokens": tokens, "cents": cents, "count": count, "cny": cny, "slices": slices})
     return {"hourly": bool(hourly), "caption": chart_caption(hourly, keys), "models": models, "buckets": buckets}
 
 

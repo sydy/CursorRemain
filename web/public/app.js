@@ -187,7 +187,6 @@
     cursorTrendSummary: $("#cursor-trend-summary"),
     cursorTrendHint: $("#cursor-trend-hint"),
     cursorTrendMetrics: $("#cursor-trend-metrics"),
-    cursorTrend: $("#cursor-trend"),
     usageChartCaption: $("#usage-chart-caption"),
     usageChartLegend: $("#usage-chart-legend"),
     usageChartGranularity: $("#usage-chart-granularity"),
@@ -320,7 +319,7 @@
     search: INITIAL_CURSOR_QUERY.search,
     sort: Object.assign({}, INITIAL_CURSOR_QUERY.sort),
     cursorTrendMetric: INITIAL_CURSOR_QUERY.trendMetric,
-    cursorTrend: null,
+    cursorUsageCharts: null,
     chartHourly: INITIAL_CURSOR_QUERY.chartHourly === true,
     chartHiddenModels: INITIAL_CURSOR_QUERY.chartHiddenModels.slice(),
     usageChart: null,
@@ -2012,13 +2011,14 @@
     if (!hidden.size) return series;
     const buckets = (series.buckets || []).map((bucket) => {
       const slices = (bucket.slices || []).filter((slice) => !hidden.has(slice.model));
-      let tokens = 0, cents = 0, count = 0;
+      let tokens = 0, cents = 0, count = 0, cny = 0;
       for (const slice of slices) {
         tokens += Number(slice.tokens) || 0;
         cents += Number(slice.cents) || 0;
         count += Number(slice.count) || 0;
+        cny += Number(slice.cny) || 0;
       }
-      return Object.assign({}, bucket, { slices, tokens, cents, count });
+      return Object.assign({}, bucket, { slices, tokens, cents, count, cny });
     });
     return Object.assign({}, series, { buckets });
   }
@@ -2026,9 +2026,17 @@
   function renderCursorChartFromResult() {
     const result = state.cursorResult;
     if (!result || !result.usage_charts) return;
-    const raw = state.chartHourly ? result.usage_charts.hourly : result.usage_charts.daily;
-    state.usageChart = filterUsageChartHidden(raw);
-    renderUsageChart(state.usageChart);
+    state.cursorUsageCharts = result.usage_charts;
+    renderCursorUsageChart();
+  }
+
+  function refreshCursorChart() {
+    if (state.view !== "cursor") return;
+    if (state.cursorUsageCharts && state.current) {
+      renderCursorUsageChart();
+      return;
+    }
+    render();
   }
 
   function paintCursorQuery(data) {
@@ -2061,7 +2069,6 @@
     }
     renderKpi(report);
     renderMeta(report);
-    renderCursorTrend(report);
     renderCursorChartFromResult();
     renderModels(report);
     renderDetails(report, events, Boolean(data.has_user));
@@ -2195,9 +2202,11 @@
 
     renderKpi(report);
     renderMeta(report);
-    renderCursorTrend(report);
-    state.usageChart = R.buildUsageChart(report.events, state.chartHourly, state.chartHiddenModels);
-    renderUsageChart(state.usageChart);
+    state.cursorUsageCharts = {
+      daily: R.buildUsageChart(report.events, false),
+      hourly: R.buildUsageChart(report.events, true),
+    };
+    renderCursorUsageChart();
     renderModels(report);
     renderDetails(report, sorted, hasUser);
   }
@@ -2356,7 +2365,7 @@
   function cursorTrendConfig(metric) {
     if (metric === "tokens") {
       return {
-        metric: "tokens", label: "Token", axisKind: "tokens",
+        metric: "tokens", label: "Token", shortLabel: "Token", axisKind: "tokens",
         value: (row) => Number(row.tokens) || 0,
         formatValue: (v) => R.formatTokenCount(v) + " Token",
         formatAvg: (v) => R.formatTokenCount(v) + " Token",
@@ -2366,7 +2375,7 @@
     }
     if (metric === "count") {
       return {
-        metric: "count", label: "请求数", axisKind: "count",
+        metric: "count", label: "请求数", shortLabel: "次数", axisKind: "count",
         value: (row) => Number(row.count) || 0,
         formatValue: (v) => Math.round(v).toLocaleString("en-US") + " 次",
         formatAvg: (v) => (Math.round(v * 10) / 10).toLocaleString("en-US") + " 次",
@@ -2375,7 +2384,7 @@
       };
     }
     return {
-      metric: "cny", label: "分摊实付", axisKind: "cny",
+      metric: "cny", label: "分摊实付", shortLabel: "实付", axisKind: "cny",
       value: (row) => Number(row.cny) || 0,
       formatValue: (v) => R.formatCny(v),
       formatAvg: (v) => R.formatCny(v),
@@ -2532,23 +2541,6 @@
     });
   }
 
-  function renderCursorTrend(report) {
-    if (!el.cursorTrend) return;
-    const metric = CURSOR_TREND_KEYS.has(state.cursorTrendMetric) ? state.cursorTrendMetric : "cny";
-    const cfg = cursorTrendConfig(metric);
-    const f = state.filters;
-    const series = R.fillDailySeries(report.daily, f.startDate, f.endDate, R.eventDate(Date.now()));
-    const single = Boolean(f.startDate && f.endDate && f.startDate === f.endDate);
-    const stats = renderTrendChart(el.cursorTrend, series, cfg, {
-      selectedDate: single ? f.startDate : "",
-      emptyText: series.length ? "" : "所选日期范围晚于今天",
-    });
-    if (el.cursorTrendSummary) el.cursorTrendSummary.innerHTML = trendSummaryHtml(stats, cfg);
-    if (el.cursorTrendHint) el.cursorTrendHint.textContent = single ? "已选中单日 · 点「重置」返回本额度周期" : "点柱条筛选当日 · 虚线为日均";
-    updateSegmented(el.cursorTrendMetrics, metric);
-    state.cursorTrend = { series, config: cfg, stats, onPick: (date) => pickTrendDate("cursor", date) };
-  }
-
   function renderDoubaoTrend(report) {
     if (!el.doubaoTrend) return;
     const metric = DOUBAO_TREND_KEYS.has(state.doubaoTrendMetric) ? state.doubaoTrendMetric : "points";
@@ -2637,13 +2629,113 @@
     return USAGE_CHART_COLORS[idx % USAGE_CHART_COLORS.length];
   }
 
-  function renderUsageChart(series) {
-    if (!el.usageChart || !series) return;
+  function emptyUsageBucket(key) {
+    return {
+      key,
+      date: key,
+      label: key.length >= 10 ? key.slice(5) : key,
+      tokens: 0,
+      cents: 0,
+      count: 0,
+      cny: 0,
+      slices: [],
+    };
+  }
+
+  function expandUsageDailySeries(series) {
+    const f = state.filters;
+    const days = R.fillDailySeries([], f.startDate, f.endDate, R.eventDate(Date.now()));
+    if (!days.length) return [];
+    const byKey = new Map();
+    for (const bucket of (series && series.buckets) || []) {
+      if (bucket && bucket.key) byKey.set(String(bucket.key), bucket);
+    }
+    return days.map((row) => {
+      const key = row.date;
+      const bucket = byKey.get(key);
+      return bucket ? Object.assign({ date: key }, bucket) : emptyUsageBucket(key);
+    });
+  }
+
+  function usageStatsFromBuckets(buckets, cfg) {
+    let total = 0;
+    let peak = 0;
+    let peakIdx = -1;
+    let activeDays = 0;
+    for (let i = 0; i < buckets.length; i++) {
+      const value = Number(cfg.value(buckets[i])) || 0;
+      total += value;
+      if (value > 0) activeDays++;
+      if (value > peak) { peak = value; peakIdx = i; }
+    }
+    return {
+      total,
+      avg: buckets.length ? total / buckets.length : 0,
+      peak,
+      peakDate: peakIdx >= 0 ? String(buckets[peakIdx].date || buckets[peakIdx].key || "") : "",
+      activeDays,
+      days: buckets.length,
+      hasData: peak > 0,
+    };
+  }
+
+  function usageChartCaption(hourly, buckets, cfg) {
+    const kind = hourly ? "按小时" : "按日";
+    const label = cfg.shortLabel || cfg.label;
+    const prefix = `${kind}${/^[A-Za-z]/.test(label) ? " " : ""}${label}`;
+    if (!buckets.length) return `${prefix}（本地时间）`;
+    const first = String(buckets[0].key || "");
+    const last = String(buckets[buckets.length - 1].key || "");
+    if (!first || !last) return `${prefix}（本地时间）`;
+    if (!hourly) {
+      return first === last
+        ? `${prefix}（本地时间 · ${first}）`
+        : `${prefix}（本地时间 · ${first} 至 ${last}）`;
+    }
+    if (first.slice(0, 10) === last.slice(0, 10)) {
+      const fromHour = first.slice(11, 16) || first;
+      const toHour = last.slice(11, 16) || last;
+      return `${prefix}（本地时间 · ${first.slice(0, 10)} ${fromHour}–${toHour}）`;
+    }
+    return `${prefix}（本地时间 · ${first}–${last}）`;
+  }
+
+  function renderCursorUsageChart() {
+    if (!el.usageChart) return;
+    const rawSet = state.cursorUsageCharts;
+    if (!rawSet) return;
+    const metric = CURSOR_TREND_KEYS.has(state.cursorTrendMetric) ? state.cursorTrendMetric : "cny";
+    const cfg = cursorTrendConfig(metric);
+    const hourly = Boolean(state.chartHourly);
     const hidden = new Set(state.chartHiddenModels || []);
-    el.usageChartCaption.textContent = series.caption || "按日 Token（本地时间）";
+    const filteredDaily = rawSet.daily ? filterUsageChartHidden(rawSet.daily) : null;
+    const filteredHourly = rawSet.hourly ? filterUsageChartHidden(rawSet.hourly) : null;
+    const dailySeries = expandUsageDailySeries(filteredDaily);
+    const stats = usageStatsFromBuckets(dailySeries, cfg);
+    const models = (rawSet.daily && rawSet.daily.models) || (rawSet.hourly && rawSet.hourly.models) || [];
+    const buckets = hourly ? ((filteredHourly && filteredHourly.buckets) || []) : dailySeries;
+    const caption = usageChartCaption(hourly, buckets, cfg);
+    const single = Boolean(state.filters.startDate && state.filters.endDate && state.filters.startDate === state.filters.endDate);
+    const selectedDate = single ? state.filters.startDate : "";
+
+    if (el.cursorTrendSummary) el.cursorTrendSummary.innerHTML = trendSummaryHtml(stats, cfg);
+    if (el.cursorTrendHint) {
+      el.cursorTrendHint.textContent = single
+        ? "已选中单日 · 点「重置」返回本额度周期"
+        : (hourly ? "点柱条筛选当日" : "点柱条筛选当日 · 虚线为日均");
+    }
+    updateSegmented(el.cursorTrendMetrics, metric);
+    if (el.usageChartGranularity) {
+      el.usageChartGranularity.querySelectorAll(".seg-btn").forEach((btn) => {
+        const active = (btn.getAttribute("data-hourly") === "1") === hourly;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+    }
+    if (el.usageChartCaption) el.usageChartCaption.textContent = caption;
     if (el.usageChartLegend) {
-      el.usageChartLegend.innerHTML = (series.models || []).map((name) => {
-        const color = usageChartColor(series, name);
+      el.usageChartLegend.innerHTML = models.map((name) => {
+        const color = usageChartColor({ models }, name);
         const off = hidden.has(name);
         const label = R.chartModelLabel(name);
         return (
@@ -2654,21 +2746,24 @@
         );
       }).join("");
     }
-    if (el.usageChartGranularity) {
-      el.usageChartGranularity.querySelectorAll(".seg-btn").forEach((btn) => {
-        const active = (btn.getAttribute("data-hourly") === "1") === Boolean(series.hourly);
-        btn.classList.toggle("active", active);
-        btn.setAttribute("aria-pressed", String(active));
-      });
-    }
-    const buckets = series.buckets || [];
-    const peak = buckets.reduce((max, bucket) => Math.max(max, Number(bucket.tokens) || 0), 0);
+    const chartSeries = Object.assign({}, hourly ? (filteredHourly || rawSet.hourly || {}) : (filteredDaily || rawSet.daily || {}), {
+      hourly,
+      buckets,
+      models,
+      caption,
+      config: cfg,
+      selectedDate,
+    });
+    state.usageChart = chartSeries;
+
+    const peak = buckets.reduce((max, bucket) => Math.max(max, Number(cfg.value(bucket)) || 0), 0);
     if (!buckets.length) {
-      el.usageChart.innerHTML = '<div class="trend-empty">当前筛选暂无数据</div>';
+      el.usageChart.innerHTML = `<div class="trend-empty">${escapeHtml(hourly ? cfg.emptyText : "所选日期范围晚于今天")}</div>`;
       return;
     }
     if (!(peak > 0)) {
-      el.usageChart.innerHTML = '<div class="trend-empty">当前筛选暂无 Token 消耗</div>';
+      const allHidden = models.length > 0 && models.every((name) => hidden.has(name));
+      el.usageChart.innerHTML = `<div class="trend-empty">${escapeHtml(allHidden ? "已隐藏全部模型，点击图例恢复显示" : cfg.emptyText)}</div>`;
       return;
     }
     const width = Math.max(280, Math.round(el.usageChart.clientWidth || 0) || 800);
@@ -2681,28 +2776,33 @@
     const plotH = height - padT - padB;
     const yMax = niceCeil(peak);
     const parts = [];
-    const aria = `${series.caption}，峰值 ${R.formatTokenCount(peak)} Token`;
+    const aria = `${caption}，峰值 ${cfg.formatValue(peak)}`;
     parts.push(`<svg class="trend-svg usage-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeHtml(aria)}">`);
     for (let g = 0; g <= 4; g++) {
       const val = (yMax * g) / 4;
       const y = padT + plotH - (val / yMax) * plotH;
       parts.push(`<line class="trend-grid${g === 0 ? " base" : ""}" x1="${padL}" y1="${y.toFixed(2)}" x2="${width - padR}" y2="${y.toFixed(2)}"></line>`);
-      parts.push(`<text class="trend-axis-text" x="${padL - 8}" y="${(y + 4).toFixed(2)}" text-anchor="end">${escapeHtml(formatTrendAxis(val, "tokens"))}</text>`);
+      parts.push(`<text class="trend-axis-text" x="${padL - 8}" y="${(y + 4).toFixed(2)}" text-anchor="end">${escapeHtml(formatTrendAxis(val, cfg.axisKind))}</text>`);
+    }
+    if (!hourly && stats.avg > 0) {
+      const avgY = padT + plotH - (stats.avg / yMax) * plotH;
+      parts.push(`<line class="trend-avg-line" x1="${padL}" y1="${avgY.toFixed(2)}" x2="${width - padR}" y2="${avgY.toFixed(2)}"></line>`);
     }
     const n = buckets.length;
     const slot = plotW / n;
     const barW = Math.min(38, Math.max(2, slot * 0.68));
+    const rx = Math.min(2, barW / 4);
     for (let i = 0; i < n; i++) {
       const bucket = buckets[i];
       let yCursor = padT + plotH;
       for (const slice of bucket.slices || []) {
-        const value = Number(slice.tokens) || 0;
+        const value = Number(cfg.value(slice)) || 0;
         if (!(value > 0)) continue;
         const h = Math.max(1, (value / yMax) * plotH);
-        const y = yCursor - h;
+        const y = Math.max(padT, yCursor - h);
         const x = padL + i * slot + (slot - barW) / 2;
-        const color = usageChartColor(series, slice.model);
-        parts.push(`<rect class="usage-bar-slice" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barW.toFixed(2)}" height="${h.toFixed(2)}" fill="${color}"></rect>`);
+        const color = usageChartColor(chartSeries, slice.model);
+        parts.push(`<rect class="usage-bar-slice" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${barW.toFixed(2)}" height="${Math.max(1, yCursor - y).toFixed(2)}" rx="${rx.toFixed(2)}" fill="${color}"></rect>`);
         yCursor = y;
       }
     }
@@ -2725,8 +2825,10 @@
     });
     for (let i = 0; i < n; i++) {
       const hx = padL + i * slot;
-      const label = `${buckets[i].label || buckets[i].key}，${R.formatTokenCount(buckets[i].tokens || 0)} Token`;
-      parts.push(`<rect class="usage-bar-hit" data-chart-idx="${i}" x="${hx.toFixed(2)}" y="${padT}" width="${slot.toFixed(2)}" height="${plotH}" aria-label="${escapeHtml(label)}"></rect>`);
+      const bucket = buckets[i];
+      const selected = Boolean(selectedDate && String(bucket.key || "").slice(0, 10) === selectedDate);
+      const label = `${bucket.key || bucket.label} ${cfg.label} ${cfg.formatValue(Number(cfg.value(bucket)) || 0)}`;
+      parts.push(`<rect class="usage-bar-hit${selected ? " is-selected" : ""}" data-chart-idx="${i}" x="${hx.toFixed(2)}" y="${padT}" width="${slot.toFixed(2)}" height="${plotH}" aria-label="${escapeHtml(label)}"></rect>`);
     }
     parts.push("</svg>");
     parts.push('<div class="trend-tip usage-tip" aria-hidden="true"></div>');
@@ -2737,27 +2839,34 @@
     if (!el.usageChart) return;
     el.usageChart.addEventListener("pointermove", (ev) => {
       const series = state.usageChart;
+      const cfg = series && series.config;
       const tip = el.usageChart.querySelector(".usage-tip");
-      if (!series || !tip) return;
+      if (!series || !cfg || !tip) return;
       const hit = ev.target && ev.target.closest ? ev.target.closest(".usage-bar-hit") : null;
       if (!hit) { tip.classList.remove("show"); return; }
       const idx = Number(hit.getAttribute("data-chart-idx"));
       const bucket = (series.buckets || [])[idx];
       if (!bucket) { tip.classList.remove("show"); return; }
-      const rows = (bucket.slices || []).slice().sort((a, b) => (Number(b.tokens) || 0) - (Number(a.tokens) || 0)).map((slice) => {
-        const color = usageChartColor(series, slice.model);
-        return (
-          `<div class="trend-tip-row">` +
-            `<span class="tip-dot" style="background:${color}"></span>` +
-            `<span class="tip-model">${escapeHtml(R.chartModelLabel(slice.model))}</span>` +
-            `<span>${escapeHtml(R.formatTokenCount(Number(slice.tokens) || 0))} · ${escapeHtml(R.formatCny((Number(slice.cents) || 0) / 100))}</span>` +
-          "</div>"
-        );
-      }).join("");
+      const totalValue = Number(cfg.value(bucket)) || 0;
+      const rows = (bucket.slices || []).slice()
+        .sort((a, b) => (Number(cfg.value(b)) || 0) - (Number(cfg.value(a)) || 0))
+        .map((slice) => {
+          const color = usageChartColor(series, slice.model);
+          return (
+            `<div class="trend-tip-row">` +
+              `<span class="tip-dot" style="background:${color}"></span>` +
+              `<span class="tip-model">${escapeHtml(R.chartModelLabel(slice.model))}</span>` +
+              `<span>${escapeHtml(cfg.formatValue(Number(cfg.value(slice)) || 0))}</span>` +
+            "</div>"
+          );
+        }).join("");
+      const mainText = cfg.metric === "tokens"
+        ? cfg.formatValue(totalValue)
+        : `${cfg.label} ${cfg.formatValue(totalValue)}`;
       tip.innerHTML =
         `<div class="trend-tip-date">${escapeHtml(bucket.key || bucket.label || "")}</div>` +
-        `<div class="trend-tip-main">${escapeHtml(R.formatTokenCount(Number(bucket.tokens) || 0) + " Token · " + R.formatCny((Number(bucket.cents) || 0) / 100))}</div>` +
-        `<div class="trend-tip-sub">${escapeHtml(`${Number(bucket.count) || 0} 次请求`)}</div>` +
+        `<div class="trend-tip-main">${escapeHtml(mainText)}</div>` +
+        `<div class="trend-tip-sub">${escapeHtml(cfg.tipExtra(bucket))}</div>` +
         (rows ? `<div class="trend-tip-sub">${rows}</div>` : "");
       tip.classList.add("show");
       const rect = tip.parentElement.getBoundingClientRect();
@@ -2772,6 +2881,16 @@
     el.usageChart.addEventListener("pointerleave", () => {
       const tip = el.usageChart.querySelector(".usage-tip");
       if (tip) tip.classList.remove("show");
+    });
+    el.usageChart.addEventListener("click", (ev) => {
+      const hit = ev.target && ev.target.closest ? ev.target.closest(".usage-bar-hit") : null;
+      if (!hit) return;
+      const series = state.usageChart;
+      const idx = Number(hit.getAttribute("data-chart-idx"));
+      const bucket = series && (series.buckets || [])[idx];
+      const key = bucket && String(bucket.key || "");
+      const date = /^\d{4}-\d{2}-\d{2}/.test(key) ? key.slice(0, 10) : "";
+      if (date) pickTrendDate("cursor", date);
     });
   }
 
@@ -4129,7 +4248,7 @@
         if (!CURSOR_TREND_KEYS.has(metric) || state.cursorTrendMetric === metric) return;
         state.cursorTrendMetric = metric;
         persistQueryState();
-        render();
+        refreshCursorChart();
       });
     }
     if (el.doubaoTrendMetrics) {
@@ -4154,7 +4273,6 @@
         renderDoubao();
       });
     }
-    wireTrendEvents(el.cursorTrend, () => state.cursorTrend);
     wireTrendEvents(el.doubaoTrend, () => state.doubaoTrend);
     wireUsageChartEvents();
 
@@ -4168,7 +4286,7 @@
         if (idx >= 0) state.chartHiddenModels.splice(idx, 1);
         else state.chartHiddenModels.push(name);
         persistQueryState();
-        if (state.view === "cursor") render();
+        refreshCursorChart();
       });
     }
     if (el.usageChartGranularity) {
@@ -4179,7 +4297,7 @@
         if (state.chartHourly === hourly) return;
         state.chartHourly = hourly;
         persistQueryState();
-        if (state.view === "cursor") render();
+        refreshCursorChart();
       });
     }
     if (el.compareExportBtn) el.compareExportBtn.addEventListener("click", exportCompareCsv);

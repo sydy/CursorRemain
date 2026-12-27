@@ -1192,6 +1192,16 @@ main {
 /* ---------- 模型堆叠图 ---------- */
 
 .usage-chart-head { align-items: flex-start; gap: 10px 16px; flex-wrap: wrap; }
+.usage-chart-head .trend-actions { justify-content: flex-end; gap: 8px; }
+.usage-chart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  padding: 2px 16px 8px;
+}
+.usage-chart-caption { font-size: 12px; color: var(--faint); line-height: 1.4; }
 .chart-legend { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .chart-legend-item {
   display: inline-flex;
@@ -1218,8 +1228,9 @@ main {
 .chart-legend-item.off { opacity: .45; text-decoration: line-through; }
 .usage-chart-wrap { position: relative; }
 .usage-svg { display: block; width: 100%; height: auto; }
-.usage-bar-hit { fill: transparent; pointer-events: all; cursor: default; }
+.usage-bar-hit { fill: transparent; pointer-events: all; cursor: pointer; }
 .usage-bar-hit:hover { fill: color-mix(in srgb, var(--accent) 7%, transparent); }
+.usage-bar-hit.is-selected { fill: color-mix(in srgb, var(--amber) 10%, transparent); }
 .usage-tip .trend-tip-row { display: flex; align-items: center; gap: 6px; }
 .usage-tip .tip-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .usage-tip .tip-model {
@@ -1412,7 +1423,8 @@ main {
   .views-bar { align-items: flex-start; }
   .view-tabs { max-width: 100%; }
   .usage-chart-head { flex-direction: column; }
-  .usage-chart-head .trend-actions { width: 100%; justify-content: space-between; align-items: flex-start; }
+  .usage-chart-head .trend-actions { width: 100%; justify-content: flex-start; align-items: flex-start; }
+  .usage-chart-toolbar { padding: 2px 13px 8px; }
   .chart-legend { justify-content: flex-start; }
   .compare-head { flex-direction: column; align-items: stretch; }
   .compare-head .detail-actions { justify-content: space-between; }

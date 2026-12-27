@@ -957,10 +957,11 @@
     const totals = new Map();
     for (const ev of list) {
       const name = String(ev.model || "").trim() || "—";
-      const row = totals.get(name) || { name, tokens: 0, cents: 0, count: 0 };
+      const row = totals.get(name) || { name, tokens: 0, cents: 0, count: 0, cny: 0 };
       row.tokens += Number(ev.tokens) || 0;
       row.cents += costCents(ev);
       row.count += 1;
+      row.cny += Number(ev.allocated_cny) || 0;
       totals.set(name, row);
     }
     const models = Array.from(totals.values()).sort(
@@ -992,23 +993,25 @@
       const name = String(ev.model || "").trim() || "—";
       if (!visible.includes(name)) continue;
       const cellKey = key + "\u0000" + name;
-      const cell = cells.get(cellKey) || { tokens: 0, cents: 0, count: 0 };
+      const cell = cells.get(cellKey) || { tokens: 0, cents: 0, count: 0, cny: 0 };
       cell.tokens += Number(ev.tokens) || 0;
       cell.cents += costCents(ev);
       cell.count += 1;
+      cell.cny += Number(ev.allocated_cny) || 0;
       cells.set(cellKey, cell);
     }
     const multiDay = hourly && keys[0].slice(0, 10) !== keys[keys.length - 1].slice(0, 10);
     const buckets = keys.map((key) => {
       const slices = [];
-      let tokens = 0, cents = 0, count = 0;
+      let tokens = 0, cents = 0, count = 0, cny = 0;
       for (const name of visible) {
         const cell = cells.get(key + "\u0000" + name);
-        if (!cell || !(cell.tokens > 0 || cell.cents > 0 || cell.count > 0)) continue;
-        slices.push({ model: name, tokens: cell.tokens, cents: cell.cents, count: cell.count });
+        if (!cell || !(cell.tokens > 0 || cell.cents > 0 || cell.count > 0 || cell.cny > 0)) continue;
+        slices.push({ model: name, tokens: cell.tokens, cents: cell.cents, count: cell.count, cny: cell.cny });
         tokens += cell.tokens;
         cents += cell.cents;
         count += cell.count;
+        cny += cell.cny;
       }
       let label;
       if (!hourly) label = key.length >= 10 ? key.slice(5) : key;
@@ -1016,7 +1019,7 @@
         const hour = key.length >= 13 ? key.slice(11, 13) : key;
         label = multiDay ? `${key.slice(5, 10)} ${hour}` : hour;
       }
-      return { key, label, tokens, cents, count, slices };
+      return { key, label, tokens, cents, count, cny, slices };
     });
     return { hourly: Boolean(hourly), caption: chartCaption(hourly, keys), models, buckets };
   }

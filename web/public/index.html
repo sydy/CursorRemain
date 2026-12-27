@@ -229,39 +229,30 @@
         <section class="kpi-grid" id="kpi" aria-label="汇总指标"></section>
         <div class="meta-line" id="meta-line"></div>
 
-        <section class="card trend-card" aria-label="Cursor 每日使用走势">
-          <div class="card-head trend-head">
+        <section class="card trend-card usage-chart-card" aria-label="Cursor 用量走势">
+          <div class="card-head trend-head usage-chart-head">
             <div class="trend-title-wrap">
-              <h2>每日使用走势</h2>
+              <h2>用量走势</h2>
               <div id="cursor-trend-summary" class="trend-summary"></div>
             </div>
             <div class="trend-actions">
-              <span id="cursor-trend-hint" class="hint">点柱条筛选当日</span>
+              <span id="cursor-trend-hint" class="hint">点柱条筛选当日 · 虚线为日均</span>
               <div class="segmented" id="cursor-trend-metrics" role="group" aria-label="Cursor 走势指标">
                 <button type="button" class="seg-btn active" data-metric="cny" aria-pressed="true">实付</button>
                 <button type="button" class="seg-btn" data-metric="tokens" aria-pressed="false">Token</button>
                 <button type="button" class="seg-btn" data-metric="count" aria-pressed="false">次数</button>
               </div>
-            </div>
-          </div>
-          <div class="trend-body" id="cursor-trend"></div>
-        </section>
-
-        <section class="card trend-card usage-chart-card" aria-label="模型用量分布">
-          <div class="card-head usage-chart-head">
-            <div class="trend-title-wrap">
-              <h2>模型用量分布</h2>
-              <div id="usage-chart-caption" class="trend-summary"></div>
-            </div>
-            <div class="trend-actions">
-              <div id="usage-chart-legend" class="chart-legend" role="group" aria-label="按模型显示或隐藏"></div>
               <div class="segmented" id="usage-chart-granularity" role="group" aria-label="图表粒度">
                 <button type="button" class="seg-btn active" data-hourly="0" aria-pressed="true">按日</button>
                 <button type="button" class="seg-btn" data-hourly="1" aria-pressed="false">按小时</button>
               </div>
             </div>
           </div>
-          <div class="trend-body" id="usage-chart"></div>
+          <div class="usage-chart-toolbar">
+            <div id="usage-chart-caption" class="usage-chart-caption"></div>
+            <div id="usage-chart-legend" class="chart-legend" role="group" aria-label="按模型显示或隐藏"></div>
+          </div>
+          <div class="trend-body usage-chart-wrap" id="usage-chart"></div>
         </section>
 
         <section class="card models-card">
