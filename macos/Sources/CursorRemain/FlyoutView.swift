@@ -243,15 +243,15 @@ private struct FlyoutTheme {
     let dark: Bool
 
     // 面板
-    var panelTop: Color { dark ? Color(hex: 0x101827, alpha: 0.78) : Color(hex: 0xF5F8FD, alpha: 0.84) }
-    var panelBottom: Color { dark ? Color(hex: 0x080D15, alpha: 0.84) : Color(hex: 0xE8EEF7, alpha: 0.78) }
+    var panelTop: Color { dark ? Color(hex: 0x101827, alpha: 0.56) : Color(hex: 0xF5F8FD, alpha: 0.60) }
+    var panelBottom: Color { dark ? Color(hex: 0x080D15, alpha: 0.64) : Color(hex: 0xE8EEF7, alpha: 0.50) }
     var panelOuterBorder: Color { dark ? Color.white.opacity(0.16) : Color(hex: 0x9FB4D1, alpha: 0.42) }
     var panelSpecularRim: Color { Color.white.opacity(dark ? 0.34 : 0.96) }
     var panelRefractionRim: Color { Color(hex: dark ? 0x8BB2EA : 0xBFD3EE, alpha: dark ? 0.38 : 0.68) }
     var panelBottomReflection: Color { Color.white.opacity(dark ? 0.07 : 0.30) }
     var panelEdgeLight: Color { Color.white.opacity(dark ? 0.07 : 0.34) }
-    var panelGlassSheen: Color { Color.white.opacity(dark ? 0.11 : 0.54) }
-    var panelGlassStreak: Color { Color.white.opacity(dark ? 0.16 : 0.62) }
+    var panelGlassSheen: Color { Color.white.opacity(dark ? 0.14 : 0.46) }
+    var panelGlassStreak: Color { Color.white.opacity(dark ? 0.20 : 0.54) }
     var headerDivider: Color { dark ? Color.white.opacity(0.07) : Color(hex: 0x1E293B, alpha: 0.06) }
     var sparkleGold: Color { dark ? Color(hex: 0xE6CC96, alpha: 0.80) : Color(hex: 0xD9B678, alpha: 0.75) }
     var sparkleBlue: Color { dark ? Color(hex: 0x9EC0F0, alpha: 0.60) : Color(hex: 0x8DAEDB, alpha: 0.55) }
@@ -280,8 +280,8 @@ private struct FlyoutTheme {
     var cursorHeaderTitle: Color { dark ? Color(hex: 0xF1F6FF) : Color(hex: 0x15233D) }
     var cursorAccent: Color { dark ? Color(hex: 0x8AB4FF) : Color(hex: 0x2B5CC5) }
     var cursorBorder: Color { dark ? Color(hex: 0x3A577F, alpha: 0.94) : Color(hex: 0xA9BFDF, alpha: 0.94) }
-    var cursorTop: Color { dark ? Color(hex: 0x17243A, alpha: 0.86) : Color(hex: 0xE8F1FD, alpha: 0.88) }
-    var cursorBottom: Color { dark ? Color(hex: 0x0F1929, alpha: 0.90) : Color(hex: 0xDCE7F7, alpha: 0.80) }
+    var cursorTop: Color { dark ? Color(hex: 0x17243A, alpha: 0.66) : Color(hex: 0xE8F1FD, alpha: 0.70) }
+    var cursorBottom: Color { dark ? Color(hex: 0x0F1929, alpha: 0.72) : Color(hex: 0xDCE7F7, alpha: 0.58) }
     var cursorSheen: Color { Color.white.opacity(dark ? 0.10 : 0.50) }
     var cursorGlow: Color { Color(hex: 0x9EC0F0, alpha: dark ? 0.24 : 0.46) }
     var cursorTopHighlight: Color { Color.white.opacity(dark ? 0.24 : 0.88) }
@@ -297,14 +297,14 @@ private struct FlyoutTheme {
     var cursorMetricTitle: Color { dark ? Color(hex: 0xBED0EB) : Color(hex: 0x274A86) }
     var cursorMetricValue: Color { dark ? Color(hex: 0x95BCFF) : Color(hex: 0x2459BE) }
     var cursorMetricSub: Color { dark ? Color(hex: 0x8196B6) : Color(hex: 0x7487A2) }
-    var cursorMetricBg: Color { dark ? Color.white.opacity(0.07) : Color(hex: 0xEBF2FC, alpha: 0.66) }
-    var cursorMetricTop: Color { Color.white.opacity(dark ? 0.10 : 0.66) }
+    var cursorMetricBg: Color { dark ? Color.white.opacity(0.07) : Color(hex: 0xEBF2FC, alpha: 0.44) }
+    var cursorMetricTop: Color { Color.white.opacity(dark ? 0.10 : 0.54) }
     var cursorMetricBorder: Color { dark ? Color(hex: 0x5A7DAC, alpha: 0.42) : Color(hex: 0xB9CDE8, alpha: 0.88) }
     var cursorTileShadow: Color { Color(hex: 0x34568A, alpha: dark ? 0.0 : 0.05) }
     var cursorTrack: Color { dark ? Color.white.opacity(0.10) : Color(hex: 0xCBD8EA, alpha: 0.60) }
     var cursorBarColors: [Color] { [Color(hex: 0x2F63F2), Color(hex: 0x32A8D6), Color(hex: 0x55CDB4)] }
-    var cursorFactBg: Color { dark ? Color.white.opacity(0.065) : Color(hex: 0xEDF3FC, alpha: 0.64) }
-    var cursorFactTop: Color { Color.white.opacity(dark ? 0.09 : 0.60) }
+    var cursorFactBg: Color { dark ? Color.white.opacity(0.065) : Color(hex: 0xEDF3FC, alpha: 0.44) }
+    var cursorFactTop: Color { Color.white.opacity(dark ? 0.09 : 0.50) }
     var cursorFactBorder: Color { dark ? Color(hex: 0x5A7CAA, alpha: 0.38) : Color(hex: 0xBED0E9, alpha: 0.82) }
     var cursorFactText: Color { dark ? Color(hex: 0xDCE8FB) : Color(hex: 0x1B345F) }
     var cursorFactIconBg: Color { dark ? Color(hex: 0x223B61) : Color(hex: 0xE4EDFA) }
@@ -330,8 +330,8 @@ private struct FlyoutTheme {
     var doubaoTitle: Color { dark ? Color(hex: 0xFFE6BE) : Color(hex: 0x4B2B09) }
     var doubaoAccent: Color { dark ? Color(hex: 0xF3BE6E) : Color(hex: 0xA25F14) }
     var doubaoBorder: Color { dark ? Color(hex: 0x6A5030, alpha: 0.92) : Color(hex: 0xDCC196, alpha: 0.94) }
-    var doubaoTop: Color { dark ? Color(hex: 0x2A2115, alpha: 0.86) : Color(hex: 0xFCF3E4, alpha: 0.88) }
-    var doubaoBottom: Color { dark ? Color(hex: 0x19130C, alpha: 0.90) : Color(hex: 0xEFDFC5, alpha: 0.80) }
+    var doubaoTop: Color { dark ? Color(hex: 0x2A2115, alpha: 0.66) : Color(hex: 0xFCF3E4, alpha: 0.72) }
+    var doubaoBottom: Color { dark ? Color(hex: 0x19130C, alpha: 0.72) : Color(hex: 0xEFDFC5, alpha: 0.58) }
     var doubaoSheen: Color { Color.white.opacity(dark ? 0.08 : 0.50) }
     var doubaoGlow: Color { Color(hex: 0xF0CB96, alpha: dark ? 0.24 : 0.42) }
     var doubaoTopHighlight: Color { Color.white.opacity(dark ? 0.22 : 0.86) }
@@ -343,8 +343,8 @@ private struct FlyoutTheme {
     var doubaoPillBorder: Color { Color(hex: 0xDFC8A1, alpha: dark ? 0.42 : 0.88) }
     var doubaoPillText: Color { dark ? Color(hex: 0xF2C582) : Color(hex: 0x84511C) }
     var doubaoAccount: Color { dark ? Color(hex: 0xB99D77) : Color(hex: 0xA2835C) }
-    var doubaoDetailBg: Color { dark ? Color.white.opacity(0.065) : Color(hex: 0xFDF7EC, alpha: 0.62) }
-    var doubaoDetailTop: Color { Color.white.opacity(dark ? 0.09 : 0.58) }
+    var doubaoDetailBg: Color { dark ? Color.white.opacity(0.065) : Color(hex: 0xFDF7EC, alpha: 0.46) }
+    var doubaoDetailTop: Color { Color.white.opacity(dark ? 0.09 : 0.46) }
     var doubaoDetailBorder: Color { dark ? Color(hex: 0x96764A, alpha: 0.55) : Color(hex: 0xDFC8A2, alpha: 0.88) }
     var doubaoDetailShadow: Color { Color(hex: 0xA67C3D, alpha: dark ? 0.0 : 0.045) }
     var doubaoDetailLabel: Color { dark ? Color(hex: 0xF1DAB8) : Color(hex: 0x6D4B26) }
@@ -358,8 +358,8 @@ private struct FlyoutTheme {
     var doubaoErrorText: Color { dark ? Color(hex: 0xFFA095) : Color(hex: 0xB94135) }
 
     // 底部按钮
-    var toolbarBg: Color { Color.white.opacity(dark ? 0.08 : 0.54) }
-    var toolbarTop: Color { Color.white.opacity(dark ? 0.13 : 0.74) }
+    var toolbarBg: Color { Color.white.opacity(dark ? 0.08 : 0.42) }
+    var toolbarTop: Color { Color.white.opacity(dark ? 0.14 : 0.60) }
     var toolbarBorder: Color { dark ? Color.white.opacity(0.16) : Color(hex: 0xFFFFFF, alpha: 0.84) }
     var toolbarShadow: Color { Color(hex: 0x30466A, alpha: dark ? 0.16 : 0.10) }
     var toolbarText: Color { dark ? Color(hex: 0xCBD4E1) : Color(hex: 0x36465C) }
