@@ -1672,6 +1672,8 @@ def query_doubao(user_id: str, params: dict) -> dict:
             return rec["source_name"] or rec["source_code"] or ""
         if sort_key == "cost":
             return _js_num(rec["points"]) or 0.0
+        if sort_key == "tokens":
+            return _js_num(rec.get("estimated_tokens")) or 0.0
         return _js_num(rec["timestamp_ms"]) or 0.0
 
     ordered = _sorted_events(filtered, sort_key, dir_sign, value_of)

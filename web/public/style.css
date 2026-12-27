@@ -980,7 +980,7 @@ main {
 
 /* ---------- 豆包明细 ---------- */
 
-.doubao-table { min-width: 860px; }
+.doubao-table { min-width: 980px; }
 .doubao-table .doubao-title-cell {
   max-width: 360px;
   overflow: hidden;
@@ -989,6 +989,7 @@ main {
 }
 .doubao-table .doubao-source-cell { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doubao-table .doubao-cost-cell { white-space: nowrap; }
+.doubao-table .doubao-token-cell { white-space: nowrap; }
 .doubao-cell-sub { display: block; margin-top: 1px; font-size: 11px; color: var(--faint); font-weight: 400; }
 .badge.d-kind-image { color: #7c3aed; background: #f1e9fe; }
 .badge.d-kind-video { color: var(--amber); background: var(--amber-soft); }

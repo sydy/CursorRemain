@@ -3539,6 +3539,7 @@
         case "title": return rec.title;
         case "source": return rec.source_name || rec.source_code || "";
         case "cost": return Number(rec.points) || 0;
+        case "tokens": return doubaoRecordEstimatedTokens(rec);
         default: return rec.timestamp_ms;
       }
     };
@@ -3558,6 +3559,21 @@
     const baseRate = Math.round(Number(e.baseTokensPerPoint) || 4000).toLocaleString("en-US");
     const coeff = Number(e.baselineCoefficient) || 2.5;
     return `≈ Token 为按模型额度消耗倍率反推的参考估算，不是真实 Token 用量：1x 基准 = ${baseRate} Token/积分（对应 ${coeff} AFP/万 Token），各模型按菜单倍率折算（如 DeepSeek V4.1 Flash 0.01x ≈ 400,000 Token/积分、Kimi K3.1 Pro 高速 1.44x ≈ 2,778 Token/积分）；仅对话计入，取优惠前原价积分（含免费/折扣抵扣），图片、视频及未匹配倍率的模型不计入。`;
+  }
+
+  function doubaoRecordListPoints(rec) {
+    if (rec && rec.list_points !== undefined && rec.list_points !== null && Number.isFinite(Number(rec.list_points))) {
+      return Number(rec.list_points) || 0;
+    }
+    return (Number(rec && rec.points) || 0) + (Number(rec && rec.saved_points) || 0);
+  }
+
+  function doubaoRecordEstimatedTokens(rec) {
+    if (rec && rec.estimated_tokens !== undefined && rec.estimated_tokens !== null && Number.isFinite(Number(rec.estimated_tokens))) {
+      return Number(rec.estimated_tokens) || 0;
+    }
+    if (doubaoKind(rec && rec.kind) !== "chat") return 0;
+    return R.estimateDoubaoChatTokens(doubaoRecordListPoints(rec), rec && rec.model);
   }
 
   function renderDoubaoModels(report) {
@@ -3734,6 +3750,7 @@
       { key: "title", label: "内容", cls: "" },
       { key: "source", label: "额度来源", cls: "" },
       { key: "cost", label: "消耗积分", cls: "num" },
+      { key: "tokens", label: "≈ Token（估）", cls: "num" },
     ].filter(Boolean);
     el.doubaoHead.innerHTML =
       "<tr>" +
@@ -3782,6 +3799,11 @@
         costHtml += `<span class="doubao-cell-sub">原价 ${escapeHtml(R.formatPoints(original))} 积分</span>`;
       }
       cells.push(`<td class="num doubao-cost-cell">${costHtml}</td>`);
+      const estimated = doubaoRecordEstimatedTokens(rec);
+      const tokenTitle = estimated > 0
+        ? `按模型倍率估算（原价 ${R.formatPoints(doubaoRecordListPoints(rec))} 积分，约 ${estimated.toLocaleString("en-US")} Token）`
+        : (kind !== "chat" ? "图片/视频生成不参与 Token 估算" : "未匹配到模型倍率或不参与 Token 估算");
+      cells.push(`<td class="num doubao-token-cell" title="${escapeHtml(tokenTitle)}">${estimated > 0 ? escapeHtml(R.formatTokenCount(estimated)) : "—"}</td>`);
       return `<tr>${cells.join("")}</tr>`;
     }).join("");
     renderDoubaoPager(data);
@@ -3857,6 +3879,7 @@
       { key: "title", label: "内容", cls: "" },
       { key: "source", label: "额度来源", cls: "" },
       { key: "cost", label: "消耗积分", cls: "num" },
+      { key: "tokens", label: "≈ Token（估）", cls: "num" },
     ].filter(Boolean);
 
     el.doubaoHead.innerHTML =
@@ -3905,6 +3928,11 @@
         costHtml += `<span class="doubao-cell-sub">原价 ${escapeHtml(R.formatPoints(original))} 积分</span>`;
       }
       cells.push(`<td class="num doubao-cost-cell">${costHtml}</td>`);
+      const estimated = doubaoRecordEstimatedTokens(rec);
+      const tokenTitle = estimated > 0
+        ? `按模型倍率估算（原价 ${R.formatPoints(doubaoRecordListPoints(rec))} 积分，约 ${estimated.toLocaleString("en-US")} Token）`
+        : (kind !== "chat" ? "图片/视频生成不参与 Token 估算" : "未匹配到模型倍率或不参与 Token 估算");
+      cells.push(`<td class="num doubao-token-cell" title="${escapeHtml(tokenTitle)}">${estimated > 0 ? escapeHtml(R.formatTokenCount(estimated)) : "—"}</td>`);
       return `<tr>${cells.join("")}</tr>`;
     }).join("");
   }
