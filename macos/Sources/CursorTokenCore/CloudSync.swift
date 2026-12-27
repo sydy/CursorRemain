@@ -262,6 +262,7 @@ public enum CloudSync {
         var copy = snap
         copy.usage = nil
         copy.doubaoUsage = nil
+        copy.eventMeta = nil
         return copy
     }
 
@@ -286,7 +287,7 @@ public enum CloudSync {
             var revision = intValue(got["revision"]) ?? 0
             let remote = (got["snapshot"] as? [String: Any]).map(AccountSync.parseSnapshot) ?? SyncSnapshot()
             CloudUsageCache.shared.adopt(remote)
-            let merged = AccountSync.mergeSnapshots(local, remote)
+            let merged = AccountSync.mergeSnapshots(local, configOnlyUpload(remote))
             var changed = AccountSync.applySnapshotToConfig(&cfg, merged, directory: directory, writeUsageFiles: false)
             let upload = configOnlyUpload(merged)
             if write && configOnlyIdentity(upload) != configOnlyIdentity(remote) {
@@ -357,7 +358,7 @@ public enum CloudSync {
             CloudUsageCache.shared.adopt(remote)
             var local = AccountSync.snapshotConfigOnly(cfg)
             local.deviceId = cfg.syncDeviceId
-            let combined = AccountSync.mergeSnapshots(local, remote)
+            let combined = AccountSync.mergeSnapshots(local, configOnlyUpload(remote))
             let changed = AccountSync.applySnapshotToConfig(&cfg, combined, directory: directory, writeUsageFiles: false)
             var nextOutgoing = configOnlyUpload(combined)
             if configOnlyIdentity(nextOutgoing) == configOnlyIdentity(remote) {
@@ -538,6 +539,9 @@ public enum CloudSync {
         var req = URLRequest(url: url, timeoutInterval: 120)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if path == "/v1/store" {
+            req.setValue("lite", forHTTPHeaderField: "X-Store-Mode")
+        }
         if let access, !access.isEmpty {
             req.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
         }

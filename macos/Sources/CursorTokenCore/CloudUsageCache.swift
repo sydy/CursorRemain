@@ -1,14 +1,27 @@
 import Foundation
 
-/// 云端明细的内存缓存。
-/// 本机不再把 history / events / 豆包使用明细落盘：启动后从云端拉取快照放进内存，
-/// 采集到的新增明细先进入 pending 队列，由同步流程增量上传云端；界面所有读取都走这里。
+/// 云端明细的轻量内存缓存。
+/// 客户端只保留界面需要的额度趋势（近 8 天）以及增量采集所需的游标/水位；
+/// 全量 events、豆包记录不再拉取到客户端，采集到的新增明细仅进入 pending 队列，
+/// 由同步流程增量上传云端后立即释放。
 public final class CloudUsageCache: @unchecked Sendable {
     public static let shared = CloudUsageCache()
 
+    public static let cacheHistoryDays = 8
+    public static let recentHistoryDays = 7
+
+    public struct EventState: Equatable, Sendable {
+        public var watermarkMs: Int64
+        public var owningUser: String
+        public init(watermarkMs: Int64 = 0, owningUser: String = "") {
+            self.watermarkMs = watermarkMs
+            self.owningUser = owningUser
+        }
+    }
+
     private let lock = NSLock()
     private var usage: [String: SyncUsage] = [:]
-    private var doubaoUsage: [String: SyncDoubaoUsage] = [:]
+    private var eventMeta: [String: UsageEventMeta] = [:]
     private var pendingUsage: [String: SyncUsage] = [:]
     private var pendingDoubao: [String: SyncDoubaoUsage] = [:]
     private var pendingGeneration = 0
@@ -18,51 +31,92 @@ public final class CloudUsageCache: @unchecked Sendable {
     public func reset() {
         lock.lock()
         usage.removeAll()
-        doubaoUsage.removeAll()
+        eventMeta.removeAll()
         pendingUsage.removeAll()
         pendingDoubao.removeAll()
         pendingGeneration += 1
         lock.unlock()
     }
 
-    // MARK: - 云端快照写入内存
+    private static func cutoffTimestamp(days: Int = cacheHistoryDays) -> Double {
+        Date().timeIntervalSince1970 - Double(days) * 86_400
+    }
+
+    private static func metaFrom(events: [UsageEvent]) -> UsageEventMeta? {
+        var last: Int64 = 0
+        var counts: [String: Int] = [:]
+        for ev in events {
+            if ev.timestampMs > last { last = ev.timestampMs }
+            if !ev.owningUser.isEmpty { counts[ev.owningUser, default: 0] += 1 }
+        }
+        guard last > 0 || !counts.isEmpty else { return nil }
+        let owner = counts.max { a, b in
+            a.value == b.value ? a.key > b.key : a.value < b.value
+        }?.key ?? ""
+        return UsageEventMeta(lastTimestampMs: last, owningUser: owner)
+    }
+
+    // MARK: - 云端轻量快照写入内存
 
     public func adopt(_ snapshot: SyncSnapshot) {
         lock.lock()
         defer { lock.unlock() }
+        let cutoff = Self.cutoffTimestamp()
         let pendingIds = Set(pendingUsage.keys).union(pendingDoubao.keys)
-        let remoteAccountIds = Set(snapshot.accounts.map { $0.id })
-        let allowedUsage = remoteAccountIds.union(pendingIds)
-        let currentRows = Array(usage.values)
-        let mergedUsage = AccountSync.mergeUsage(currentRows, snapshot.usage ?? [], keepIds: []) ?? []
+        let allowedUsage = Set(snapshot.accounts.map { $0.id }).union(pendingIds)
+
         var nextUsage: [String: SyncUsage] = [:]
-        for row in mergedUsage where allowedUsage.contains(row.accountId) {
-            if !row.history.isEmpty || !row.events.isEmpty || !row.teamEvents.isEmpty {
-                nextUsage[row.accountId] = row
+        var derivedMeta: [String: UsageEventMeta] = [:]
+        for row in snapshot.usage ?? [] {
+            let aid = row.accountId.trimmingCharacters(in: .whitespaces)
+            if aid.isEmpty || !allowedUsage.contains(aid) { continue }
+            let history = row.history.filter { $0.ts >= cutoff }.sorted { $0.ts < $1.ts }
+            if !history.isEmpty {
+                nextUsage[aid] = SyncUsage(accountId: aid, history: history)
+            }
+            if let meta = Self.metaFrom(events: row.events) {
+                derivedMeta[aid] = meta
+            }
+        }
+        // 客户端正在展示的未上传历史点不能被云端快照覆盖丢失。
+        for (aid, pending) in pendingUsage where allowedUsage.contains(aid) {
+            let history = pending.history.filter { $0.ts >= cutoff }
+            if !history.isEmpty {
+                var row = nextUsage[aid] ?? SyncUsage(accountId: aid)
+                row.history = AccountSync.mergeHistory(row.history, history)
+                nextUsage[aid] = row
             }
         }
         usage = nextUsage
 
-        let remoteDoubaoIds = Set((snapshot.doubaoAccounts ?? []).map { $0.id }).union((snapshot.doubaoUsage ?? []).map { $0.accountId })
-        let allowedDoubao = remoteDoubaoIds.union(pendingIds)
-        let currentDoubao = Array(doubaoUsage.values)
-        let mergedDoubao = Self.mergeDoubaoRows(currentDoubao, snapshot.doubaoUsage ?? [])
-        var nextDoubao: [String: SyncDoubaoUsage] = [:]
-        for row in mergedDoubao where allowedDoubao.contains(row.accountId) && !row.records.isEmpty {
-            nextDoubao[row.accountId] = row
+        var nextMeta: [String: UsageEventMeta] = [:]
+        if let serverMeta = snapshot.eventMeta {
+            for (aid, meta) in serverMeta where allowedUsage.contains(aid) {
+                nextMeta[aid] = meta
+            }
+        } else {
+            for (aid, meta) in derivedMeta where allowedUsage.contains(aid) {
+                nextMeta[aid] = meta
+            }
         }
-        doubaoUsage = nextDoubao
+        for aid in pendingIds where allowedUsage.contains(aid) {
+            if nextMeta[aid] == nil, let old = eventMeta[aid] {
+                nextMeta[aid] = old
+            }
+        }
+        eventMeta = nextMeta
     }
 
-    // MARK: - 采集入队（内存 + 待上传）
+    // MARK: - 采集入队（仅保留待上传增量 + 展示所需趋势）
 
     public func recordHistory(accountId: String, point: HistoryPoint) {
         let aid = accountId.trimmingCharacters(in: .whitespaces)
         if aid.isEmpty { return }
+        let cutoff = Self.cutoffTimestamp()
         lock.lock()
         defer { lock.unlock() }
         var row = usage[aid] ?? SyncUsage(accountId: aid)
-        row.history = AccountSync.mergeHistory(row.history, [point])
+        row.history = AccountSync.mergeHistory(row.history, [point]).filter { $0.ts >= cutoff }
         usage[aid] = row
         var pending = pendingUsage[aid] ?? SyncUsage(accountId: aid)
         pending.history = AccountSync.mergeHistory(pending.history, [point])
@@ -79,37 +133,44 @@ public final class CloudUsageCache: @unchecked Sendable {
     ) {
         let aid = accountId.trimmingCharacters(in: .whitespaces)
         if aid.isEmpty || events.isEmpty { return }
+        let uidText = userId.map(String.init) ?? ""
+        let filtered = events.filter { ev in
+            guard ev.timestampMs >= minTimestampMs else { return false }
+            if !teamScope, let userId, !ev.owningUser.isEmpty {
+                return ev.owningUser == String(userId)
+            }
+            return true
+        }
+        if filtered.isEmpty { return }
+
         lock.lock()
         defer { lock.unlock() }
-        func mergedAndFiltered(_ existing: [UsageEvent]) -> [UsageEvent] {
-            var merged = UsageEvents.merge(existing, incoming: events)
-            if !teamScope, let userId {
-                let uid = String(userId)
-                merged = merged.filter { $0.owningUser.isEmpty || $0.owningUser == uid }
-            }
-            return UsageEvents.prune(merged, minTimestampMs: minTimestampMs)
-        }
-        var row = usage[aid] ?? SyncUsage(accountId: aid)
         if teamScope {
-            let next = mergedAndFiltered(row.teamEvents)
-            if next != row.teamEvents {
-                row.teamEvents = next
-                usage[aid] = row
-                var pending = pendingUsage[aid] ?? SyncUsage(accountId: aid)
-                pending.teamEvents = UsageEvents.merge(pending.teamEvents, incoming: events)
-                pendingUsage[aid] = pending
-                pendingGeneration += 1
-            }
-        } else {
-            let next = mergedAndFiltered(row.events)
-            if next != row.events {
-                row.events = next
-                usage[aid] = row
-                var pending = pendingUsage[aid] ?? SyncUsage(accountId: aid)
-                pending.events = UsageEvents.merge(pending.events, incoming: events)
-                pendingUsage[aid] = pending
-                pendingGeneration += 1
-            }
+            var pending = pendingUsage[aid] ?? SyncUsage(accountId: aid)
+            let before = pending.teamEvents
+            let merged = UsageEvents.merge(before, incoming: filtered)
+            guard merged.count != before.count else { return }
+            pending.teamEvents = merged
+            pendingUsage[aid] = pending
+            pendingGeneration += 1
+            return
+        }
+        var pending = pendingUsage[aid] ?? SyncUsage(accountId: aid)
+        let before = pending.events
+        let merged = UsageEvents.merge(before, incoming: filtered)
+        let pendingChanged = merged.count != before.count
+        var meta = eventMeta[aid] ?? UsageEventMeta()
+        let oldMeta = meta
+        let maxTs = filtered.map(\.timestampMs).max() ?? 0
+        if maxTs > meta.lastTimestampMs { meta.lastTimestampMs = maxTs }
+        if !uidText.isEmpty { meta.owningUser = uidText }
+        if pendingChanged {
+            pending.events = merged
+            pendingUsage[aid] = pending
+            pendingGeneration += 1
+        }
+        if meta != oldMeta {
+            eventMeta[aid] = meta
         }
     }
 
@@ -122,19 +183,15 @@ public final class CloudUsageCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let incoming = SyncDoubaoUsage(accountId: aid, label: label, records: records)
-        let merged = Self.mergeDoubaoRows([doubaoUsage[aid]].compactMap { $0 }, [incoming]).first
-            ?? SyncDoubaoUsage(accountId: aid, label: label, records: records)
-        doubaoUsage[aid] = merged
-        let pendingMerged = Self.mergeDoubaoRows([pendingDoubao[aid]].compactMap { $0 }, [incoming]).first
-            ?? incoming
+        let pendingMerged = Self.mergeDoubaoRows([pendingDoubao[aid]].compactMap { $0 }, [incoming]).first ?? incoming
         pendingDoubao[aid] = pendingMerged
         pendingGeneration += 1
-        return merged.records.count
+        return pendingMerged.records.count
     }
 
-    // MARK: - 界面读取（只读内存）
+    // MARK: - 界面/采集读取
 
-    public func recentHistory(days: Int, accountId: String?) -> [HistoryPoint] {
+    public func recentHistory(days: Int = recentHistoryDays, accountId: String?) -> [HistoryPoint] {
         let aid = (accountId ?? "").trimmingCharacters(in: .whitespaces)
         if aid.isEmpty { return [] }
         let cutoff = Date().timeIntervalSince1970 - Double(max(1, days)) * 86_400
@@ -144,22 +201,21 @@ public final class CloudUsageCache: @unchecked Sendable {
         return (row?.history ?? []).filter { $0.ts >= cutoff }.sorted { $0.ts < $1.ts }
     }
 
-    public func events(accountId: String, teamScope: Bool) -> [UsageEvent] {
+    public func eventState(accountId: String) -> EventState {
         let aid = accountId.trimmingCharacters(in: .whitespaces)
-        if aid.isEmpty { return [] }
+        if aid.isEmpty { return EventState() }
         lock.lock()
-        let row = usage[aid]
+        let meta = eventMeta[aid]
         lock.unlock()
-        return teamScope ? (row?.teamEvents ?? []) : (row?.events ?? [])
+        return EventState(watermarkMs: meta?.lastTimestampMs ?? 0, owningUser: meta?.owningUser ?? "")
     }
 
     public func doubaoRecords(accountId: String) -> [DoubaoUsageRecord] {
         let aid = accountId.trimmingCharacters(in: .whitespaces)
         if aid.isEmpty { return [] }
         lock.lock()
-        let row = doubaoUsage[aid]
-        lock.unlock()
-        return row?.records ?? []
+        defer { lock.unlock() }
+        return pendingDoubao[aid]?.records ?? []
     }
 
     public func doubaoRecordCount(accountId: String) -> Int {
@@ -167,7 +223,7 @@ public final class CloudUsageCache: @unchecked Sendable {
         if aid.isEmpty { return 0 }
         lock.lock()
         defer { lock.unlock() }
-        return doubaoUsage[aid]?.records.count ?? 0
+        return pendingDoubao[aid]?.records.count ?? 0
     }
 
     // MARK: - 待上传批次
@@ -194,14 +250,13 @@ public final class CloudUsageCache: @unchecked Sendable {
     public func ackPending(generation: Int) {
         lock.lock()
         defer { lock.unlock() }
-        // 上传期间又有新采集时保留全部 pending，下一轮会幂等重传，服务端按 id/时间戳去重。
         if generation == pendingGeneration {
             pendingUsage.removeAll()
             pendingDoubao.removeAll()
         }
     }
 
-    // MARK: - 豆包明细合并
+    // MARK: - 豆包明细合并（仅待上传批次内）
 
     static func mergeDoubaoRows(_ left: [SyncDoubaoUsage], _ right: [SyncDoubaoUsage]) -> [SyncDoubaoUsage] {
         var byId: [String: SyncDoubaoUsage] = [:]

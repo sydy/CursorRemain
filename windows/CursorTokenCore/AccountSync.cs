@@ -43,6 +43,12 @@ public sealed class SyncUsage
     public List<UsageEvent> TeamEvents { get; set; } = [];
 }
 
+public sealed class UsageEventMeta
+{
+    public long LastTimestampMs { get; set; }
+    public string OwningUser { get; set; } = "";
+}
+
 public sealed class SyncSettings
 {
     public int RefreshIntervalMinutes { get; set; } = 10;
@@ -68,6 +74,7 @@ public sealed class SyncSnapshot
     public List<SyncUsage>? Usage { get; set; }
     public List<SyncDoubaoUsage>? DoubaoUsage { get; set; }
     public List<SyncDoubaoAccount>? DoubaoAccounts { get; set; }
+    public Dictionary<string, UsageEventMeta>? EventMeta { get; set; }
 }
 
 public sealed class SyncStatus
@@ -1435,6 +1442,23 @@ public static class AccountSync
                 });
             }
             snap.DoubaoAccounts = rows;
+        }
+        if (raw.TryGetProperty("event_meta", out var metaEl) && metaEl.ValueKind == JsonValueKind.Object)
+        {
+            var metaMap = new Dictionary<string, UsageEventMeta>(StringComparer.Ordinal);
+            foreach (var prop in metaEl.EnumerateObject())
+            {
+                var aid = prop.Name.Trim();
+                if (aid.Length == 0 || prop.Value.ValueKind != JsonValueKind.Object) continue;
+                long ts = 0;
+                if (prop.Value.TryGetProperty("last_timestamp_ms", out var tsEl) && tsEl.ValueKind == JsonValueKind.Number)
+                {
+                    if (!tsEl.TryGetInt64(out ts) && tsEl.TryGetDouble(out var d)) ts = (long)d;
+                }
+                var owner = Str(prop.Value, "owning_user").Trim();
+                metaMap[aid] = new UsageEventMeta { LastTimestampMs = Math.Max(0, ts), OwningUser = owner };
+            }
+            snap.EventMeta = metaMap.Count == 0 ? null : metaMap;
         }
         return snap;
     }

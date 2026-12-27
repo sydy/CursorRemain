@@ -3,11 +3,16 @@ using System.Globalization;
 namespace CursorTokenCore;
 
 /// <summary>
-/// 云端明细的内存缓存。本机不再把 Cursor history/events 或豆包使用明细落盘：
-/// 启动后从云端快照载入内存，新采集明细进入 pending 队列由同步流程增量上传。
+/// 云端明细的轻量内存缓存。客户端只保留界面趋势（近 8 天）与增量采集所需水位；
+/// 全量 events/豆包记录不再保留，采集到的增量进入 pending 队列上传后即释放。
 /// </summary>
 public static class CloudUsageCache
 {
+    public const int CacheHistoryDays = 8;
+    public const int RecentHistoryDays = 7;
+
+    public readonly record struct EventState(long WatermarkMs, string OwningUser);
+
     sealed class UsageRow
     {
         public List<HistoryPoint> History { get; set; } = [];
@@ -26,17 +31,39 @@ public static class CloudUsageCache
 
     static readonly object Gate = new();
     static Dictionary<string, UsageRow> _usage = new(StringComparer.Ordinal);
-    static Dictionary<string, DoubaoRow> _doubao = new(StringComparer.Ordinal);
+    static Dictionary<string, UsageEventMeta> _eventMeta = new(StringComparer.Ordinal);
     static Dictionary<string, UsageRow> _pendingUsage = new(StringComparer.Ordinal);
     static Dictionary<string, DoubaoRow> _pendingDoubao = new(StringComparer.Ordinal);
     static int _pendingGeneration;
+
+    static double CutoffTimestamp(int days = CacheHistoryDays) =>
+        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0 - days * 86400.0;
+
+    static UsageEventMeta? MetaFromEvents(IEnumerable<UsageEvent> events)
+    {
+        long last = 0;
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var ev in events)
+        {
+            if (ev.TimestampMs > last) last = ev.TimestampMs;
+            if (!string.IsNullOrEmpty(ev.OwningUser))
+                counts[ev.OwningUser] = counts.TryGetValue(ev.OwningUser, out var n) ? n + 1 : 1;
+        }
+        if (last <= 0 && counts.Count == 0) return null;
+        var owner = counts
+            .OrderByDescending(kv => kv.Value)
+            .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => kv.Key)
+            .FirstOrDefault() ?? "";
+        return new UsageEventMeta { LastTimestampMs = last, OwningUser = owner };
+    }
 
     public static void Reset()
     {
         lock (Gate)
         {
             _usage.Clear();
-            _doubao.Clear();
+            _eventMeta.Clear();
             _pendingUsage.Clear();
             _pendingDoubao.Clear();
             _pendingGeneration++;
@@ -47,45 +74,44 @@ public static class CloudUsageCache
     {
         lock (Gate)
         {
+            var cutoff = CutoffTimestamp();
             var pendingIds = _pendingUsage.Keys.Concat(_pendingDoubao.Keys).ToHashSet(StringComparer.Ordinal);
             var allowedUsage = snapshot.Accounts.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
             allowedUsage.UnionWith(pendingIds);
-            var currentUsage = _usage.Select(kv => new SyncUsage
-            {
-                AccountId = kv.Key,
-                History = [.. kv.Value.History],
-                Events = [.. kv.Value.Events],
-                TeamEvents = [.. kv.Value.TeamEvents],
-            }).ToList();
-            var mergedUsage = AccountSync.MergeUsage(currentUsage, snapshot.Usage ?? [], new HashSet<string>(StringComparer.Ordinal)) ?? [];
+
             var nextUsage = new Dictionary<string, UsageRow>(StringComparer.Ordinal);
-            foreach (var row in mergedUsage)
+            var derivedMeta = new Dictionary<string, UsageEventMeta>(StringComparer.Ordinal);
+            foreach (var row in snapshot.Usage ?? [])
             {
                 var aid = (row.AccountId ?? "").Trim();
                 if (aid.Length == 0 || !allowedUsage.Contains(aid)) continue;
-                var target = new UsageRow { History = row.History, Events = row.Events, TeamEvents = row.TeamEvents };
-                if (!target.IsEmpty) nextUsage[aid] = target;
+                var history = row.History.Where(p => p.Ts >= cutoff).OrderBy(p => p.Ts).ToList();
+                if (history.Count > 0)
+                    nextUsage[aid] = new UsageRow { History = history };
+                var meta = MetaFromEvents(row.Events);
+                if (meta is not null) derivedMeta[aid] = meta;
+            }
+            foreach (var (aid, pending) in _pendingUsage)
+            {
+                if (!allowedUsage.Contains(aid)) continue;
+                var history = pending.History.Where(p => p.Ts >= cutoff).ToList();
+                if (history.Count == 0) continue;
+                var row = nextUsage.TryGetValue(aid, out var existing) ? existing : new UsageRow();
+                row.History = AccountSync.MergeHistory(row.History, history);
+                nextUsage[aid] = row;
             }
             _usage = nextUsage;
 
-            var allowedDoubao = snapshot.DoubaoAccounts?.Select(a => a.Id).ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>(StringComparer.Ordinal);
-            foreach (var row in snapshot.DoubaoUsage ?? [])
-                if (!string.IsNullOrWhiteSpace(row.AccountId)) allowedDoubao.Add(row.AccountId);
-            allowedDoubao.UnionWith(pendingIds);
-            var currentDoubao = _doubao.Select(kv => new SyncDoubaoUsage
+            var nextMeta = new Dictionary<string, UsageEventMeta>(StringComparer.Ordinal);
+            var sourceMeta = snapshot.EventMeta ?? derivedMeta;
+            foreach (var (aid, meta) in sourceMeta)
+                if (allowedUsage.Contains(aid)) nextMeta[aid] = meta;
+            foreach (var aid in pendingIds)
             {
-                AccountId = kv.Key,
-                Label = kv.Value.Label,
-                Records = [.. kv.Value.Records],
-            }).ToList();
-            var nextDoubao = new Dictionary<string, DoubaoRow>(StringComparer.Ordinal);
-            foreach (var row in MergeDoubaoRows(currentDoubao, snapshot.DoubaoUsage ?? []))
-            {
-                var aid = (row.AccountId ?? "").Trim();
-                if (aid.Length == 0 || !allowedDoubao.Contains(aid) || row.Records.Count == 0) continue;
-                nextDoubao[aid] = new DoubaoRow { Label = row.Label, Records = row.Records };
+                if (!allowedUsage.Contains(aid) || nextMeta.ContainsKey(aid)) continue;
+                if (_eventMeta.TryGetValue(aid, out var old)) nextMeta[aid] = old;
             }
-            _doubao = nextDoubao;
+            _eventMeta = nextMeta;
         }
     }
 
@@ -93,10 +119,11 @@ public static class CloudUsageCache
     {
         var aid = (accountId ?? "").Trim();
         if (aid.Length == 0) return;
+        var cutoff = CutoffTimestamp();
         lock (Gate)
         {
             var row = _usage.TryGetValue(aid, out var existing) ? existing : new UsageRow();
-            row.History = AccountSync.MergeHistory(row.History, [point]);
+            row.History = AccountSync.MergeHistory(row.History, [point]).Where(p => p.Ts >= cutoff).ToList();
             _usage[aid] = row;
             var pending = _pendingUsage.TryGetValue(aid, out var p) ? p : new UsageRow();
             pending.History = AccountSync.MergeHistory(pending.History, [point]);
@@ -108,30 +135,45 @@ public static class CloudUsageCache
     public static void RecordEvents(string accountId, bool teamScope, IEnumerable<UsageEvent> events, int? userId, long minTimestampMs)
     {
         var aid = (accountId ?? "").Trim();
-        var incoming = events.ToList();
-        if (aid.Length == 0 || incoming.Count == 0) return;
+        var uid = userId is > 0 ? userId.Value.ToString(CultureInfo.InvariantCulture) : "";
+        var filtered = events.Where(ev =>
+            ev.TimestampMs >= minTimestampMs
+            && (teamScope || userId is null || ev.OwningUser.Length == 0 || ev.OwningUser == uid)).ToList();
+        if (aid.Length == 0 || filtered.Count == 0) return;
         lock (Gate)
         {
-            var row = _usage.TryGetValue(aid, out var existing) ? existing : new UsageRow();
-            var before = teamScope ? row.TeamEvents : row.Events;
-            var merged = UsageEvents.Merge(before, incoming);
-            if (!teamScope && userId is > 0)
+            if (teamScope)
             {
-                var uid = userId.Value.ToString(CultureInfo.InvariantCulture);
-                merged = merged.Where(e => e.OwningUser.Length == 0 || e.OwningUser == uid).ToList();
+                var pending = _pendingUsage.TryGetValue(aid, out var p) ? p : new UsageRow();
+                var beforeTeam = pending.TeamEvents;
+                var mergedTeam = UsageEvents.Merge(beforeTeam, filtered);
+                if (mergedTeam.Count == beforeTeam.Count) return;
+                pending.TeamEvents = mergedTeam;
+                _pendingUsage[aid] = pending;
+                _pendingGeneration++;
+                return;
             }
-            var next = UsageEvents.Prune(merged, minTimestampMs);
-            var changed = next.Count != before.Count
-                || next.Select(e => e.Id).Except(before.Select(e => e.Id), StringComparer.Ordinal).Any();
-            if (!changed) return;
-            if (teamScope) row.TeamEvents = next;
-            else row.Events = next;
-            _usage[aid] = row;
-            var pending = _pendingUsage.TryGetValue(aid, out var p) ? p : new UsageRow();
-            if (teamScope) pending.TeamEvents = UsageEvents.Merge(pending.TeamEvents, incoming);
-            else pending.Events = UsageEvents.Merge(pending.Events, incoming);
-            _pendingUsage[aid] = pending;
-            _pendingGeneration++;
+            var row = _pendingUsage.TryGetValue(aid, out var existing) ? existing : new UsageRow();
+            var before = row.Events;
+            var merged = UsageEvents.Merge(before, filtered);
+            var pendingChanged = merged.Count != before.Count;
+            _eventMeta.TryGetValue(aid, out var oldMeta);
+            var meta = oldMeta is null
+                ? new UsageEventMeta()
+                : new UsageEventMeta { LastTimestampMs = oldMeta.LastTimestampMs, OwningUser = oldMeta.OwningUser };
+            var maxTs = filtered.Max(e => e.TimestampMs);
+            if (maxTs > meta.LastTimestampMs) meta.LastTimestampMs = maxTs;
+            if (uid.Length > 0) meta.OwningUser = uid;
+            var metaChanged = oldMeta is null
+                || meta.LastTimestampMs != oldMeta.LastTimestampMs
+                || meta.OwningUser != oldMeta.OwningUser;
+            if (pendingChanged)
+            {
+                row.Events = merged;
+                _pendingUsage[aid] = row;
+                _pendingGeneration++;
+            }
+            if (metaChanged) _eventMeta[aid] = meta;
         }
     }
 
@@ -143,14 +185,6 @@ public static class CloudUsageCache
             return DoubaoRecordCount(aid);
         lock (Gate)
         {
-            var current = _doubao.TryGetValue(aid, out var row)
-                ? new SyncDoubaoUsage { AccountId = aid, Label = row.Label, Records = row.Records }
-                : null;
-            var merged = MergeDoubaoRows(current is null ? [] : [current],
-                [new SyncDoubaoUsage { AccountId = aid, Label = label, Records = incoming }]).FirstOrDefault()
-                ?? new SyncDoubaoUsage { AccountId = aid, Label = label, Records = incoming };
-            _doubao[aid] = new DoubaoRow { Label = string.IsNullOrWhiteSpace(merged.Label) ? (current?.Label ?? label) : merged.Label, Records = merged.Records };
-
             var pendingRow = _pendingDoubao.TryGetValue(aid, out var p)
                 ? new SyncDoubaoUsage { AccountId = aid, Label = p.Label, Records = p.Records }
                 : null;
@@ -159,7 +193,7 @@ public static class CloudUsageCache
                 ?? new SyncDoubaoUsage { AccountId = aid, Label = label, Records = incoming };
             _pendingDoubao[aid] = new DoubaoRow { Label = pendingMerged.Label, Records = pendingMerged.Records };
             _pendingGeneration++;
-            return _doubao[aid].Records.Count;
+            return pendingMerged.Records.Count;
         }
     }
 
@@ -174,15 +208,14 @@ public static class CloudUsageCache
         return maxPoints > 0 ? UsageHistory.Downsample(points, maxPoints) : points;
     }
 
-    public static List<UsageEvent> Events(string accountId, bool teamScope = false)
+    public static EventState GetEventState(string accountId)
     {
         var aid = (accountId ?? "").Trim();
-        if (aid.Length == 0) return [];
+        if (aid.Length == 0) return new EventState(0, "");
         lock (Gate)
-        {
-            if (!_usage.TryGetValue(aid, out var row)) return [];
-            return teamScope ? [.. row.TeamEvents] : [.. row.Events];
-        }
+            return _eventMeta.TryGetValue(aid, out var meta)
+                ? new EventState(meta.LastTimestampMs, meta.OwningUser ?? "")
+                : new EventState(0, "");
     }
 
     public static List<DoubaoUsageRecord> DoubaoRecords(string accountId)
@@ -190,7 +223,7 @@ public static class CloudUsageCache
         var aid = (accountId ?? "").Trim();
         if (aid.Length == 0) return [];
         lock (Gate)
-            return _doubao.TryGetValue(aid, out var row) ? [.. row.Records] : [];
+            return _pendingDoubao.TryGetValue(aid, out var row) ? [.. row.Records] : [];
     }
 
     public static int DoubaoRecordCount(string accountId)
@@ -198,7 +231,7 @@ public static class CloudUsageCache
         var aid = (accountId ?? "").Trim();
         if (aid.Length == 0) return 0;
         lock (Gate)
-            return _doubao.TryGetValue(aid, out var row) ? row.Records.Count : 0;
+            return _pendingDoubao.TryGetValue(aid, out var row) ? row.Records.Count : 0;
     }
 
     public static PendingState PendingBatch()
@@ -273,7 +306,7 @@ public static class CloudUsageCache
                     Events = [.. kv.Value.Events],
                     TeamEvents = [.. kv.Value.TeamEvents],
                 }).ToList(),
-                DoubaoUsage = _doubao.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new SyncDoubaoUsage
+                DoubaoUsage = _pendingDoubao.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new SyncDoubaoUsage
                 {
                     AccountId = kv.Key,
                     Label = kv.Value.Label,

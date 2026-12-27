@@ -123,6 +123,15 @@ public struct SyncSettings: Equatable, Sendable {
     }
 }
 
+public struct UsageEventMeta: Equatable, Sendable {
+    public var lastTimestampMs: Int64
+    public var owningUser: String
+    public init(lastTimestampMs: Int64 = 0, owningUser: String = "") {
+        self.lastTimestampMs = max(0, lastTimestampMs)
+        self.owningUser = owningUser
+    }
+}
+
 public struct SyncSnapshot: Equatable, Sendable {
     public var version: Int
     public var updatedAt: String
@@ -135,6 +144,7 @@ public struct SyncSnapshot: Equatable, Sendable {
     public var usage: [SyncUsage]?
     public var doubaoUsage: [SyncDoubaoUsage]?
     public var doubaoAccounts: [SyncDoubaoAccount]?
+    public var eventMeta: [String: UsageEventMeta]?
     public init(
         version: Int = 1,
         updatedAt: String = "",
@@ -146,7 +156,8 @@ public struct SyncSnapshot: Equatable, Sendable {
         settings: SyncSettings? = nil,
         usage: [SyncUsage]? = nil,
         doubaoUsage: [SyncDoubaoUsage]? = nil,
-        doubaoAccounts: [SyncDoubaoAccount]? = nil
+        doubaoAccounts: [SyncDoubaoAccount]? = nil,
+        eventMeta: [String: UsageEventMeta]? = nil
     ) {
         self.version = version
         self.updatedAt = updatedAt
@@ -159,6 +170,7 @@ public struct SyncSnapshot: Equatable, Sendable {
         self.usage = usage
         self.doubaoUsage = doubaoUsage
         self.doubaoAccounts = doubaoAccounts
+        self.eventMeta = eventMeta
     }
 }
 
@@ -1451,6 +1463,16 @@ public enum AccountSync {
                     teamEvents: UsageEvents.merge(team, incoming: [])
                 )
             }
+        }
+        if let rawMeta = raw["event_meta"] as? [String: Any] {
+            var metaMap: [String: UsageEventMeta] = [:]
+            for (aid, value) in rawMeta {
+                let key = aid.trimmingCharacters(in: .whitespaces)
+                guard !key.isEmpty, let m = value as? [String: Any] else { continue }
+                let ts = Int64(num(m["last_timestamp_ms"]) ?? 0)
+                metaMap[key] = UsageEventMeta(lastTimestampMs: ts, owningUser: str(m["owning_user"]).trimmingCharacters(in: .whitespaces))
+            }
+            snap.eventMeta = metaMap.isEmpty ? nil : metaMap
         }
         return snap
     }

@@ -674,7 +674,7 @@ final class AppStore: ObservableObject {
             let jobToken = job.token
             let jobSnap = job.snap
             let task = Task.detached(priority: .utility) {
-                let existing = CloudUsageCache.shared.events(accountId: jobId, teamScope: false)
+                let state = CloudUsageCache.shared.eventState(accountId: jobId)
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
                 let window = UsageEvents.resolveSyncWindow(
                     billingCycleStart: jobSnap.billingCycleStart,
@@ -682,18 +682,14 @@ final class AppStore: ObservableObject {
                     endOverridden: jobSnap.billingCycleEndOverridden,
                     apiBillingCycleEnd: jobSnap.apiBillingCycleEnd,
                     nowMs: nowMs,
-                    watermarkMs: existing.map(\.timestampMs).max() ?? 0
+                    watermarkMs: state.watermarkMs
                 )
                 let cycleStart = Int64(UsageParser.isoToMs(jobSnap.billingCycleStart) ?? Int(nowMs - 30 * 86_400 * 1000))
                 let rawTeam = UsageParser.teamId(from: jobSnap.raw)
                 let teamId: Int? = rawTeam > 0 ? rawTeam : nil
                 var uid = UsageParser.userId(from: jobSnap.raw)
                 if uid <= 0 {
-                    var counts: [Int: Int] = [:]
-                    for ev in existing {
-                        if let n = Int(ev.owningUser), n > 0 { counts[n, default: 0] += 1 }
-                    }
-                    uid = counts.max(by: { $0.value < $1.value })?.key ?? 0
+                    uid = Int(state.owningUser) ?? 0
                 }
                 if uid <= 0 { return }
                 do {

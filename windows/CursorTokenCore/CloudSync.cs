@@ -334,8 +334,8 @@ public static class CloudSync
             var revision = ReadRevision(got, 0);
             var remote = ParseStore(got.RootElement);
             CloudUsageCache.Adopt(remote);
-            var merged = AccountSync.MergeSnapshots(local, remote);
-            merged = AccountSync.MergeSnapshots(AccountSync.SnapshotConfigOnly(cfg), merged);
+            var merged = AccountSync.MergeSnapshots(local, ConfigOnlyUpload(remote, cfg.SyncDeviceId));
+            merged = AccountSync.MergeSnapshots(AccountSync.SnapshotConfigOnly(cfg), ConfigOnlyUpload(merged, cfg.SyncDeviceId));
             var changed = AccountSync.ApplySnapshotToConfig(cfg, merged, writeUsageFiles: false);
             var upload = ConfigOnlyUpload(merged, cfg.SyncDeviceId);
             if (write && AccountSync.SnapshotIdentity(upload) != AccountSync.SnapshotIdentity(ConfigOnlyUpload(remote, cfg.SyncDeviceId)))
@@ -401,6 +401,7 @@ public static class CloudSync
         Usage = null,
         DoubaoUsage = null,
         DoubaoAccounts = src.DoubaoAccounts,
+        EventMeta = null,
     };
 
     public static async Task<bool> FlushDetailsAsync(AppConfig cfg, CancellationToken ct = default)
@@ -547,7 +548,7 @@ public static class CloudSync
             CloudUsageCache.Adopt(remote);
             var local = AccountSync.SnapshotConfigOnly(cfg);
             local.DeviceId = cfg.SyncDeviceId;
-            var combined = AccountSync.MergeSnapshots(local, remote);
+            var combined = AccountSync.MergeSnapshots(local, ConfigOnlyUpload(remote, cfg.SyncDeviceId));
             var changed = AccountSync.ApplySnapshotToConfig(cfg, combined, writeUsageFiles: false);
             var upload = ConfigOnlyUpload(combined, cfg.SyncDeviceId);
             if (AccountSync.SnapshotIdentity(upload) == AccountSync.SnapshotIdentity(ConfigOnlyUpload(remote, cfg.SyncDeviceId)))
@@ -640,6 +641,7 @@ public static class CloudSync
             var zipped = IsGzippedStore(method, path, body, payload);
             using var req = new HttpRequestMessage(new HttpMethod(method), CloudSyncApi.BaseUrl.TrimEnd('/') + path);
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            if (path == "/v1/store") req.Headers.TryAddWithoutValidation("X-Store-Mode", "lite");
             if (!string.IsNullOrWhiteSpace(access))
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
             if (payload is not null)
@@ -725,6 +727,7 @@ public static class CloudSync
     {
         using var req = new HttpRequestMessage(new HttpMethod(method), CloudSyncApi.BaseUrl.TrimEnd('/') + path);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (path == "/v1/store") req.Headers.TryAddWithoutValidation("X-Store-Mode", "lite");
         if (!string.IsNullOrWhiteSpace(access))
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
         if (body is not null)

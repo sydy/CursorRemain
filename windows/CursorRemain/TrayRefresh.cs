@@ -449,8 +449,8 @@ sealed partial class TrayContext
             var token = (acc.Token ?? "").Trim();
             if (token.Length == 0) continue;
             var snap = outcomes.FirstOrDefault(o => o.Id == acc.Id)?.Snap;
-            var existing = CloudUsageCache.Events(acc.Id, false);
-            var watermark = existing.Count > 0 ? existing.Max(e => e.TimestampMs) : 0L;
+            var eventState = CloudUsageCache.GetEventState(acc.Id);
+            var watermark = eventState.WatermarkMs;
             var window = UsageEvents.ResolveSyncWindow(
                 snap?.BillingCycleStart,
                 snap?.BillingCycleEnd,
@@ -461,15 +461,11 @@ sealed partial class TrayContext
             var teamId = snap is null ? -1 : UsageParser.TeamId(snap.Raw);
             int? userId = null;
             var uid = snap is null ? -1 : UsageParser.UserId(snap.Raw);
-            if (uid <= 0)
+            if (uid <= 0
+                && int.TryParse(eventState.OwningUser, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var metaUid)
+                && metaUid > 0)
             {
-                uid = existing
-                    .Select(e => int.TryParse(e.OwningUser, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0)
-                    .Where(n => n > 0)
-                    .GroupBy(n => n)
-                    .OrderByDescending(g => g.Count())
-                    .Select(g => g.Key)
-                    .FirstOrDefault();
+                uid = metaUid;
             }
             if (uid > 0) userId = uid;
             try
