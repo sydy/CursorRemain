@@ -2582,11 +2582,12 @@
     if (!hidden.size) return series;
     const buckets = (series.buckets || []).map((bucket) => {
       const slices = (bucket.slices || []).filter((slice) => !hidden.has(slice.model));
-      let points = 0, chatPoints = 0, count = 0, chatCount = 0;
+      let points = 0, chatPoints = 0, estimatedTokens = 0, count = 0, chatCount = 0;
       let freeCount = 0, chatFreeCount = 0, savedPoints = 0;
       for (const slice of slices) {
         points += Number(slice.points) || 0;
         chatPoints += Number(slice.chatPoints) || 0;
+        estimatedTokens += Number(slice.estimatedTokens) || 0;
         count += Number(slice.count) || 0;
         chatCount += Number(slice.chatCount) || 0;
         freeCount += Number(slice.freeCount) || 0;
@@ -2597,7 +2598,7 @@
         slices,
         points,
         chatPoints,
-        estimatedTokens: R.estimateDoubaoChatTokens(chatPoints),
+        estimatedTokens,
         count,
         chatCount,
         freeCount,
@@ -3398,12 +3399,14 @@
         const ts = Number(raw.timestamp_ms) || 0;
         if (ts <= 0) continue;
         const cost = R.doubaoCost(raw);
+        const modelName = String(raw.model || "");
+        const kind = doubaoKind(raw.kind, raw.model);
         state.doubaoRecords.push({
           id: String(raw.id),
           timestamp_ms: ts,
-          model: String(raw.model || ""),
+          model: modelName,
           title: String(raw.title || ""),
-          kind: doubaoKind(raw.kind, raw.model),
+          kind,
           source_code: String(raw.source_code || ""),
           source_name: String(raw.source_name || ""),
           cost_text: String(raw.cost_text || ""),
@@ -3411,6 +3414,8 @@
           discount_text: String(raw.discount_text || ""),
           category: Number(raw.category) || 0,
           points: cost.consumed,
+          list_points: cost.list,
+          estimated_tokens: kind === "chat" ? R.estimateDoubaoChatTokens(cost.list, modelName) : 0,
           saved_points: cost.saved,
           is_free: cost.free,
           _accountId: aid,
@@ -3548,6 +3553,13 @@
     });
   }
 
+  function doubaoTokenEstimateNote(est) {
+    const e = est || R.DOUBAO_TOKEN_ESTIMATE;
+    const baseRate = Math.round(Number(e.baseTokensPerPoint) || 4000).toLocaleString("en-US");
+    const coeff = Number(e.baselineCoefficient) || 2.5;
+    return `≈ Token 为按模型额度消耗倍率反推的参考估算，不是真实 Token 用量：1x 基准 = ${baseRate} Token/积分（对应 ${coeff} AFP/万 Token），各模型按菜单倍率折算（如 DeepSeek V4.1 Flash 0.01x ≈ 400,000 Token/积分、Kimi K3.1 Pro 高速 1.44x ≈ 2,778 Token/积分）；仅对话计入，取优惠前原价积分（含免费/折扣抵扣），图片、视频及未匹配倍率的模型不计入。`;
+  }
+
   function renderDoubaoModels(report) {
     if (!el.doubaoModelsHead || !el.doubaoModelsBody) return;
     if (el.doubaoModelsHint) {
@@ -3556,7 +3568,7 @@
         : "点模型名可筛选明细";
     }
     el.doubaoModelsHead.innerHTML =
-      '<tr><th>模型</th><th class="num">消耗积分</th><th class="num" title="仅对话模型按优惠前原价积分（含免费/折扣抵扣）估算">≈ Token（估）</th><th class="num">次数</th><th class="num">免费次数</th><th class="num">节省积分</th><th class="num">占比</th></tr>';
+      '<tr><th>模型</th><th class="num">消耗积分</th><th class="num" title="仅对话模型按额度消耗倍率反推：1x=4,000 Token/积分（2.5 AFP/万 Token），各模型再按菜单倍率折算">≈ Token（估）</th><th class="num">次数</th><th class="num">免费次数</th><th class="num">节省积分</th><th class="num">占比</th></tr>';
     if (!report.models.length) {
       el.doubaoModelsBody.innerHTML = '<tr><td colspan="7" class="empty-row">当前筛选没有豆包消耗</td></tr>';
       return;
@@ -3564,11 +3576,14 @@
     el.doubaoModelsBody.innerHTML = report.models.map((row) => {
       const active = state.doubaoFilters.model === row.name ? " active" : "";
       const share = Math.max(0, Math.min(100, (Number(row.share) || 0) * 100));
+      const rateTip = Number(row.tokensPerPoint) > 0
+        ? `按 ${row.multiplier}x 倍率估算（${Math.round(Number(row.tokensPerPoint)).toLocaleString("en-US")} Token/积分，优惠前原价积分）`
+        : "未匹配到模型额度倍率，不参与 Token 估算";
       return (
         "<tr>" +
         `<td><button type="button" class="model-link${active}" data-model="${escapeHtml(row.name)}">${escapeHtml(row.name)}</button></td>` +
         `<td class="num">${row.points > 0 ? escapeHtml(R.formatPoints(row.points)) : "—"}</td>` +
-        `<td class="num" title="${row.estimatedTokens > 0 ? "按对话优惠前原价积分估算（已计入折扣与免费抵扣）" : "图片/视频或零原价积分不参与 Token 估算"}">${row.estimatedTokens > 0 ? escapeHtml(R.formatTokenCount(row.estimatedTokens)) : "—"}</td>` +
+        `<td class="num" title="${row.estimatedTokens > 0 ? rateTip : "图片/视频、零原价积分或未匹配倍率的模型不参与 Token 估算"}">${row.estimatedTokens > 0 ? escapeHtml(R.formatTokenCount(row.estimatedTokens)) : "—"}</td>` +
         `<td class="num">${row.count}</td>` +
         `<td class="num">${row.freeCount > 0 ? row.freeCount : "—"}</td>` +
         `<td class="num">${row.savedPoints > 0 ? escapeHtml(R.formatPoints(row.savedPoints)) : "—"}</td>` +
@@ -3685,10 +3700,9 @@
     const paidCount = Math.max(0, (Number(report.eventCount) || 0) - (Number(report.freeCount) || 0));
 
     const est = report.tokenEstimate || R.DOUBAO_TOKEN_ESTIMATE;
-    const tokensPerPointText = Math.round(Number(est.tokensPerPoint) || 0).toLocaleString("en-US");
     const cells = [
       ["消耗积分", R.formatPoints(report.totalPoints), `${paidCount} 次计费`],
-      ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), `仅对话 · 含折扣 · ${tokensPerPointText} Token/积分`],
+      ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), "仅对话 · 按模型倍率估算"],
       ["节省积分", R.formatPoints(report.savedPoints), `免费 ${Number(report.freeCount) || 0} 次`],
       ["对话", Number(counts.chat || 0).toLocaleString("en-US"), ""],
       ["图片生成", Number(counts.image || 0).toLocaleString("en-US"), ""],
@@ -3696,12 +3710,7 @@
     ];
     renderKpiCells(el.doubaoKpi, cells);
     if (el.doubaoEstimateNote) {
-      const blended = Number(est.blendedCnyPerMillion || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
-      const ratio = Math.round((Number(est.inputShare) || 0) * 100);
-      el.doubaoEstimateNote.textContent =
-        `≈ Token 为参考估算，不是真实 Token 用量：按标准套餐 ${Number(est.planPoints).toLocaleString("en-US")} 积分 ≈ ¥${est.planCny}、` +
-        `${est.model} 输入 ¥${est.inputCnyPerMillion} / 输出 ¥${est.outputCnyPerMillion}（每百万 Token，输入:输出 = ${est.inputOutputRatio}，混合 ¥${blended}/百万）折算；` +
-        `仅对话计入，按优惠前原价积分（消耗积分 + 折扣/免费抵扣）折算，输入占 ${ratio}%；图片、视频不计入。`;
+      el.doubaoEstimateNote.textContent = doubaoTokenEstimateNote(est);
     }
     const metaParts = [];
     metaParts.push(`模型 ${Number(report.modelsCount) || 0} 个`);
@@ -3814,10 +3823,9 @@
     const paidCount = records.filter((rec) => Number(rec.points) > 0).length;
 
     const est = report.tokenEstimate || R.DOUBAO_TOKEN_ESTIMATE;
-    const tokensPerPointText = Math.round(Number(est.tokensPerPoint) || 0).toLocaleString("en-US");
     const cells = [
       ["消耗积分", R.formatPoints(report.totalPoints), `${paidCount} 次计费`],
-      ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), `仅对话 · 含折扣 · ${tokensPerPointText} Token/积分`],
+      ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), "仅对话 · 按模型倍率估算"],
       ["节省积分", R.formatPoints(report.savedPoints), `免费 ${report.freeCount} 次`],
       ["对话", counts.chat.toLocaleString("en-US"), ""],
       ["图片生成", counts.image.toLocaleString("en-US"), ""],
@@ -3825,12 +3833,7 @@
     ];
     renderKpiCells(el.doubaoKpi, cells);
     if (el.doubaoEstimateNote) {
-      const blended = Number(est.blendedCnyPerMillion || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
-      const ratio = Math.round((Number(est.inputShare) || 0) * 100);
-      el.doubaoEstimateNote.textContent =
-        `≈ Token 为参考估算，不是真实 Token 用量：按标准套餐 ${est.planPoints.toLocaleString("en-US")} 积分 ≈ ¥${est.planCny}、` +
-        `${est.model} 输入 ¥${est.inputCnyPerMillion} / 输出 ¥${est.outputCnyPerMillion}（每百万 Token，输入:输出 = ${est.inputOutputRatio}，混合 ¥${blended}/百万）折算；` +
-        `仅对话计入，按优惠前原价积分（消耗积分 + 折扣/免费抵扣）折算，输入占 ${ratio}%；图片、视频不计入。`;
+      el.doubaoEstimateNote.textContent = doubaoTokenEstimateNote(est);
     }
 
     const metaParts = [];
@@ -3941,6 +3944,12 @@
     if (includeAccount) header.unshift("账号");
     const lines = [header.map(doubaoCsvCell).join(",")];
     for (const rec of records) {
+      const listPoints = Number.isFinite(Number(rec.list_points))
+        ? Number(rec.list_points)
+        : (Number(rec.points) || 0) + (Number(rec.saved_points) || 0);
+      const estimated = rec.estimated_tokens !== undefined && rec.estimated_tokens !== null
+        ? Number(rec.estimated_tokens) || 0
+        : (rec.kind === "chat" ? R.estimateDoubaoChatTokens(listPoints, rec.model) : 0);
       const cells = [
         R.formatTime(rec.timestamp_ms),
         doubaoKindLabel(rec.kind),
@@ -3950,7 +3959,7 @@
         rec.source_code,
         rec.cost_text,
         (Number(rec.points) || 0).toFixed(2),
-        rec.kind === "chat" && Number(rec.points) > 0 ? String(R.estimateDoubaoChatTokens(rec.points)) : "",
+        estimated > 0 ? String(estimated) : "",
         (Number(rec.saved_points) || 0).toFixed(2),
         rec.original_cost_text,
         rec.discount_text,

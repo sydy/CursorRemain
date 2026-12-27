@@ -81,39 +81,78 @@
 
   /*
    * 豆包 Token 参考估算口径（不是官方真实 Token 用量）：
-   * - 标准套餐参考价：9,000 积分/月 ≈ ¥68，即 ¥68/9000 每积分；
-   * - 参考模型 Doubao-Seed-2.2-turbo：输入 ¥3/百万 Token、输出 ¥15/百万 Token；
-   * - 按输入:输出 = 4:1 混合估算，混合单价 = (4×3 + 1×15) / 5 = ¥5.4/百万 Token；
-   * - 仅「对话」记录参与估算，图片生成、视频生成不折算 Token；
- * - 使用优惠前原价积分（消耗积分 + 折扣/免费抵扣）估算，避免免费或打折记录被低估。
+   * - 豆包工作模型菜单的「额度消耗倍率」是相对统一 1x 基准的消耗比例；
+   * - 1x 基准按官方文本模型抵扣系数 2.5 AFP/万 Token 折算：10,000 / 2.5 = 4,000 Token/积分；
+   * - 各模型按菜单倍率反推：tokensPerPoint = 4,000 / 倍率（DeepSeek V4.1 Flash 0.01x → 400,000）；
+   * - 倍率已体现模型本身的额度消耗差异，不再乘套餐人民币价格，也不受积分是否免费领取影响；
+   * - 仅「对话」记录参与估算，图片生成、视频生成及未匹配倍率的模型不折算 Token；
+   * - 使用优惠前原价积分（免费/折扣抵扣前的额度）估算，避免小额免费记录被低估。
    */
+  const DOUBAO_BASE_TOKENS_PER_POINT = 10000 / 2.5;
+  const DOUBAO_MODEL_MULTIPLIERS = {
+    "豆包 2.2 Turbo": 0.05,
+    "豆包 2.1 Lite": 0.01,
+    "豆包 2.1 Pro": 0.65,
+    "DeepSeek V4.1 Flash": 0.01,
+    "DeepSeek V4 Pro": 0.46,
+    "Kimi K3.2 Flash": 0.08,
+    "Kimi K3.1 Pro 高速": 1.44,
+    "Kimi K3.1 Pro": 0.95,
+    "Kimi K3": 1.48,
+    "Qwen 4 Max": 0.47,
+    "Qwen 3.8 Max": 0.74,
+    "Qwen 3.8 Flash": 0.05,
+    "GLM 5.4": 0.80,
+    "GLM 5.3": 0.80,
+    "GLM 5.3 Flash": 0.08,
+    "MiniMax M4": 0.38,
+    "MiniMax M4 高速": 0.76,
+    "MiMo V2.6 Pro": 0.07,
+    "MiMo V2.6 Flash": 0.03,
+    "Step 5": 0.38,
+  };
+  const DOUBAO_MODEL_MULTIPLIERS_LOWER = (() => {
+    const map = {};
+    for (const [name, multiplier] of Object.entries(DOUBAO_MODEL_MULTIPLIERS)) map[name.toLowerCase()] = multiplier;
+    return map;
+  })();
   const DOUBAO_TOKEN_ESTIMATE = (() => {
-    const planPoints = 9000;
-    const planCny = 68;
-    const inputCnyPerMillion = 3;
-    const outputCnyPerMillion = 15;
-    const inputShare = 0.8;
-    const blendedCnyPerMillion = Math.round((inputShare * inputCnyPerMillion + (1 - inputShare) * outputCnyPerMillion) * 1_000_000) / 1_000_000;
-    const cnyPerPoint = planCny / planPoints;
+    const modelRates = {};
+    for (const [name, multiplier] of Object.entries(DOUBAO_MODEL_MULTIPLIERS)) {
+      modelRates[name] = {
+        multiplier,
+        tokensPerPoint: DOUBAO_BASE_TOKENS_PER_POINT / multiplier,
+      };
+    }
     return {
-      model: "Doubao-Seed-2.2-turbo",
-      planPoints,
-      planCny,
-      inputCnyPerMillion,
-      outputCnyPerMillion,
-      inputShare,
-      inputOutputRatio: "4:1",
-      blendedCnyPerMillion,
-      cnyPerPoint,
-      tokensPerPoint: (cnyPerPoint / blendedCnyPerMillion) * 1_000_000,
-      note: "参考估算，按优惠前原价积分折算，非真实 Token 用量",
+      baselineCoefficient: 2.5,
+      baseTokensPerPoint: DOUBAO_BASE_TOKENS_PER_POINT,
+      planPoints: 9000,
+      modelRates,
+      note: "按模型额度消耗倍率反推的参考估算，非真实 Token 用量",
     };
   })();
 
-  function estimateDoubaoChatTokens(points) {
+  function doubaoModelMultiplier(model) {
+    const name = String(model === null || model === undefined ? "" : model).trim();
+    if (!name) return null;
+    if (Object.prototype.hasOwnProperty.call(DOUBAO_MODEL_MULTIPLIERS, name)) return DOUBAO_MODEL_MULTIPLIERS[name];
+    const lower = DOUBAO_MODEL_MULTIPLIERS_LOWER[name.toLowerCase()];
+    return lower === undefined ? null : lower;
+  }
+
+  function doubaoModelTokensPerPoint(model) {
+    const multiplier = doubaoModelMultiplier(model);
+    if (!multiplier || multiplier <= 0) return 0;
+    return DOUBAO_BASE_TOKENS_PER_POINT / multiplier;
+  }
+
+  function estimateDoubaoChatTokens(points, model) {
     const n = Number(points);
     if (!Number.isFinite(n) || n <= 0) return 0;
-    return Math.round(n * DOUBAO_TOKEN_ESTIMATE.tokensPerPoint);
+    const rate = doubaoModelTokensPerPoint(model);
+    if (!rate) return 0;
+    return Math.round(n * rate);
   }
 
   /* 豆包明细的 cost_text 可能是 "29.09"、"12 积分" 这样的数值文本，也可能是 "免费" */
@@ -177,6 +216,7 @@
     let totalPoints = 0;
     let chatPoints = 0;
     let chatListPoints = 0;
+    let estimatedTokens = 0;
     let savedPoints = 0;
     let freeCount = 0;
     let latestMs = 0;
@@ -189,10 +229,12 @@
       const ts = Number(rec.timestamp_ms) || 0;
       const model = rec.model && String(rec.model).trim() ? String(rec.model).trim() : "—";
       const source = String(rec.source_name || "").trim() || String(rec.source_code || "").trim() || "未知来源";
+      const estimate = isChat ? estimateDoubaoChatTokens(info.list, model) : 0;
       totalPoints += info.consumed;
       if (isChat) {
         chatPoints += info.consumed;
         chatListPoints += info.list;
+        estimatedTokens += estimate;
       }
       savedPoints += info.saved;
       if (info.free) freeCount++;
@@ -200,11 +242,12 @@
       counts[kind] += 1;
 
       const day = eventDate(ts);
-      const drow = dailyMap.get(day) || { date: day, points: 0, chatPoints: 0, chatListPoints: 0, count: 0, chatCount: 0, freeCount: 0, chatFreeCount: 0, savedPoints: 0 };
+      const drow = dailyMap.get(day) || { date: day, points: 0, chatPoints: 0, chatListPoints: 0, estimatedTokens: 0, count: 0, chatCount: 0, freeCount: 0, chatFreeCount: 0, savedPoints: 0 };
       drow.points += info.consumed;
       if (isChat) {
         drow.chatPoints += info.consumed;
         drow.chatListPoints += info.list;
+        drow.estimatedTokens += estimate;
         drow.chatCount += 1;
         if (info.free) drow.chatFreeCount += 1;
       }
@@ -213,11 +256,23 @@
       drow.savedPoints += info.saved;
       dailyMap.set(day, drow);
 
-      const mrow = modelMap.get(model) || { name: model, points: 0, chatPoints: 0, chatListPoints: 0, count: 0, freeCount: 0, savedPoints: 0 };
+      const mrow = modelMap.get(model) || {
+        name: model,
+        points: 0,
+        chatPoints: 0,
+        chatListPoints: 0,
+        estimatedTokens: 0,
+        multiplier: doubaoModelMultiplier(model),
+        tokensPerPoint: doubaoModelTokensPerPoint(model),
+        count: 0,
+        freeCount: 0,
+        savedPoints: 0,
+      };
       mrow.points += info.consumed;
       if (isChat) {
         mrow.chatPoints += info.consumed;
         mrow.chatListPoints += info.list;
+        mrow.estimatedTokens += estimate;
       }
       mrow.count += 1;
       if (info.free) mrow.freeCount += 1;
@@ -235,19 +290,18 @@
     const models = Array.from(modelMap.values())
       .sort((a, b) => b.points - a.points || b.count - a.count || a.name.localeCompare(b.name, "zh-CN"))
       .map((row) => Object.assign({}, row, {
-        estimatedTokens: estimateDoubaoChatTokens(row.chatListPoints),
         share: totalPoints > 0 ? row.points / totalPoints : 0,
       }));
     const sources = Array.from(sourceMap.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh-CN"));
     const daily = Array.from(dailyMap.values())
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
-      .map((row) => Object.assign({}, row, { estimatedTokens: estimateDoubaoChatTokens(row.chatListPoints) }));
+      .map((row) => Object.assign({}, row));
     return {
       eventCount: list.length,
       totalPoints,
       chatPoints,
       chatListPoints,
-      estimatedTokens: estimateDoubaoChatTokens(chatListPoints),
+      estimatedTokens,
       savedPoints,
       freeCount,
       counts,
@@ -274,6 +328,7 @@
       const ts = Number(rec.timestamp_ms) || 0;
       const day = eventDate(ts);
       const model = rec.model && String(rec.model).trim() ? String(rec.model).trim() : "—";
+      const estimate = isChat ? estimateDoubaoChatTokens(info.list, model) : 0;
 
       const mrow = modelMap.get(model) || { name: model, points: 0, count: 0 };
       mrow.points += info.consumed;
@@ -287,6 +342,7 @@
         points: 0,
         chatPoints: 0,
         chatListPoints: 0,
+        estimatedTokens: 0,
         count: 0,
         chatCount: 0,
         freeCount: 0,
@@ -298,6 +354,7 @@
       if (isChat) {
         drow.chatPoints += info.consumed;
         drow.chatListPoints += info.list;
+        drow.estimatedTokens += estimate;
       }
       drow.count += 1;
       if (isChat) drow.chatCount += 1;
@@ -310,6 +367,9 @@
         points: 0,
         chatPoints: 0,
         chatListPoints: 0,
+        estimatedTokens: 0,
+        multiplier: doubaoModelMultiplier(model),
+        tokensPerPoint: doubaoModelTokensPerPoint(model),
         count: 0,
         chatCount: 0,
         freeCount: 0,
@@ -320,6 +380,7 @@
       if (isChat) {
         srow.chatPoints += info.consumed;
         srow.chatListPoints += info.list;
+        srow.estimatedTokens += estimate;
       }
       srow.count += 1;
       if (isChat) srow.chatCount += 1;
@@ -339,7 +400,7 @@
         const slices = models
           .map((name) => row.sliceMap.get(name))
           .filter(Boolean)
-          .map((slice) => Object.assign({}, slice, { estimatedTokens: estimateDoubaoChatTokens(slice.chatListPoints) }));
+          .map((slice) => Object.assign({}, slice));
         return {
           key: row.key,
           date: row.date,
@@ -347,7 +408,7 @@
           points: row.points,
           chatPoints: row.chatPoints,
           chatListPoints: row.chatListPoints,
-          estimatedTokens: estimateDoubaoChatTokens(row.chatListPoints),
+          estimatedTokens: row.estimatedTokens,
           count: row.count,
           chatCount: row.chatCount,
           freeCount: row.freeCount,
@@ -1159,6 +1220,9 @@
     formatPoints,
     formatPointsUnit,
     DOUBAO_TOKEN_ESTIMATE,
+    DOUBAO_MODEL_MULTIPLIERS,
+    doubaoModelMultiplier,
+    doubaoModelTokensPerPoint,
     estimateDoubaoChatTokens,
     normalizeDoubaoKind,
     buildDoubaoReport,

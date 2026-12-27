@@ -487,26 +487,73 @@ def build_report(events, flt, spend, allocation, now_ms) -> dict:
 
 # ---------- 豆包 ----------
 
+# 豆包工作模型菜单展示的「额度消耗倍率」。倍率是相对统一 1x 基准的额度消耗比例，
+# 不是额外叠加在模型基础系数上的折扣；1x 基准按官方文本模型抵扣系数 2.5 AFP/万 Token
+# 折算为 10,000 / 2.5 = 4,000 Token/积分。DeepSeek V4.1 Flash 0.01x 即 400,000 Token/积分。
+DOUBAO_BASE_TOKENS_PER_POINT = 10_000.0 / 2.5
+DOUBAO_MODEL_MULTIPLIERS = {
+    "豆包 2.2 Turbo": 0.05,
+    "豆包 2.1 Lite": 0.01,
+    "豆包 2.1 Pro": 0.65,
+    "DeepSeek V4.1 Flash": 0.01,
+    "DeepSeek V4 Pro": 0.46,
+    "Kimi K3.2 Flash": 0.08,
+    "Kimi K3.1 Pro 高速": 1.44,
+    "Kimi K3.1 Pro": 0.95,
+    "Kimi K3": 1.48,
+    "Qwen 4 Max": 0.47,
+    "Qwen 3.8 Max": 0.74,
+    "Qwen 3.8 Flash": 0.05,
+    "GLM 5.4": 0.80,
+    "GLM 5.3": 0.80,
+    "GLM 5.3 Flash": 0.08,
+    "MiniMax M4": 0.38,
+    "MiniMax M4 高速": 0.76,
+    "MiMo V2.6 Pro": 0.07,
+    "MiMo V2.6 Flash": 0.03,
+    "Step 5": 0.38,
+}
+DOUBAO_MODEL_MULTIPLIERS_LOWER = {k.lower(): v for k, v in DOUBAO_MODEL_MULTIPLIERS.items()}
+
 DOUBAO_TOKEN_ESTIMATE = {
-    "model": "Doubao-Seed-2.2-turbo",
+    "baselineCoefficient": 2.5,
+    "baseTokensPerPoint": DOUBAO_BASE_TOKENS_PER_POINT,
     "planPoints": 9000,
-    "planCny": 68,
-    "inputCnyPerMillion": 3,
-    "outputCnyPerMillion": 15,
-    "inputShare": 0.8,
-    "inputOutputRatio": "4:1",
-    "blendedCnyPerMillion": 5.4,
-    "cnyPerPoint": 68.0 / 9000.0,
-    "tokensPerPoint": ((68.0 / 9000.0) / 5.4) * 1_000_000.0,
-    "note": "参考估算，按优惠前原价积分折算，非真实 Token 用量",
+    "modelRates": {
+        name: {
+            "multiplier": multiplier,
+            "tokensPerPoint": DOUBAO_BASE_TOKENS_PER_POINT / multiplier,
+        }
+        for name, multiplier in DOUBAO_MODEL_MULTIPLIERS.items()
+    },
+    "note": "按模型额度消耗倍率反推的参考估算，非真实 Token 用量",
 }
 
 
-def estimate_doubao_chat_tokens(points) -> int:
+def doubao_model_multiplier(model):
+    name = str(model or "").strip()
+    if not name:
+        return None
+    if name in DOUBAO_MODEL_MULTIPLIERS:
+        return DOUBAO_MODEL_MULTIPLIERS[name]
+    return DOUBAO_MODEL_MULTIPLIERS_LOWER.get(name.lower())
+
+
+def doubao_model_tokens_per_point(model) -> float:
+    multiplier = doubao_model_multiplier(model)
+    if not multiplier or multiplier <= 0:
+        return 0.0
+    return DOUBAO_BASE_TOKENS_PER_POINT / multiplier
+
+
+def estimate_doubao_chat_tokens(points, model=None) -> int:
     n = _js_num(points)
     if n is None or n <= 0:
         return 0
-    return _js_round(n * DOUBAO_TOKEN_ESTIMATE["tokensPerPoint"])
+    rate = doubao_model_tokens_per_point(model)
+    if rate <= 0:
+        return 0
+    return _js_round(n * rate)
 
 
 def parse_points_value(value) -> float:
@@ -563,6 +610,7 @@ def build_doubao_report(records) -> dict:
     model_map: dict[str, dict] = {}
     source_map: dict[str, dict] = {}
     total_points = chat_points = chat_list_points = saved_points = 0.0
+    estimated_tokens = 0
     free_count = 0
     latest_ms = 0
 
@@ -574,10 +622,12 @@ def build_doubao_report(records) -> dict:
         ts = _js_num(rec.get("timestamp_ms")) or 0.0
         model = str(rec.get("model")).strip() if rec.get("model") and str(rec.get("model")).strip() else "—"
         source = str(rec.get("source_name") or "").strip() or str(rec.get("source_code") or "").strip() or "未知来源"
+        estimate = estimate_doubao_chat_tokens(info["list"], model) if is_chat else 0
         total_points += info["consumed"]
         if is_chat:
             chat_points += info["consumed"]
             chat_list_points += info["list"]
+            estimated_tokens += estimate
         saved_points += info["saved"]
         if info["free"]:
             free_count += 1
@@ -587,13 +637,14 @@ def build_doubao_report(records) -> dict:
 
         day = event_date(ts)
         drow = daily_map.get(day) or {
-            "date": day, "points": 0.0, "chatPoints": 0.0, "chatListPoints": 0.0, "count": 0,
+            "date": day, "points": 0.0, "chatPoints": 0.0, "chatListPoints": 0.0, "estimatedTokens": 0, "count": 0,
             "chatCount": 0, "freeCount": 0, "chatFreeCount": 0, "savedPoints": 0.0,
         }
         drow["points"] += info["consumed"]
         if is_chat:
             drow["chatPoints"] += info["consumed"]
             drow["chatListPoints"] += info["list"]
+            drow["estimatedTokens"] += estimate
             drow["chatCount"] += 1
             if info["free"]:
                 drow["chatFreeCount"] += 1
@@ -603,13 +654,17 @@ def build_doubao_report(records) -> dict:
         drow["savedPoints"] += info["saved"]
         daily_map[day] = drow
 
+        multiplier = doubao_model_multiplier(model)
+        tokens_per_point = doubao_model_tokens_per_point(model)
         mrow = model_map.get(model) or {
-            "name": model, "points": 0.0, "chatPoints": 0.0, "chatListPoints": 0.0, "count": 0, "freeCount": 0, "savedPoints": 0.0,
+            "name": model, "points": 0.0, "chatPoints": 0.0, "chatListPoints": 0.0, "estimatedTokens": 0,
+            "multiplier": multiplier, "tokensPerPoint": tokens_per_point, "count": 0, "freeCount": 0, "savedPoints": 0.0,
         }
         mrow["points"] += info["consumed"]
         if is_chat:
             mrow["chatPoints"] += info["consumed"]
             mrow["chatListPoints"] += info["list"]
+            mrow["estimatedTokens"] += estimate
         mrow["count"] += 1
         if info["free"]:
             mrow["freeCount"] += 1
@@ -627,21 +682,18 @@ def build_doubao_report(records) -> dict:
     models = []
     for row in sorted(model_map.values(), key=lambda r: (-r["points"], -r["count"], r["name"])):
         item = dict(row)
-        item["estimatedTokens"] = estimate_doubao_chat_tokens(row["chatListPoints"])
         item["share"] = (row["points"] / total_points) if total_points > 0 else 0.0
         models.append(item)
     sources = sorted(source_map.values(), key=lambda r: (-r["count"], r["name"]))
     daily = []
     for row in sorted(daily_map.values(), key=lambda r: r["date"]):
-        item = dict(row)
-        item["estimatedTokens"] = estimate_doubao_chat_tokens(row["chatListPoints"])
-        daily.append(item)
+        daily.append(dict(row))
     return {
         "eventCount": len(records),
         "totalPoints": total_points,
         "chatPoints": chat_points,
         "chatListPoints": chat_list_points,
-        "estimatedTokens": estimate_doubao_chat_tokens(chat_list_points),
+        "estimatedTokens": estimated_tokens,
         "savedPoints": saved_points,
         "freeCount": free_count,
         "counts": counts,
@@ -667,6 +719,7 @@ def build_doubao_chart(records) -> dict:
         ts = _js_num(rec.get("timestamp_ms")) or 0.0
         day = event_date(ts)
         model = str(rec.get("model")).strip() if rec.get("model") and str(rec.get("model")).strip() else "—"
+        estimate = estimate_doubao_chat_tokens(info["list"], model) if is_chat else 0
 
         mrow = model_totals.get(model) or {"name": model, "points": 0.0, "count": 0}
         mrow["points"] += info["consumed"]
@@ -678,6 +731,7 @@ def build_doubao_chart(records) -> dict:
             "points": 0.0,
             "chatPoints": 0.0,
             "chatListPoints": 0.0,
+            "estimatedTokens": 0,
             "count": 0,
             "chatCount": 0,
             "freeCount": 0,
@@ -689,6 +743,7 @@ def build_doubao_chart(records) -> dict:
         if is_chat:
             drow["chatPoints"] += info["consumed"]
             drow["chatListPoints"] += info["list"]
+            drow["estimatedTokens"] += estimate
         drow["count"] += 1
         if is_chat:
             drow["chatCount"] += 1
@@ -703,6 +758,9 @@ def build_doubao_chart(records) -> dict:
             "points": 0.0,
             "chatPoints": 0.0,
             "chatListPoints": 0.0,
+            "estimatedTokens": 0,
+            "multiplier": doubao_model_multiplier(model),
+            "tokensPerPoint": doubao_model_tokens_per_point(model),
             "count": 0,
             "chatCount": 0,
             "freeCount": 0,
@@ -713,6 +771,7 @@ def build_doubao_chart(records) -> dict:
         if is_chat:
             cell["chatPoints"] += info["consumed"]
             cell["chatListPoints"] += info["list"]
+            cell["estimatedTokens"] += estimate
         cell["count"] += 1
         if is_chat:
             cell["chatCount"] += 1
@@ -737,9 +796,7 @@ def build_doubao_chart(records) -> dict:
             cell = drow["slices"].get(name)
             if not cell:
                 continue
-            item = dict(cell)
-            item["estimatedTokens"] = estimate_doubao_chat_tokens(cell["chatListPoints"])
-            slices.append(item)
+            slices.append(dict(cell))
         buckets.append({
             "key": day,
             "date": day,
@@ -747,7 +804,7 @@ def build_doubao_chart(records) -> dict:
             "points": drow["points"],
             "chatPoints": drow["chatPoints"],
             "chatListPoints": drow["chatListPoints"],
-            "estimatedTokens": estimate_doubao_chat_tokens(drow["chatListPoints"]),
+            "estimatedTokens": drow["estimatedTokens"],
             "count": drow["count"],
             "chatCount": drow["chatCount"],
             "freeCount": drow["freeCount"],
@@ -1556,12 +1613,14 @@ def query_doubao(user_id: str, params: dict) -> dict:
         aid = str(row["account_id"])
         label = label_by_id.get(aid, aid)
         cost = doubao_cost(raw)
+        model_name = str(raw.get("model") or "")
+        kind = normalize_doubao_kind(raw.get("kind"), model_name)
         records.append({
             "id": str(raw.get("id")),
             "timestamp_ms": int(ts),
-            "model": str(raw.get("model") or ""),
+            "model": model_name,
             "title": str(raw.get("title") or ""),
-            "kind": normalize_doubao_kind(raw.get("kind"), raw.get("model")),
+            "kind": kind,
             "source_code": str(raw.get("source_code") or ""),
             "source_name": str(raw.get("source_name") or ""),
             "cost_text": str(raw.get("cost_text") or ""),
@@ -1569,6 +1628,8 @@ def query_doubao(user_id: str, params: dict) -> dict:
             "discount_text": str(raw.get("discount_text") or ""),
             "category": _int(raw.get("category"), 0),
             "points": cost["consumed"],
+            "list_points": cost["list"],
+            "estimated_tokens": estimate_doubao_chat_tokens(cost["list"], model_name) if kind == "chat" else 0,
             "saved_points": cost["saved"],
             "is_free": cost["free"],
             "_accountId": aid,
