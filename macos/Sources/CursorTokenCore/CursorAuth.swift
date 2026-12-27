@@ -384,6 +384,285 @@ public enum CursorAuth {
         return at > text.startIndex && text.distance(from: at, to: text.endIndex) > 1 && !text.contains(" ")
     }
 
+    // MARK: - 完整登录态快照（参考无感换号：整份 cursorAuth/* 一起存、一起换）
+
+    public static let snapshotKeyPrefix = "cursorAuth/"
+    public static let authBackupSuffix = ".auth-backup.json"
+
+    /// 读取 state.vscdb 里全部 `cursorAuth/*` 原始值（含 Cursor 自己的加密形态，原样保存）。
+    public static func captureSnapshot(dbPath: URL) -> [String: String] {
+        var found: [String: String] = [:]
+        guard FileManager.default.fileExists(atPath: dbPath.path) else { return found }
+        #if canImport(SQLite3)
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(dbPath.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else { return found }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 2000)
+        var stmt: OpaquePointer?
+        let sql = "SELECT key, value FROM ItemTable WHERE key LIKE 'cursorAuth/%' ORDER BY key"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return found }
+        defer { sqlite3_finalize(stmt) }
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let key = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
+            guard key.hasPrefix(snapshotKeyPrefix) else { continue }
+            let value = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
+            found[key] = value
+        }
+        #endif
+        return found
+    }
+
+    public static func encodeSnapshot(_ snapshot: [String: String]) -> String {
+        guard let cleaned = cleanedSnapshot(snapshot),
+              let data = try? JSONSerialization.data(withJSONObject: cleaned, options: [.sortedKeys]),
+              let text = String(data: data, encoding: .utf8)
+        else { return "" }
+        return text
+    }
+
+    public static func decodeSnapshot(_ raw: String) -> [String: String]? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= 256 * 1024,
+              let data = text.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        var snapshot: [String: String] = [:]
+        for (key, value) in obj {
+            guard key.hasPrefix(snapshotKeyPrefix), let text = value as? String, text.count <= 64 * 1024 else { continue }
+            snapshot[key] = text
+        }
+        return cleanedSnapshot(snapshot)
+    }
+
+    /// 只保留 `cursorAuth/*` 键，并且必须有非空的 accessToken；其余键/value 一律剔除。
+    public static func cleanedSnapshot(_ snapshot: [String: String]) -> [String: String]? {
+        var out: [String: String] = [:]
+        for (key, value) in snapshot where key.hasPrefix(snapshotKeyPrefix) && value.count <= 64 * 1024 {
+            out[key] = value
+        }
+        guard out.count <= 64, let access = out["cursorAuth/accessToken"], !access.isEmpty else { return nil }
+        return out
+    }
+
+    /// 快照里 accessToken 的明文（可能是 Cursor safeStorage 密文；解不开返回 nil）。
+    public static func snapshotAccessToken(_ snapshot: [String: String]) -> String? {
+        guard let raw = snapshot["cursorAuth/accessToken"], !raw.isEmpty else { return nil }
+        guard let plain = CursorSafeStorage.plaintext(raw), !plain.isEmpty else { return nil }
+        return Token.extractJWT(plain).isEmpty ? nil : plain
+    }
+
+    /// 快照里 refreshToken 的明文（缺省回落到 accessToken，兼容旧格式快照）。
+    public static func snapshotRefreshToken(_ snapshot: [String: String]) -> String? {
+        if let raw = snapshot["cursorAuth/refreshToken"], !raw.isEmpty,
+           let plain = CursorSafeStorage.plaintext(raw), !plain.isEmpty
+        {
+            return plain
+        }
+        return snapshotAccessToken(snapshot)
+    }
+
+    /// 快照 accessToken 的 JWT sub（如 `auth0|user_x` / `grok|user_x`）。
+    public static func snapshotAuthId(_ snapshot: [String: String]) -> String? {
+        guard let plain = snapshotAccessToken(snapshot) else { return nil }
+        let jwt = Token.extractJWT(plain)
+        guard Token.looksLikeJWT(jwt) else { return nil }
+        let sub = Token.jwtSubject(jwt).trimmingCharacters(in: .whitespaces)
+        return sub.isEmpty ? nil : sub
+    }
+
+    /// 快照 accessToken 对应的 CursorRemain 账号 id（`user_x`）。
+    public static func snapshotAccountId(_ snapshot: [String: String]) -> String? {
+        guard let plain = snapshotAccessToken(snapshot) else { return nil }
+        let id = Token.accountId(from: plain)
+        return id.isEmpty || id.hasPrefix("tok_") ? nil : id
+    }
+
+    public static func snapshotEmail(_ snapshot: [String: String]) -> String {
+        let cached = (snapshot["cursorAuth/cachedEmail"] ?? "").trimmingCharacters(in: .whitespaces)
+        if looksLikeEmail(cached) { return cached }
+        guard let plain = snapshotAccessToken(snapshot) else { return "" }
+        let claim = Token.jwtClaim(plain, "email").trimmingCharacters(in: .whitespaces)
+        return looksLikeEmail(claim) ? claim : ""
+    }
+
+    /// accessToken 的过期时间（秒级时间戳）；解不出来返回 nil。
+    public static func snapshotTokenExpiry(_ snapshot: [String: String]) -> TimeInterval? {
+        guard let plain = snapshotAccessToken(snapshot) else { return nil }
+        let jwt = Token.extractJWT(plain)
+        guard let payload = Token.jwtPayload(jwt), let exp = payload["exp"] as? NSNumber else { return nil }
+        return exp.doubleValue
+    }
+
+    public static func isSnapshotFresh(_ snapshot: [String: String], now: TimeInterval = Date().timeIntervalSince1970, margin: TimeInterval = 600) -> Bool {
+        guard let exp = snapshotTokenExpiry(snapshot) else { return true }
+        return exp > now + margin
+    }
+
+    /// 用给定快照整体替换 state.vscdb 里的 `cursorAuth/*`（旧账号字段一个不留），并同步 `glass.lastSignedInAuthId`。
+    /// 备份只保存旧登录态的这几行 JSON（几百字节），不复制动辄数 GB 的 state.vscdb。
+    public static func replaceSnapshot(
+        dbPath: URL,
+        snapshot: [String: String],
+        backupDirectory: URL? = nil
+    ) -> CursorAuthApplyResult {
+        guard FileManager.default.fileExists(atPath: dbPath.path) else {
+            return CursorAuthApplyResult(ok: false, message: "未找到 Cursor 状态库，请先至少启动并登录过一次 Cursor。")
+        }
+        guard let cleaned = cleanedSnapshot(snapshot) else {
+            return CursorAuthApplyResult(ok: false, message: "登录态快照不完整（缺少 accessToken），无法写入 Cursor。")
+        }
+        let before = captureSnapshot(dbPath: dbPath)
+        var backupPath: String?
+        do {
+            backupPath = try writeSnapshotBackup(dbPath: dbPath, snapshot: before, directory: backupDirectory)
+        } catch {
+            return CursorAuthApplyResult(ok: false, message: "备份 Cursor 登录态失败，已中止写入：\(error.localizedDescription)")
+        }
+        #if canImport(SQLite3)
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(dbPath.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            return CursorAuthApplyResult(ok: false, message: "无法打开 Cursor 状态库。", backupPath: backupPath)
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 5000)
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
+            return CursorAuthApplyResult(ok: false, message: "无法开始写入 Cursor 状态库。", backupPath: backupPath)
+        }
+        guard sqlite3_exec(db, "DELETE FROM ItemTable WHERE key LIKE 'cursorAuth/%'", nil, nil, nil) == SQLITE_OK else {
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            return CursorAuthApplyResult(ok: false, message: "清理旧登录态失败。", backupPath: backupPath)
+        }
+        let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO ItemTable(key, value) VALUES (?, ?)", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            return CursorAuthApplyResult(ok: false, message: "无法准备写入 Cursor 状态库。", backupPath: backupPath)
+        }
+        defer { sqlite3_finalize(stmt) }
+        func bind(_ key: String, _ value: String) -> Bool {
+            sqlite3_reset(stmt)
+            sqlite3_clear_bindings(stmt)
+            key.withCString { kptr in
+                _ = sqlite3_bind_text(stmt, 1, kptr, -1, sqliteTransient)
+            }
+            value.withCString { vptr in
+                _ = sqlite3_bind_text(stmt, 2, vptr, -1, sqliteTransient)
+            }
+            return sqlite3_step(stmt) == SQLITE_DONE
+        }
+        var written = 0
+        for key in cleaned.keys.sorted() {
+            guard let value = cleaned[key] else { continue }
+            if !bind(key, value) {
+                sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+                return CursorAuthApplyResult(ok: false, message: "写入 Cursor 登录态失败。", backupPath: backupPath)
+            }
+            written += 1
+        }
+        if let sub = snapshotAuthId(cleaned), !sub.isEmpty {
+            if bind("glass.lastSignedInAuthId", sub) { written += 1 }
+        }
+        if sqlite3_exec(db, "COMMIT", nil, nil, nil) != SQLITE_OK {
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            return CursorAuthApplyResult(ok: false, message: "提交 Cursor 状态库失败。", backupPath: backupPath)
+        }
+        return CursorAuthApplyResult(
+            ok: true,
+            message: "已写入 Cursor 登录态（\(written) 项）",
+            backupPath: backupPath,
+            keysWritten: written
+        )
+        #else
+        return CursorAuthApplyResult(ok: false, message: "当前环境无法写入 SQLite。", backupPath: backupPath)
+        #endif
+    }
+
+    /// 读回一份登录态备份 JSON 的 auth 部分（用于还原/回滚）。
+    public static func readSnapshotBackup(_ path: String) -> [String: String]? {
+        guard let data = FileManager.default.contents(atPath: path),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let auth = obj["auth"] as? [String: Any]
+        else { return nil }
+        var snapshot: [String: String] = [:]
+        for (key, value) in auth where key.hasPrefix(snapshotKeyPrefix) {
+            if let text = value as? String { snapshot[key] = text }
+        }
+        return snapshot
+    }
+
+    public static func writeSnapshotBackup(
+        dbPath: URL,
+        snapshot: [String: String],
+        directory: URL? = nil
+    ) throws -> String {
+        let dir = directory ?? AppPaths.configDirectory().appendingPathComponent("auth-backups", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        let name = "auth-backup-\(formatter.string(from: Date())).json"
+        let url = dir.appendingPathComponent(name)
+        let payload: [String: Any] = [
+            "savedAt": ISO8601DateFormatter().string(from: Date()),
+            "db": dbPath.path,
+            "auth": snapshot,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        try data.write(to: url, options: [.atomic])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        pruneSnapshotBackups(dir: dir, keep: 12)
+        return url.path
+    }
+
+    static func pruneSnapshotBackups(dir: URL, keep: Int) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        let backups = files.filter { $0.lastPathComponent.hasPrefix("auth-backup-") && $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        for old in backups.dropFirst(keep) {
+            try? FileManager.default.removeItem(at: old)
+        }
+    }
+
+    /// Cursor 重启/热切后校验登录态有没有被清掉（失效 token 会被 Cursor 在几秒内清空）。
+    public static func verifyLoginState(
+        dbPath: URL,
+        expectedAccountId: String? = nil,
+        timeout: TimeInterval = 8,
+        initialDelay: TimeInterval = 0.5,
+        interval: TimeInterval = 0.5
+    ) -> Bool {
+        if initialDelay > 0 { Thread.sleep(forTimeInterval: initialDelay) }
+        let deadline = Date().addingTimeInterval(timeout)
+        var emptyHits = 0
+        var last: [String: String] = [:]
+        while Date() < deadline {
+            last = captureSnapshot(dbPath: dbPath)
+            let token = last["cursorAuth/accessToken"] ?? ""
+            if token.isEmpty {
+                emptyHits += 1
+                if emptyHits >= 2 { return false }
+            } else if let expected = expectedAccountId, !expected.isEmpty {
+                if let got = snapshotAccountId(last), !got.isEmpty, got != expected {
+                    emptyHits += 1
+                    if emptyHits >= 2 { return false }
+                } else {
+                    return true
+                }
+            } else {
+                return true
+            }
+            Thread.sleep(forTimeInterval: interval)
+        }
+        guard let token = last["cursorAuth/accessToken"], !token.isEmpty else { return false }
+        if let expected = expectedAccountId, !expected.isEmpty,
+           let got = snapshotAccountId(last), !got.isEmpty, got != expected
+        {
+            return false
+        }
+        return true
+    }
+
     static func runningPids(_ install: CursorInstall) -> [Int32] {
         let needle: String
         if install.name.contains("Nightly") {

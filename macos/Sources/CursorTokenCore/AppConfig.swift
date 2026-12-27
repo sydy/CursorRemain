@@ -174,6 +174,9 @@ public struct Account: Equatable, Sendable, Codable {
     public var reportEndDate: String
     /// 豆包账号的真实头像地址（登录/刷新时从网页 SSR 取），Cursor 账号留空。
     public var avatarURL: String
+    /// 该账号在 Cursor 客户端里的完整登录态快照（cursorAuth/* 原始键值 JSON）。
+    /// 只存本机、加密落盘，不参与云同步；切换 Cursor 账号时整份替换，避免残留上一个账号的登录字段。
+    public var authSnapshot: String
 
     public init(
         id: String = "",
@@ -209,7 +212,8 @@ public struct Account: Equatable, Sendable, Codable {
         reportStartDate: String = "",
         reportEndDate: String = "",
         avatarURL: String = "",
-        provider: String = AccountProvider.cursor
+        provider: String = AccountProvider.cursor,
+        authSnapshot: String = ""
     ) {
         self.id = id
         self.provider = AccountProvider.sanitize(provider)
@@ -245,6 +249,7 @@ public struct Account: Equatable, Sendable, Codable {
         self.reportStartDate = UsageEvents.sanitizeReportDate(reportStartDate)
         self.reportEndDate = UsageEvents.sanitizeReportDate(reportEndDate)
         self.avatarURL = Account.sanitizeAvatarURL(avatarURL)
+        self.authSnapshot = authSnapshot
     }
 
     /// 头像只接受 http(s) 绝对地址，其他字符串一律清掉。
@@ -1174,7 +1179,17 @@ public enum ConfigStore {
         acc.reportStartDate = UsageEvents.sanitizeReportDate(raw["report_start_date"] ?? raw["reportStartDate"])
         acc.reportEndDate = UsageEvents.sanitizeReportDate(raw["report_end_date"] ?? raw["reportEndDate"])
         acc.avatarURL = Account.sanitizeAvatarURL(raw["avatar_url"] as? String ?? raw["avatarURL"] as? String ?? "")
+        acc.authSnapshot = sanitizeAuthSnapshot(raw["auth_snapshot"] ?? raw["authSnapshot"])
         return acc
+    }
+
+    /// 登录态快照只接受 `cursorAuth/*` 键的 JSON（落盘时由 TokenProtector 加密）。
+    static func sanitizeAuthSnapshot(_ raw: Any?) -> String {
+        let stored = (raw as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stored.isEmpty else { return "" }
+        let unpacked = TokenProtector.tryUnprotect(stored)
+        guard unpacked.ok, let snapshot = CursorAuth.decodeSnapshot(unpacked.value) else { return "" }
+        return CursorAuth.encodeSnapshot(snapshot)
     }
 
     /// 豆包账号：`token` 是 Cookie 头的原值，落盘复用 TokenProtector。
@@ -1304,6 +1319,11 @@ public enum ConfigStore {
                 d["report_end_date"] = acc.reportEndDate
                 d["avatar_url"] = acc.avatarURL
                 d["auth_failed"] = acc.authFailed
+                if acc.authSnapshot.isEmpty {
+                    d.removeValue(forKey: "auth_snapshot")
+                } else if let sealed = try? TokenProtector.protect(acc.authSnapshot) {
+                    d["auth_snapshot"] = sealed
+                }
                 if acc.webToken.isEmpty {
                     d.removeValue(forKey: "web_token")
                 } else if let sealed = try? TokenProtector.protect(acc.webToken) {

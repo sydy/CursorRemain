@@ -3,6 +3,7 @@ import Combine
 import Darwin
 import CursorTokenCore
 import Foundation
+import Security
 import SwiftUI
 import UserNotifications
 
@@ -25,6 +26,11 @@ final class AppStore: ObservableObject {
     @Published var flyoutVisible = false
     @Published var importStatus = ""
     @Published var accountCheckStatus = ""
+    /// 正在把 Cursor 客户端切换到哪个账号（空 = 空闲）。
+    @Published var switchingAccountId = ""
+    /// 切换结果/进度提示（显示在账号列表下方）。
+    @Published var accountSwitchStatus = ""
+    @Published var accountSwitchIsError = false
     @Published var saveError = ""
     @Published var updateStatus = ""
     @Published var updateBusy = false
@@ -126,6 +132,18 @@ final class AppStore: ObservableObject {
         FlyoutWindowController.shared.close()
         if let url = URL(string: "https://remain.harker.cn/") {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    func persistReportRange(accountId: String, start: String, end: String) {
+        config = ConfigStore.update(from: settingsDirectory) { live in
+            _ = live.setReportRange(accountId, start: start, end: end)
+        }
+    }
+
+    func persistCompareCycle(accountId: String, membership: String?, start: String?, end: String?) {
+        config = ConfigStore.update(from: settingsDirectory) { live in
+            live.applySnapshot(to: accountId, membershipType: membership, billingCycleStart: start, billingCycleEnd: end)
         }
     }
 
@@ -292,6 +310,309 @@ final class AppStore: ObservableObject {
         doubaoNextRefreshAt = nil
         doubaoDetailsNextFetch.removeValue(forKey: id)
         applyConfig(cfg, refresh: false)
+    }
+
+    /// 把 Cursor 客户端真正切换到指定账号：优先无感热切（不重启、不退出登录），
+    /// 不行就关闭 → 整表替换 cursorAuth/* → 重新打开 → 校验；失效则自动回滚。
+    func switchCursorAccount(_ account: Account) async {
+        guard !account.isDoubao, switchingAccountId.isEmpty else { return }
+        switchingAccountId = account.id
+        accountSwitchIsError = false
+        accountSwitchStatus = "正在准备切换到「\(account.displayLabel)」…"
+        defer { switchingAccountId = "" }
+
+        guard let install = CursorAuth.resolveTarget() else {
+            accountSwitchIsError = true
+            accountSwitchStatus = "未找到 Cursor 状态库，请先至少启动并登录过一次 Cursor。"
+            return
+        }
+        var cfg = config
+        guard let targetIndex = cfg.accounts.firstIndex(where: { $0.id == account.id && !$0.isDoubao }) else {
+            accountSwitchIsError = true
+            accountSwitchStatus = "账号不存在或已被删除。"
+            return
+        }
+
+        // 1) 切换前先把 Cursor 里当前实时登录态回写到匹配的账号，切回时不用重新登录。
+        let live = CursorAuth.captureSnapshot(dbPath: install.stateDb)
+        if let liveSnap = CursorAuth.cleanedSnapshot(live) {
+            syncLiveCursorSnapshot(liveSnap, into: &cfg)
+        }
+
+        // 2) 解析目标账号的完整登录态快照：已存且未过期直接用；过期先用 DPoP refreshToken 续期；
+        //    否则兑换 IDE session；网页登录态过期时弹出隔离登录窗口重新登录一次（拿到完整 IDE 会话快照）。
+        var target = cfg.accounts[targetIndex]
+        var snapshot: [String: String]?
+        if let stored = storedSnapshotForAccount(target) {
+            if CursorAuth.isSnapshotFresh(stored) {
+                snapshot = stored
+            } else {
+                accountSwitchStatus = "正在续期「\(target.displayLabel)」的 Cursor 登录态…"
+                if let refreshed = await CursorSessionExchange.refreshSnapshot(stored) {
+                    snapshot = refreshed
+                    let refreshedEncoded = CursorAuth.encodeSnapshot(refreshed)
+                    if !refreshedEncoded.isEmpty {
+                        cfg.accounts[targetIndex].authSnapshot = refreshedEncoded
+                        _ = ConfigStore.save(cfg, to: settingsDirectory)
+                    }
+                }
+            }
+        }
+        if snapshot == nil {
+            snapshot = resolvedCursorSnapshot(for: target)
+        }
+        if snapshot == nil {
+            accountSwitchStatus = "正在向 Cursor 兑换「\(target.displayLabel)」的 IDE 登录态…"
+            let rawToken = target.token.trimmingCharacters(in: .whitespaces)
+            if rawToken.isEmpty || target.tokenDecryptFailed {
+                if let refreshed = await reloginSnapshotForSwitch(account: target, cfg: &cfg) {
+                    snapshot = refreshed
+                    target = cfg.accounts[targetIndex]
+                } else {
+                    accountSwitchIsError = true
+                    accountSwitchStatus = "「\(target.displayLabel)」没有可用 Token，已取消切换。"
+                    return
+                }
+            } else {
+                do {
+                    let ide = try await CursorSessionExchange.exchange(
+                        sessionToken: rawToken,
+                        email: CursorAuth.looksLikeEmail(target.label) ? target.label : target.email
+                    )
+                    snapshot = CursorSessionExchange.buildSnapshot(session: ide, account: target)
+                } catch let error as CursorSessionExchangeError {
+                    if error.isAuthFailure {
+                        accountSwitchStatus = "「\(target.displayLabel)」的 Cursor 网页登录态已过期，请在弹出的登录窗口重新登录该账号（只需一次）…"
+                        if let refreshed = await reloginSnapshotForSwitch(account: target, cfg: &cfg) {
+                            snapshot = refreshed
+                            target = cfg.accounts[targetIndex]
+                        } else {
+                            cfg.accounts[targetIndex].authFailed = true
+                            _ = ConfigStore.save(cfg, to: settingsDirectory)
+                            applyConfig(cfg, refresh: false)
+                            accountSwitchIsError = true
+                            accountSwitchStatus = "登录未完成，已取消切换到「\(target.displayLabel)」。"
+                            return
+                        }
+                    } else {
+                        accountSwitchIsError = true
+                        accountSwitchStatus = error.localizedDescription
+                        return
+                    }
+                } catch {
+                    accountSwitchIsError = true
+                    accountSwitchStatus = "兑换 IDE 登录态失败：\(error.localizedDescription)"
+                    return
+                }
+            }
+        }
+        guard let snapshot else {
+            accountSwitchIsError = true
+            accountSwitchStatus = "「\(target.displayLabel)」的登录态快照不完整，无法切换。"
+            return
+        }
+        let encoded = CursorAuth.encodeSnapshot(snapshot)
+        guard !encoded.isEmpty else {
+            accountSwitchIsError = true
+            accountSwitchStatus = "「\(target.displayLabel)」的登录态快照不完整，无法切换。"
+            return
+        }
+        // 网页会话升级为 session 前先转存 webToken，额度查询照常走网页会话。
+        if Token.jwtType(cfg.accounts[targetIndex].token) == "web", cfg.accounts[targetIndex].webToken.isEmpty {
+            cfg.accounts[targetIndex].webToken = cfg.accounts[targetIndex].token
+        }
+        cfg.accounts[targetIndex].authSnapshot = encoded
+        if let sessionToken = CursorAuth.snapshotAccessToken(snapshot), Token.canWriteToCursor(sessionToken) {
+            cfg.accounts[targetIndex].token = (try? Token.normalize(sessionToken)) ?? sessionToken
+            cfg.accounts[targetIndex].tokenDecryptFailed = false
+        }
+        // 先落盘，确保兑换到的登录态不会因为切换失败而丢失。
+        _ = ConfigStore.save(cfg, to: settingsDirectory)
+        target = cfg.accounts[targetIndex]
+
+        // 3) 正在运行的 Cursor 若没带（或只带旧版）热切补丁，顺手升级到 v3（下次启动生效）。
+        let running = CursorAuth.isRunning(install)
+        let modeBefore = running ? CursorHotPatch.mode(for: install) : CursorHotPatch.Mode.none
+        var patchNote = ""
+        if running && modeBefore != .full {
+            let patch = CursorHotPatch.ensureFullPatch(for: install)
+            if patch.ok && patch.changed { patchNote = patch.message }
+        }
+        accountSwitchStatus = running && modeBefore != .none
+            ? "正在无感切换到「\(target.displayLabel)」…"
+            : "正在切换 Cursor 到「\(target.displayLabel)」，可能需要重新打开 Cursor…"
+        let email = CursorAuth.snapshotEmail(snapshot)
+        let signUpType = snapshot["cursorAuth/cachedSignUpType"] ?? "Auth_0"
+        let outcome = await Task.detached(priority: .userInitiated) {
+            CursorSwitchService.perform(
+                snapshot: snapshot,
+                email: email,
+                signUpType: signUpType,
+                install: install,
+                hotMode: { _ in modeBefore }
+            )
+        }.value
+
+        // 4) 回写最终登录态与切换结果。
+        if let finalSnap = CursorAuth.decodeSnapshot(outcome.finalSnapshot) {
+            let finalEncoded = CursorAuth.encodeSnapshot(finalSnap)
+            if !finalEncoded.isEmpty {
+                cfg.accounts[targetIndex].authSnapshot = finalEncoded
+            }
+            if let sessionToken = CursorAuth.snapshotAccessToken(finalSnap), Token.canWriteToCursor(sessionToken) {
+                cfg.accounts[targetIndex].token = (try? Token.normalize(sessionToken)) ?? sessionToken
+                cfg.accounts[targetIndex].tokenDecryptFailed = false
+            }
+        }
+        if outcome.authFailed {
+            cfg.accounts[targetIndex].authFailed = true
+        } else if outcome.ok {
+            cfg.accounts[targetIndex].authFailed = false
+            _ = cfg.setActiveAccount(target.id)
+            usage = nil
+            errorMessage = nil
+            updatedAt = nil
+        }
+        applyConfig(cfg, refresh: outcome.ok)
+        if outcome.ok { reloadHistory() }
+        var message = outcome.message
+        let note = [patchNote, outcome.hotPatchNote].filter { !$0.isEmpty }.joined(separator: "；")
+        if !note.isEmpty { message += "（\(note)）" }
+        accountSwitchStatus = message
+        accountSwitchIsError = !outcome.ok
+    }
+
+    /// 账号里已保存且归属一致的登录态快照（不检查是否过期，由调用方决定续期/重登）。
+    private func storedSnapshotForAccount(_ account: Account) -> [String: String]? {
+        guard let stored = CursorAuth.decodeSnapshot(account.authSnapshot) else { return nil }
+        if let owner = CursorAuth.snapshotAccountId(stored), owner != account.id { return nil }
+        return stored
+    }
+
+    /// 网页登录态过期/缺失时，用内置隔离登录窗口让用户重新登录该账号一次，
+    /// 从 auth/poll 拿到完整 IDE 会话（含 refreshToken/authId）写入账号快照，后续切换即可无感完成。
+    private func reloginSnapshotForSwitch(account: Account, cfg: inout AppConfig) async -> [String: String]? {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
+        let verifier = Data(bytes).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let uuid = UUID().uuidString.lowercased()
+        let url = CursorPasswordLogin.loginDeepURL(uuid: uuid, verifier: verifier)
+        guard !url.isEmpty else { return nil }
+        let email = CursorAuth.looksLikeEmail(account.email) ? account.email
+            : (CursorAuth.looksLikeEmail(account.label) ? account.label : "")
+        let profileId = LoginProfileStore.assign(email: email, accountId: account.id)
+        let token = await PasswordLoginController.shared.run(
+            email: "",
+            password: "",
+            profileId: profileId,
+            startURL: url,
+            pollUUID: uuid,
+            pollVerifier: verifier
+        )
+        guard let token, !token.isEmpty else { return nil }
+        let web = (await PasswordLoginController.shared.captureWebCookie()).trimmingCharacters(in: .whitespaces)
+        var ide = PasswordLoginController.shared.lastPollSession
+        if ide == nil {
+            for _ in 0..<6 {
+                let polled = await CursorPasswordLogin.pollSession(uuid: uuid, verifier: verifier)
+                if let session = polled.ideSession { ide = session; break }
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            }
+        }
+        if ide == nil, !web.isEmpty, Token.jwtType(web) == "web" {
+            ide = try? await CursorSessionExchange.exchange(
+                sessionToken: web,
+                email: CursorAuth.looksLikeEmail(account.label) ? account.label : account.email
+            )
+        }
+        let normalized = (try? Token.normalize(token)) ?? token
+        var snapshot: [String: String]?
+        if let ide {
+            snapshot = CursorSessionExchange.buildSnapshot(session: ide, account: account)
+        } else if Token.canWriteToCursor(normalized) {
+            let built = CursorAuth.buildValues(
+                token: normalized,
+                email: email.isEmpty ? nil : email,
+                membershipType: account.membershipType,
+                displayName: account.displayLabel
+            )
+            if let values = built.values {
+                snapshot = CursorAuth.cleanedSnapshot(values.filter { $0.key.hasPrefix(CursorAuth.snapshotKeyPrefix) })
+            }
+        }
+        guard let snapshot, let idx = cfg.accounts.firstIndex(where: { $0.id == account.id }) else { return nil }
+        let encoded = CursorAuth.encodeSnapshot(snapshot)
+        guard !encoded.isEmpty else { return nil }
+        cfg.accounts[idx].authSnapshot = encoded
+        if !web.isEmpty, Token.jwtType(web) == "web" {
+            cfg.accounts[idx].webToken = web
+        } else if cfg.accounts[idx].webToken.isEmpty, Token.jwtType(cfg.accounts[idx].token) == "web" {
+            cfg.accounts[idx].webToken = cfg.accounts[idx].token
+        }
+        if let sessionToken = CursorAuth.snapshotAccessToken(snapshot), Token.canWriteToCursor(sessionToken) {
+            cfg.accounts[idx].token = (try? Token.normalize(sessionToken)) ?? sessionToken
+            cfg.accounts[idx].tokenDecryptFailed = false
+        }
+        cfg.accounts[idx].authFailed = false
+        _ = ConfigStore.save(cfg, to: settingsDirectory)
+        return snapshot
+    }
+
+    /// 已存且未过期的完整快照优先；其次账号本身就是可写 session JWT 时直接构造；都不行返回 nil（调用方走联网兑换）。
+    private func resolvedCursorSnapshot(for account: Account) -> [String: String]? {
+        if let stored = CursorAuth.decodeSnapshot(account.authSnapshot),
+           CursorAuth.isSnapshotFresh(stored),
+           let owner = CursorAuth.snapshotAccountId(stored),
+           owner == account.id
+        {
+            return stored
+        }
+        if let stored = CursorAuth.decodeSnapshot(account.authSnapshot),
+           CursorAuth.isSnapshotFresh(stored),
+           CursorAuth.snapshotAccountId(stored) == nil
+        {
+            return stored
+        }
+        let token = account.token.trimmingCharacters(in: .whitespaces)
+        if !token.isEmpty, !account.tokenDecryptFailed, Token.canWriteToCursor(token), !isCursorTokenExpired(token) {
+            let built = CursorAuth.buildValues(
+                token: token,
+                email: CursorAuth.looksLikeEmail(account.label) ? account.label : account.email,
+                membershipType: account.membershipType,
+                displayName: account.displayLabel
+            )
+            if let values = built.values {
+                let snap = values.filter { $0.key.hasPrefix(CursorAuth.snapshotKeyPrefix) }
+                if CursorAuth.cleanedSnapshot(snap) != nil { return snap }
+            }
+        }
+        return nil
+    }
+
+    private func isCursorTokenExpired(_ token: String, margin: TimeInterval = 60) -> Bool {
+        let jwt = Token.extractJWT(token)
+        guard let payload = Token.jwtPayload(jwt), let exp = payload["exp"] as? NSNumber else { return false }
+        return exp.doubleValue <= Date().timeIntervalSince1970 + margin
+    }
+
+    /// 把 Cursor 当前实时登录态回写到对应账号（按 JWT sub 匹配），避免切走后再切回失效。
+    private func syncLiveCursorSnapshot(_ snapshot: [String: String], into cfg: inout AppConfig) {
+        guard let owner = CursorAuth.snapshotAccountId(snapshot),
+              let idx = cfg.accounts.firstIndex(where: { !$0.isDoubao && $0.id == owner })
+        else { return }
+        let encoded = CursorAuth.encodeSnapshot(snapshot)
+        if !encoded.isEmpty {
+            cfg.accounts[idx].authSnapshot = encoded
+        }
+        guard let sessionToken = CursorAuth.snapshotAccessToken(snapshot), Token.canWriteToCursor(sessionToken) else { return }
+        if cfg.accounts[idx].webToken.isEmpty, Token.jwtType(cfg.accounts[idx].token) == "web" {
+            cfg.accounts[idx].webToken = cfg.accounts[idx].token
+        }
+        cfg.accounts[idx].token = (try? Token.normalize(sessionToken)) ?? sessionToken
+        cfg.accounts[idx].tokenDecryptFailed = false
     }
 
     func loginToCursor(confirmClose: (Bool) -> Bool) async -> CursorAuthApplyResult {

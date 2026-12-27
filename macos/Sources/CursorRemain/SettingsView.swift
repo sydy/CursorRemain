@@ -205,6 +205,13 @@ struct SettingsRootView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if !store.accountSwitchStatus.isEmpty {
+                Text(store.accountSwitchStatus)
+                    .font(.caption)
+                    .foregroundStyle(store.accountSwitchIsError ? Color.red : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .sheet(isPresented: $addOpen) {
             addAccountSheet
@@ -731,6 +738,7 @@ struct SettingsRootView: View {
             Text("账号").frame(maxWidth: .infinity, alignment: .leading)
             Text("额度").frame(width: AccountTableLayout.quota, alignment: .leading)
             Text("状态").frame(width: AccountTableLayout.status, alignment: .leading)
+            Text("切换").frame(width: AccountTableLayout.action, alignment: .center)
         }
         .font(.caption)
         .foregroundStyle(.secondary)
@@ -763,6 +771,8 @@ struct SettingsRootView: View {
                 .frame(width: AccountTableLayout.quota, alignment: .leading)
             AccountStatusCell(account: account, active: isActive)
                 .frame(width: AccountTableLayout.status, alignment: .leading)
+            accountSwitchButton(account)
+                .frame(width: AccountTableLayout.action, alignment: .center)
         }
         .padding(.horizontal, AccountTableLayout.horizontalPadding)
         .frame(height: AccountTableLayout.rowHeight)
@@ -775,6 +785,30 @@ struct SettingsRootView: View {
                     }
             }
         }
+    }
+
+    @ViewBuilder
+    private func accountSwitchButton(_ account: Account) -> some View {
+        let busy = !store.switchingAccountId.isEmpty
+        let switching = store.switchingAccountId == account.id
+        Button {
+            Task { await store.switchCursorAccount(account) }
+        } label: {
+            if switching {
+                ProgressView()
+                    .controlSize(.mini)
+                    .frame(width: 26, height: 16)
+            } else {
+                Text("切换")
+                    .font(.caption)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(busy)
+        .help("让 Cursor 客户端切换到「\(account.displayLabel)」：优先无感热切，不退出登录；必要时会重新打开 Cursor")
+        .accessibilityLabel("切换 Cursor 到 \(account.displayLabel)")
     }
 
     var accountEditor: some View {
@@ -1899,7 +1933,7 @@ private enum AccountTableLayout {
     static let horizontalPadding: CGFloat = 12
     static let quota: CGFloat = 132
     static let status: CGFloat = 64
-    static let action: CGFloat = 44
+    static let action: CGFloat = 48
 }
 
 /// 额度分档：≥70 绿、≥35 琥珀、<35 红。

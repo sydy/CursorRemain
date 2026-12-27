@@ -5,11 +5,52 @@ public struct LoginPollResult: Equatable, Sendable {
     public var token: String
     public var pending: Bool
     public var message: String
+    /// auth/poll 同时返回的完整 IDE 会话（含 refreshToken/authId），用于写入账号登录态快照。
+    public var ideSession: CursorIdeSession?
 
-    public init(token: String, pending: Bool, message: String) {
+    public init(token: String, pending: Bool, message: String, ideSession: CursorIdeSession? = nil) {
         self.token = token
         self.pending = pending
         self.message = message
+        self.ideSession = ideSession
+    }
+}
+
+extension CursorPasswordLogin {
+    /// 从 auth/poll 的 JSON 解析完整 IDE 会话（accessToken / refreshToken / authId）。
+    public static func ideSession(fromPollJSON json: String) -> CursorIdeSession? {
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        let rawAccess = firstString(obj, ["accessToken", "access_token"])
+        guard !rawAccess.isEmpty else { return nil }
+        let jwt = Token.extractJWT(rawAccess)
+        guard Token.looksLikeJWT(jwt) else { return nil }
+        var authId = firstString(obj, ["authId", "auth_id"])
+        if authId.isEmpty { authId = Token.jwtSubject(jwt) }
+        guard !authId.isEmpty else { return nil }
+        let rawRefresh = firstString(obj, ["refreshToken", "refresh_token"])
+        let refreshJWT = rawRefresh.contains("::") ? (rawRefresh.split(separator: "::").last.map(String.init) ?? rawRefresh) : rawRefresh
+        let uid = Token.accountId(from: jwt)
+        let short = uid.isEmpty ? (authId.split(separator: "|").last.map(String.init) ?? authId) : uid
+        let claimEmail = Token.jwtClaim(jwt, "email").trimmingCharacters(in: .whitespaces)
+        return CursorIdeSession(
+            accessToken: jwt,
+            refreshToken: refreshJWT.isEmpty ? jwt : refreshJWT,
+            authId: authId,
+            accountId: short.hasPrefix("user_") ? short : "user_" + short,
+            email: looksLikeEmail(claimEmail) ? claimEmail : ""
+        )
+    }
+
+    static func firstString(_ obj: [String: Any], _ keys: [String]) -> String {
+        for key in keys {
+            if let value = obj[key] as? String {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return ""
     }
 }
 
@@ -140,11 +181,12 @@ public enum CursorPasswordLogin {
                 return await pollSessionGet(uuid: loginId, verifier: secret, session: session)
             }
             if (200..<300).contains(code) {
-                let token = tokenFromPollJSON(String(data: data, encoding: .utf8) ?? "")
+                let text = String(data: data, encoding: .utf8) ?? ""
+                let token = tokenFromPollJSON(text)
                 if token.isEmpty {
                     return LoginPollResult(token: "", pending: false, message: "登录结果里没有 Cookie")
                 }
-                return LoginPollResult(token: token, pending: false, message: "")
+                return LoginPollResult(token: token, pending: false, message: "", ideSession: ideSession(fromPollJSON: text))
             }
             return LoginPollResult(token: "", pending: false, message: "获取失败")
         } catch {
@@ -217,11 +259,12 @@ public enum CursorPasswordLogin {
                 return LoginPollResult(token: "", pending: true, message: "登录尚未完成，请在浏览器登录后再获取")
             }
             if (200..<300).contains(code) {
-                let token = tokenFromPollJSON(String(data: data, encoding: .utf8) ?? "")
+                let text = String(data: data, encoding: .utf8) ?? ""
+                let token = tokenFromPollJSON(text)
                 if token.isEmpty {
                     return LoginPollResult(token: "", pending: false, message: "登录结果里没有 Cookie")
                 }
-                return LoginPollResult(token: token, pending: false, message: "")
+                return LoginPollResult(token: token, pending: false, message: "", ideSession: ideSession(fromPollJSON: text))
             }
             return LoginPollResult(token: "", pending: false, message: "获取失败")
         } catch {

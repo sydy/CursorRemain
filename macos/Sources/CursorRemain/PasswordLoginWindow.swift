@@ -30,6 +30,8 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
     private var cliSession: CursorAgentLoginSession?
     private var cliLoadedURL = ""
     private var lastMessage = ""
+    /// 最近一次 auth/poll 返回的完整 IDE 会话（含 refreshToken），登录完成后用于写入登录态快照。
+    private(set) var lastPollSession: CursorIdeSession?
 
     func run(
         email: String,
@@ -56,6 +58,7 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
         self.pollVerifier = pollVerifier
         polling = false
         nextPoll = .distantPast
+        lastPollSession = nil
         done = false
         MenubarActivation.promoteForWindow()
         showWindow()
@@ -95,6 +98,7 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
         polling = false
         cliLoadedURL = ""
         lastMessage = ""
+        lastPollSession = nil
         done = false
         MenubarActivation.promoteForWindow()
         showWindow()
@@ -251,6 +255,7 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
         let result = await CursorPasswordLogin.pollSession(uuid: pollUUID, verifier: pollVerifier)
         polling = false
         if done || result.token.isEmpty { return }
+        if let ide = result.ideSession { lastPollSession = ide }
         finish(result.token, "已登录")
     }
 
