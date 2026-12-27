@@ -243,16 +243,22 @@ private struct FlyoutTheme {
     let dark: Bool
 
     // 面板
-    var panelTop: Color { dark ? Color(hex: 0x0E1420) : Color(hex: 0xF8F9FB) }
-    var panelBottom: Color { dark ? Color(hex: 0x090D15) : Color(hex: 0xEEF0F3) }
-    var panelOuterBorder: Color { dark ? Color.white.opacity(0.12) : Color(hex: 0x22324D, alpha: 0.10) }
+    var panelTop: Color { dark ? Color(hex: 0x101827, alpha: 0.78) : Color(hex: 0xF5F8FD, alpha: 0.84) }
+    var panelBottom: Color { dark ? Color(hex: 0x080D15, alpha: 0.84) : Color(hex: 0xE8EEF7, alpha: 0.78) }
+    var panelOuterBorder: Color { dark ? Color.white.opacity(0.16) : Color(hex: 0x9FB4D1, alpha: 0.42) }
+    var panelSpecularRim: Color { Color.white.opacity(dark ? 0.34 : 0.96) }
+    var panelRefractionRim: Color { Color(hex: dark ? 0x8BB2EA : 0xBFD3EE, alpha: dark ? 0.38 : 0.68) }
+    var panelBottomReflection: Color { Color.white.opacity(dark ? 0.07 : 0.30) }
+    var panelEdgeLight: Color { Color.white.opacity(dark ? 0.07 : 0.34) }
+    var panelGlassSheen: Color { Color.white.opacity(dark ? 0.11 : 0.54) }
+    var panelGlassStreak: Color { Color.white.opacity(dark ? 0.16 : 0.62) }
     var headerDivider: Color { dark ? Color.white.opacity(0.07) : Color(hex: 0x1E293B, alpha: 0.06) }
     var sparkleGold: Color { dark ? Color(hex: 0xE6CC96, alpha: 0.80) : Color(hex: 0xD9B678, alpha: 0.75) }
     var sparkleBlue: Color { dark ? Color(hex: 0x9EC0F0, alpha: 0.60) : Color(hex: 0x8DAEDB, alpha: 0.55) }
-    var panelTopHighlight: Color { Color.white.opacity(dark ? 0.14 : 0.88) }
-    var panelGlowBlue: Color { Color(hex: 0xD2E1F4, alpha: dark ? 0.13 : 0.32) }
-    var panelGlowGold: Color { Color(hex: 0xF7E6CE, alpha: dark ? 0.10 : 0.22) }
-    var panelGlowMint: Color { Color(hex: 0xDAE8DD, alpha: dark ? 0.06 : 0.16) }
+    var panelTopHighlight: Color { Color.white.opacity(dark ? 0.20 : 0.94) }
+    var panelGlowBlue: Color { Color(hex: 0xC6DDF8, alpha: dark ? 0.20 : 0.40) }
+    var panelGlowGold: Color { Color(hex: 0xF7E2C4, alpha: dark ? 0.14 : 0.28) }
+    var panelGlowMint: Color { Color(hex: 0xD2E7D8, alpha: dark ? 0.08 : 0.20) }
 
     // 头部
     var headerTitle: Color { dark ? Color(hex: 0xF4F7FC) : Color(hex: 0x101827) }
@@ -273,13 +279,16 @@ private struct FlyoutTheme {
     var cursorErrorText: Color { dark ? Color(hex: 0xB8C7DC) : Color(hex: 0x4A6088) }
     var cursorHeaderTitle: Color { dark ? Color(hex: 0xF1F6FF) : Color(hex: 0x15233D) }
     var cursorAccent: Color { dark ? Color(hex: 0x8AB4FF) : Color(hex: 0x2B5CC5) }
-    var cursorBorder: Color { dark ? Color(hex: 0x304B72, alpha: 0.95) : Color(hex: 0xBDCFE8, alpha: 0.95) }
-    var cursorTop: Color { dark ? Color(hex: 0x162236) : Color(hex: 0xECF1F8) }
-    var cursorBottom: Color { dark ? Color(hex: 0x101A2A) : Color(hex: 0xF1F2F6) }
-    var cursorSheen: Color { Color.white.opacity(dark ? 0.05 : 0.34) }
-    var cursorGlow: Color { Color(hex: 0xA6C4EE, alpha: dark ? 0.16 : 0.36) }
-    var cursorTopHighlight: Color { Color(hex: 0xF4F8FE, alpha: dark ? 0.05 : 0.30) }
-    var cursorCardShadow: Color { Color(hex: 0x34568A, alpha: dark ? 0.22 : 0.075) }
+    var cursorBorder: Color { dark ? Color(hex: 0x3A577F, alpha: 0.94) : Color(hex: 0xA9BFDF, alpha: 0.94) }
+    var cursorTop: Color { dark ? Color(hex: 0x17243A, alpha: 0.86) : Color(hex: 0xE8F1FD, alpha: 0.88) }
+    var cursorBottom: Color { dark ? Color(hex: 0x0F1929, alpha: 0.90) : Color(hex: 0xDCE7F7, alpha: 0.80) }
+    var cursorSheen: Color { Color.white.opacity(dark ? 0.10 : 0.50) }
+    var cursorGlow: Color { Color(hex: 0x9EC0F0, alpha: dark ? 0.24 : 0.46) }
+    var cursorTopHighlight: Color { Color.white.opacity(dark ? 0.24 : 0.88) }
+    var cursorSpecularRim: Color { Color.white.opacity(dark ? 0.30 : 0.95) }
+    var cursorRefractionRim: Color { Color(hex: dark ? 0x7CA6E8 : 0x9DBBE6, alpha: dark ? 0.34 : 0.62) }
+    var cursorBottomShade: Color { Color(hex: 0x315887, alpha: dark ? 0.18 : 0.08) }
+    var cursorCardShadow: Color { Color(hex: 0x2E4F82, alpha: dark ? 0.30 : 0.13) }
     var cursorPillBg: Color { Color(hex: 0xDCE6F6, alpha: dark ? 0.16 : 0.86) }
     var cursorPillBorder: Color { Color(hex: 0xB4C7E3, alpha: dark ? 0.30 : 0.80) }
     var cursorPillText: Color { dark ? Color(hex: 0xA9C8FF) : Color(hex: 0x2C57B4) }
@@ -288,13 +297,15 @@ private struct FlyoutTheme {
     var cursorMetricTitle: Color { dark ? Color(hex: 0xBED0EB) : Color(hex: 0x274A86) }
     var cursorMetricValue: Color { dark ? Color(hex: 0x95BCFF) : Color(hex: 0x2459BE) }
     var cursorMetricSub: Color { dark ? Color(hex: 0x8196B6) : Color(hex: 0x7487A2) }
-    var cursorMetricBg: Color { dark ? Color.white.opacity(0.065) : Color(hex: 0xF0F4FB, alpha: 0.80) }
-    var cursorMetricBorder: Color { dark ? Color(hex: 0x5074A3, alpha: 0.34) : Color(hex: 0xCBD7E9, alpha: 0.86) }
+    var cursorMetricBg: Color { dark ? Color.white.opacity(0.07) : Color(hex: 0xEBF2FC, alpha: 0.66) }
+    var cursorMetricTop: Color { Color.white.opacity(dark ? 0.10 : 0.66) }
+    var cursorMetricBorder: Color { dark ? Color(hex: 0x5A7DAC, alpha: 0.42) : Color(hex: 0xB9CDE8, alpha: 0.88) }
     var cursorTileShadow: Color { Color(hex: 0x34568A, alpha: dark ? 0.0 : 0.05) }
     var cursorTrack: Color { dark ? Color.white.opacity(0.10) : Color(hex: 0xCBD8EA, alpha: 0.60) }
     var cursorBarColors: [Color] { [Color(hex: 0x2F63F2), Color(hex: 0x32A8D6), Color(hex: 0x55CDB4)] }
-    var cursorFactBg: Color { dark ? Color.white.opacity(0.06) : Color(hex: 0xF4F5F9, alpha: 0.76) }
-    var cursorFactBorder: Color { dark ? Color(hex: 0x51729F, alpha: 0.30) : Color(hex: 0xD3DBE7, alpha: 0.80) }
+    var cursorFactBg: Color { dark ? Color.white.opacity(0.065) : Color(hex: 0xEDF3FC, alpha: 0.64) }
+    var cursorFactTop: Color { Color.white.opacity(dark ? 0.09 : 0.60) }
+    var cursorFactBorder: Color { dark ? Color(hex: 0x5A7CAA, alpha: 0.38) : Color(hex: 0xBED0E9, alpha: 0.82) }
     var cursorFactText: Color { dark ? Color(hex: 0xDCE8FB) : Color(hex: 0x1B345F) }
     var cursorFactIconBg: Color { dark ? Color(hex: 0x223B61) : Color(hex: 0xE4EDFA) }
     var cursorFactIconColor: Color { dark ? Color(hex: 0x9CC0FF) : Color(hex: 0x2D60C6) }
@@ -318,19 +329,23 @@ private struct FlyoutTheme {
     var doubaoLabel: Color { dark ? Color(hex: 0xC9A678) : Color(hex: 0xA27B4C) }
     var doubaoTitle: Color { dark ? Color(hex: 0xFFE6BE) : Color(hex: 0x4B2B09) }
     var doubaoAccent: Color { dark ? Color(hex: 0xF3BE6E) : Color(hex: 0xA25F14) }
-    var doubaoBorder: Color { dark ? Color(hex: 0x5C4527, alpha: 0.95) : Color(hex: 0xE7D2B1, alpha: 0.95) }
-    var doubaoTop: Color { dark ? Color(hex: 0x241C12) : Color(hex: 0xFCF7EF) }
-    var doubaoBottom: Color { dark ? Color(hex: 0x19130C) : Color(hex: 0xF5E9D7) }
-    var doubaoSheen: Color { Color.white.opacity(dark ? 0.04 : 0.36) }
-    var doubaoGlow: Color { Color(hex: 0xF0CFA0, alpha: dark ? 0.16 : 0.32) }
-    var doubaoTopHighlight: Color { Color(hex: 0xFFFAF0, alpha: dark ? 0.04 : 0.32) }
-    var doubaoCardShadow: Color { Color(hex: 0x9E7A45, alpha: dark ? 0.18 : 0.065) }
+    var doubaoBorder: Color { dark ? Color(hex: 0x6A5030, alpha: 0.92) : Color(hex: 0xDCC196, alpha: 0.94) }
+    var doubaoTop: Color { dark ? Color(hex: 0x2A2115, alpha: 0.86) : Color(hex: 0xFCF3E4, alpha: 0.88) }
+    var doubaoBottom: Color { dark ? Color(hex: 0x19130C, alpha: 0.90) : Color(hex: 0xEFDFC5, alpha: 0.80) }
+    var doubaoSheen: Color { Color.white.opacity(dark ? 0.08 : 0.50) }
+    var doubaoGlow: Color { Color(hex: 0xF0CB96, alpha: dark ? 0.24 : 0.42) }
+    var doubaoTopHighlight: Color { Color.white.opacity(dark ? 0.22 : 0.86) }
+    var doubaoSpecularRim: Color { Color.white.opacity(dark ? 0.26 : 0.92) }
+    var doubaoRefractionRim: Color { Color(hex: dark ? 0xE2B878 : 0xE6C28B, alpha: dark ? 0.32 : 0.60) }
+    var doubaoBottomShade: Color { Color(hex: 0xA87834, alpha: dark ? 0.16 : 0.07) }
+    var doubaoCardShadow: Color { Color(hex: 0x8E6938, alpha: dark ? 0.26 : 0.12) }
     var doubaoPillBg: Color { Color(hex: 0xF0E1C8, alpha: dark ? 0.26 : 0.82) }
     var doubaoPillBorder: Color { Color(hex: 0xDFC8A1, alpha: dark ? 0.42 : 0.88) }
     var doubaoPillText: Color { dark ? Color(hex: 0xF2C582) : Color(hex: 0x84511C) }
     var doubaoAccount: Color { dark ? Color(hex: 0xB99D77) : Color(hex: 0xA2835C) }
-    var doubaoDetailBg: Color { dark ? Color.white.opacity(0.06) : Color(hex: 0xFBF4E8, alpha: 0.74) }
-    var doubaoDetailBorder: Color { dark ? Color(hex: 0x8A6A3B, alpha: 0.52) : Color(hex: 0xE7D3B4, alpha: 0.84) }
+    var doubaoDetailBg: Color { dark ? Color.white.opacity(0.065) : Color(hex: 0xFDF7EC, alpha: 0.62) }
+    var doubaoDetailTop: Color { Color.white.opacity(dark ? 0.09 : 0.58) }
+    var doubaoDetailBorder: Color { dark ? Color(hex: 0x96764A, alpha: 0.55) : Color(hex: 0xDFC8A2, alpha: 0.88) }
     var doubaoDetailShadow: Color { Color(hex: 0xA67C3D, alpha: dark ? 0.0 : 0.045) }
     var doubaoDetailLabel: Color { dark ? Color(hex: 0xF1DAB8) : Color(hex: 0x6D4B26) }
     var doubaoDetailCaption: Color { dark ? Color(hex: 0xA88F6E) : Color(hex: 0xAE9370) }
@@ -343,9 +358,10 @@ private struct FlyoutTheme {
     var doubaoErrorText: Color { dark ? Color(hex: 0xFFA095) : Color(hex: 0xB94135) }
 
     // 底部按钮
-    var toolbarBg: Color { Color.white.opacity(dark ? 0.06 : 0.44) }
-    var toolbarBorder: Color { dark ? Color.white.opacity(0.10) : Color(hex: 0x1D2A44, alpha: 0.06) }
-    var toolbarShadow: Color { Color(hex: 0x3A4A63, alpha: dark ? 0.0 : 0.045) }
+    var toolbarBg: Color { Color.white.opacity(dark ? 0.08 : 0.54) }
+    var toolbarTop: Color { Color.white.opacity(dark ? 0.13 : 0.74) }
+    var toolbarBorder: Color { dark ? Color.white.opacity(0.16) : Color(hex: 0xFFFFFF, alpha: 0.84) }
+    var toolbarShadow: Color { Color(hex: 0x30466A, alpha: dark ? 0.16 : 0.10) }
     var toolbarText: Color { dark ? Color(hex: 0xCBD4E1) : Color(hex: 0x36465C) }
     var toolbarIcon: Color { dark ? Color(hex: 0xA9B6C9) : Color(hex: 0x4A5C75) }
 }
@@ -394,22 +410,39 @@ struct FlyoutView: View {
         }
         .padding(FlyoutLayout.padding)
         .frame(width: FlyoutLayout.width, height: contentHeight, alignment: .top)
-        .background(FlyoutPanelBackground(theme: theme))
+        .background {
+            ZStack {
+                FlyoutGlassBackdrop(dark: dark)
+                FlyoutPanelBackground(theme: theme)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: FlyoutLayout.cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: FlyoutLayout.cornerRadius, style: .continuous)
-                .strokeBorder(theme.panelOuterBorder, lineWidth: 1)
+                .strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: theme.panelSpecularRim, location: 0.0),
+                            .init(color: theme.panelOuterBorder, location: 0.42),
+                            .init(color: theme.panelRefractionRim, location: 0.86),
+                            .init(color: theme.panelSpecularRim.opacity(0.75), location: 1.0),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.1
+                )
         )
         .overlay(
             RoundedRectangle(cornerRadius: FlyoutLayout.cornerRadius, style: .continuous)
-                .inset(by: 1)
+                .inset(by: 1.15)
                 .strokeBorder(
                     LinearGradient(
                         colors: [theme.panelTopHighlight, Color.white.opacity(0.0)],
-                        startPoint: .top,
+                        startPoint: .topLeading,
                         endPoint: .center
                     ),
-                    lineWidth: 0.8
+                    lineWidth: 0.9
                 )
         )
     }
@@ -480,7 +513,21 @@ struct FlyoutView: View {
             CursorCardBackground(theme: theme)
                 .clipShape(shape)
         }
-        .overlay(shape.strokeBorder(theme.cursorBorder, lineWidth: 1))
+        .overlay(
+            shape.strokeBorder(
+                LinearGradient(
+                    stops: [
+                        .init(color: theme.cursorSpecularRim, location: 0.0),
+                        .init(color: theme.cursorBorder, location: 0.44),
+                        .init(color: theme.cursorRefractionRim, location: 0.86),
+                        .init(color: theme.cursorSpecularRim.opacity(0.55), location: 1.0),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 1.0
+            )
+        )
         .overlay(
             shape.inset(by: 1)
                 .strokeBorder(
@@ -489,10 +536,10 @@ struct FlyoutView: View {
                         startPoint: .topLeading,
                         endPoint: .center
                     ),
-                    lineWidth: 0.8
+                    lineWidth: 0.95
                 )
         )
-        .shadow(color: theme.cursorCardShadow, radius: 8, x: 0, y: 3)
+        .shadow(color: theme.cursorCardShadow, radius: 10, x: 0, y: 4)
     }
 
     private func cursorHeader(_ theme: FlyoutTheme) -> some View {
@@ -643,16 +690,24 @@ struct FlyoutView: View {
         }
         .padding(.horizontal, compact ? 5.5 : 8)
         .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56, alignment: .leading)
-        .background(theme.cursorMetricBg, in: shape)
+        .background {
+            shape.fill(
+                LinearGradient(
+                    colors: [theme.cursorMetricTop, theme.cursorMetricBg],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        }
         .overlay(shape.strokeBorder(theme.cursorMetricBorder, lineWidth: 0.8))
         .overlay(
             shape.inset(by: 0.6)
                 .strokeBorder(
-                    LinearGradient(colors: [Color.white.opacity(theme.dark ? 0.08 : 0.55), .clear], startPoint: .top, endPoint: .center),
-                    lineWidth: 0.7
+                    LinearGradient(colors: [Color.white.opacity(theme.dark ? 0.16 : 0.78), .clear], startPoint: .topLeading, endPoint: .center),
+                    lineWidth: 0.8
                 )
         )
-        .shadow(color: theme.cursorTileShadow, radius: 3, x: 0, y: 1.5)
+        .shadow(color: theme.cursorTileShadow, radius: 4, x: 0, y: 2)
     }
 
     private func cursorMetricBadge(_ metric: CursorMetric, size: CGFloat, theme: FlyoutTheme) -> some View {
@@ -710,8 +765,23 @@ struct FlyoutView: View {
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: FlyoutLayout.cursorFactsHeight, maxHeight: FlyoutLayout.cursorFactsHeight)
-        .background(theme.cursorFactBg, in: shape)
+        .background {
+            shape.fill(
+                LinearGradient(
+                    colors: [theme.cursorFactTop, theme.cursorFactBg],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        }
         .overlay(shape.strokeBorder(theme.cursorFactBorder, lineWidth: 0.8))
+        .overlay(
+            shape.inset(by: 0.6)
+                .strokeBorder(
+                    LinearGradient(colors: [Color.white.opacity(theme.dark ? 0.14 : 0.72), .clear], startPoint: .topLeading, endPoint: .center),
+                    lineWidth: 0.7
+                )
+        )
     }
 
     private func cursorTrend(_ usage: UsageSnapshot, theme: FlyoutTheme) -> some View {
@@ -812,7 +882,21 @@ struct FlyoutView: View {
             DoubaoCardBackground(theme: theme)
                 .clipShape(shape)
         }
-        .overlay(shape.strokeBorder(theme.doubaoBorder, lineWidth: 1))
+        .overlay(
+            shape.strokeBorder(
+                LinearGradient(
+                    stops: [
+                        .init(color: theme.doubaoSpecularRim, location: 0.0),
+                        .init(color: theme.doubaoBorder, location: 0.44),
+                        .init(color: theme.doubaoRefractionRim, location: 0.86),
+                        .init(color: theme.doubaoSpecularRim.opacity(0.55), location: 1.0),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 1.0
+            )
+        )
         .overlay(
             shape.inset(by: 1)
                 .strokeBorder(
@@ -821,10 +905,10 @@ struct FlyoutView: View {
                         startPoint: .topLeading,
                         endPoint: .center
                     ),
-                    lineWidth: 0.8
+                    lineWidth: 0.95
                 )
         )
-        .shadow(color: theme.doubaoCardShadow, radius: 8, x: 0, y: 3)
+        .shadow(color: theme.doubaoCardShadow, radius: 10, x: 0, y: 4)
     }
 
     private func doubaoHeader(_ theme: FlyoutTheme) -> some View {
@@ -1045,8 +1129,23 @@ struct FlyoutView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(theme.doubaoDetailBg, in: shape)
+        .background {
+            shape.fill(
+                LinearGradient(
+                    colors: [theme.doubaoDetailTop, theme.doubaoDetailBg],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        }
         .overlay(shape.strokeBorder(theme.doubaoDetailBorder, lineWidth: 0.8))
+        .overlay(
+            shape.inset(by: 0.6)
+                .strokeBorder(
+                    LinearGradient(colors: [Color.white.opacity(theme.dark ? 0.14 : 0.72), .clear], startPoint: .topLeading, endPoint: .center),
+                    lineWidth: 0.7
+                )
+        )
         .overlay(alignment: .bottomTrailing) {
             FlyoutSparkle()
                 .fill(theme.sparkleGold.opacity(theme.dark ? 0.45 : 0.6))
@@ -1066,8 +1165,23 @@ struct FlyoutView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, FlyoutLayout.doubaoDetailPanelPad)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .background(theme.doubaoDetailBg, in: shape)
+        .background {
+            shape.fill(
+                LinearGradient(
+                    colors: [theme.doubaoDetailTop, theme.doubaoDetailBg],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        }
         .overlay(shape.strokeBorder(theme.doubaoDetailBorder, lineWidth: 0.8))
+        .overlay(
+            shape.inset(by: 0.6)
+                .strokeBorder(
+                    LinearGradient(colors: [Color.white.opacity(theme.dark ? 0.14 : 0.72), .clear], startPoint: .topLeading, endPoint: .center),
+                    lineWidth: 0.7
+                )
+        )
         .shadow(color: theme.doubaoDetailShadow, radius: 3, x: 0, y: 1.5)
     }
 
@@ -1200,9 +1314,24 @@ struct FlyoutView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: FlyoutLayout.toolbarHeight)
-            .background(theme.toolbarBg, in: shape)
+            .background {
+                shape.fill(
+                    LinearGradient(
+                        colors: [theme.toolbarTop, theme.toolbarBg],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            }
             .overlay(shape.strokeBorder(theme.toolbarBorder, lineWidth: 0.8))
-            .shadow(color: theme.toolbarShadow, radius: 3, x: 0, y: 1.5)
+            .overlay(
+                shape.inset(by: 0.6)
+                    .strokeBorder(
+                        LinearGradient(colors: [Color.white.opacity(theme.dark ? 0.16 : 0.82), .clear], startPoint: .topLeading, endPoint: .center),
+                        lineWidth: 0.7
+                    )
+            )
+            .shadow(color: theme.toolbarShadow, radius: 4, x: 0, y: 2)
         }
         .buttonStyle(FlyoutPressButtonStyle())
         .help(title)
@@ -1227,6 +1356,27 @@ private struct FlyoutPressButtonStyle: ButtonStyle {
 
 // MARK: - Backgrounds & icons
 
+private struct FlyoutGlassBackdrop: NSViewRepresentable {
+    let dark: Bool
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.material = dark ? .hudWindow : .popover
+        view.wantsLayer = true
+        view.layer?.cornerCurve = .continuous
+        view.layer?.cornerRadius = FlyoutLayout.cornerRadius
+        view.layer?.masksToBounds = true
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = dark ? .hudWindow : .popover
+        view.layer?.cornerRadius = FlyoutLayout.cornerRadius
+    }
+}
+
 private struct FlyoutPanelBackground: View {
     let theme: FlyoutTheme
 
@@ -1239,34 +1389,91 @@ private struct FlyoutPanelBackground: View {
             )
             GeometryReader { geo in
                 ZStack {
+                    // 冷暖光晕：让磨砂底呈现折射层次
                     RadialGradient(
                         colors: [theme.panelGlowBlue, .clear],
                         center: .topTrailing,
                         startRadius: 0,
-                        endRadius: geo.size.width * 0.88
+                        endRadius: geo.size.width * 0.92
                     )
                     RadialGradient(
                         colors: [theme.panelGlowGold, .clear],
-                        center: UnitPoint(x: 0.84, y: 0.92),
+                        center: UnitPoint(x: 0.84, y: 0.94),
                         startRadius: 0,
-                        endRadius: geo.size.width * 0.80
+                        endRadius: geo.size.width * 0.84
                     )
                     RadialGradient(
                         colors: [theme.panelGlowMint, .clear],
-                        center: UnitPoint(x: 0.08, y: 0.44),
+                        center: UnitPoint(x: 0.06, y: 0.42),
                         startRadius: 0,
-                        endRadius: geo.size.width * 0.68
+                        endRadius: geo.size.width * 0.70
                     )
 
-                    // 轻盈的玻璃光斑与星点，让面板不显得平
+                    // 大面积斜向高光，让面板像一块有弧度的玻璃
+                    RoundedRectangle(cornerRadius: 120, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [theme.panelGlassSheen, Color.white.opacity(0.0)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: geo.size.width * 1.08, height: geo.size.height * 0.42)
+                        .rotationEffect(.degrees(-15))
+                        .position(x: geo.size.width * 0.42, y: geo.size.height * 0.03)
+                        .blur(radius: 12)
+
+                    // 一条清晰的镜面反光带
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [.clear, theme.panelGlassStreak, .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: geo.size.width * 0.64, height: 24)
+                        .rotationEffect(.degrees(-31))
+                        .position(x: geo.size.width * 0.35, y: geo.size.height * 0.155)
+                        .blur(radius: 4.5)
+
+                    // 底部玻璃回光
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.68),
+                            .init(color: theme.panelBottomReflection, location: 0.93),
+                            .init(color: theme.panelBottomReflection.opacity(0.5), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+
+                    // 左缘冷光、右缘暖光包边
+                    LinearGradient(
+                        colors: [theme.panelEdgeLight, .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 46)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+
+                    LinearGradient(
+                        colors: [.clear, theme.panelGlowGold.opacity(0.36)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 64)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+
+                    // 柔和光斑与星点
                     Circle()
-                        .fill(theme.panelGlowBlue.opacity(0.55))
-                        .frame(width: 86, height: 86)
+                        .fill(theme.panelGlowBlue.opacity(0.52))
+                        .frame(width: 92, height: 92)
                         .blur(radius: 26)
                         .position(x: geo.size.width * 0.93, y: geo.size.height * 0.16)
                     Circle()
-                        .fill(theme.panelGlowGold.opacity(0.55))
-                        .frame(width: 70, height: 70)
+                        .fill(theme.panelGlowGold.opacity(0.52))
+                        .frame(width: 76, height: 76)
                         .blur(radius: 24)
                         .position(x: geo.size.width * 0.08, y: geo.size.height * 0.78)
 
@@ -1308,37 +1515,61 @@ private struct CursorCardBackground: View {
             )
             GeometryReader { geo in
                 ZStack {
-                    RoundedRectangle(cornerRadius: 34, style: .continuous)
+                    // 大块斜向磨砂反光
+                    RoundedRectangle(cornerRadius: 46, style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [theme.cursorSheen, Color.white.opacity(0.0)],
+                                colors: [theme.cursorSheen, Color.white.opacity(theme.dark ? 0.015 : 0.10), .clear],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                         )
-                        .frame(width: geo.size.width * 0.58, height: geo.size.height * 1.55)
-                        .rotationEffect(.degrees(30))
-                        .offset(x: geo.size.width * 0.58, y: -geo.size.height * 0.34)
+                        .frame(width: geo.size.width * 0.64, height: geo.size.height * 1.40)
+                        .rotationEffect(.degrees(32))
+                        .offset(x: geo.size.width * 0.48, y: -geo.size.height * 0.28)
+                        .blur(radius: 7)
 
+                    // 镜面高光带
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [.clear, Color.white.opacity(theme.dark ? 0.14 : 0.54), .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: geo.size.width * 0.62, height: 15)
+                        .rotationEffect(.degrees(31))
+                        .position(x: geo.size.width * 0.36, y: geo.size.height * 0.12)
+                        .blur(radius: 2.4)
+
+                    // 冷色与暖色折射光晕
                     RadialGradient(
                         colors: [theme.cursorGlow, .clear],
                         center: UnitPoint(x: 0.90, y: 0.06),
                         startRadius: 0,
-                        endRadius: geo.size.width * 0.62
+                        endRadius: geo.size.width * 0.68
                     )
                     RadialGradient(
-                        colors: [Color.white.opacity(theme.dark ? 0.06 : 0.38), .clear],
+                        colors: [Color.white.opacity(theme.dark ? 0.07 : 0.42), .clear],
                         center: UnitPoint(x: 0.10, y: 0.02),
                         startRadius: 0,
-                        endRadius: geo.size.width * 0.54
+                        endRadius: geo.size.width * 0.56
                     )
+
+                    // 玻璃底缘回光 + 底部微暗边
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(0.0), location: 0.36),
-                            .init(color: Color.white.opacity(theme.dark ? 0.022 : 0.24), location: 0.52),
-                            .init(color: Color.white.opacity(theme.dark ? 0.035 : 0.16), location: 1.0),
+                            .init(color: .clear, location: 0.68),
+                            .init(color: Color.white.opacity(theme.dark ? 0.05 : 0.20), location: 0.92),
+                            .init(color: Color.white.opacity(theme.dark ? 0.03 : 0.12), location: 1.0),
                         ],
                         startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    LinearGradient(
+                        colors: [.clear, theme.cursorBottomShade],
+                        startPoint: .center,
                         endPoint: .bottom
                     )
                 }
@@ -1363,31 +1594,64 @@ private struct DoubaoCardBackground: View {
                         colors: [theme.doubaoGlow, .clear],
                         center: UnitPoint(x: 0.90, y: 0.82),
                         startRadius: 0,
-                        endRadius: geo.size.width * 0.62
+                        endRadius: geo.size.width * 0.68
                     )
                     RadialGradient(
-                        colors: [Color.white.opacity(theme.dark ? 0.045 : 0.42), .clear],
+                        colors: [Color.white.opacity(theme.dark ? 0.06 : 0.46), .clear],
                         center: UnitPoint(x: 0.12, y: 0.04),
                         startRadius: 0,
-                        endRadius: geo.size.width * 0.52
+                        endRadius: geo.size.width * 0.56
                     )
-                    RoundedRectangle(cornerRadius: 34, style: .continuous)
+
+                    // 斜向高光，让暖色玻璃有通透感
+                    RoundedRectangle(cornerRadius: 46, style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [theme.doubaoSheen, Color.white.opacity(0.0)],
+                                colors: [theme.doubaoSheen, Color.white.opacity(theme.dark ? 0.015 : 0.10), .clear],
                                 startPoint: .top,
-                                endPoint: .bottom
+                                endPoint: .bottomTrailing
                             )
                         )
-                        .frame(width: geo.size.width * 0.48, height: geo.size.height * 1.5)
+                        .frame(width: geo.size.width * 0.48, height: geo.size.height * 1.55)
                         .rotationEffect(.degrees(-28))
-                        .offset(x: -geo.size.width * 0.36, y: -geo.size.height * 0.26)
+                        .offset(x: -geo.size.width * 0.34, y: -geo.size.height * 0.28)
+                        .blur(radius: 6)
+
+                    // 清晰的镜面反光带
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [.clear, Color.white.opacity(theme.dark ? 0.12 : 0.52), .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: geo.size.width * 0.56, height: 14)
+                        .rotationEffect(.degrees(-27))
+                        .position(x: geo.size.width * 0.42, y: geo.size.height * 0.12)
+                        .blur(radius: 2.4)
 
                     // 2C 风格的金色流线与星屑背景
                     FlyoutArtworkImage(image: FlyoutArtwork.swirl)
-                        .frame(width: min(geo.size.width * 0.78, 330), height: min(geo.size.width * 0.39, 165))
-                        .opacity(theme.dark ? 0.22 : 0.64)
+                        .frame(width: min(geo.size.width * 0.80, 336), height: min(geo.size.width * 0.40, 168))
+                        .opacity(theme.dark ? 0.26 : 0.72)
                         .position(x: geo.size.width * 0.79, y: geo.size.height * 0.60)
+
+                    // 底部回光 + 暖色微暗边
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.70),
+                            .init(color: Color.white.opacity(theme.dark ? 0.04 : 0.18), location: 0.94),
+                            .init(color: Color.white.opacity(theme.dark ? 0.02 : 0.10), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    LinearGradient(
+                        colors: [.clear, theme.doubaoBottomShade],
+                        startPoint: .center,
+                        endPoint: .bottom
+                    )
 
                     FlyoutSparkle()
                         .fill(theme.sparkleGold.opacity(theme.dark ? 0.5 : 0.72))
