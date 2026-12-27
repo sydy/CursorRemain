@@ -1646,172 +1646,35 @@ private struct PlatformAppIcon: View {
     let size: CGFloat
     @Environment(\.colorScheme) private var colorScheme
 
-    private var gradient: LinearGradient {
+    private var image: NSImage? {
         switch kind {
-        case .cursor:
-            return LinearGradient(
-                colors: [Color(hex: 0x74A6FF), Color(hex: 0x477BF2), Color(hex: 0x315DD8)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        case .doubao:
-            return LinearGradient(
-                colors: [Color(hex: 0xEFD6A8), Color(hex: 0xDFC08A), Color(hex: 0xD1AA70)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+        case .cursor: return FlyoutArtwork.cursorAppIcon
+        case .doubao: return FlyoutArtwork.doubaoAppIcon
         }
     }
 
     private var shadowColor: Color {
         switch kind {
-        case .cursor: return Color(hex: 0x2E5FE0, alpha: colorScheme == .dark ? 0.28 : 0.26)
+        case .cursor: return Color(hex: 0x2E5FE0, alpha: colorScheme == .dark ? 0.30 : 0.24)
         case .doubao: return Color(hex: 0xA97838, alpha: colorScheme == .dark ? 0.20 : 0.22)
         }
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.30, style: .continuous)
-        return ZStack {
-            shape.fill(gradient)
-            shape.fill(
-                LinearGradient(
-                    colors: [Color.white.opacity(kind == .cursor ? 0.30 : 0.36), Color.white.opacity(0.0)],
-                    startPoint: .topLeading,
-                    endPoint: .center
-                )
-            )
-            shape.fill(
-                LinearGradient(
-                    colors: [Color.black.opacity(0.0), Color.black.opacity(kind == .doubao ? 0.10 : 0.14)],
-                    startPoint: .center,
-                    endPoint: .bottomTrailing
-                )
-            )
-            glyph
-                .frame(width: size * (kind == .cursor ? 0.64 : 0.68), height: size * (kind == .cursor ? 0.64 : 0.68))
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [Color.white.opacity(0.66), Color.white.opacity(0.12)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 0.9
-            )
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .antialiased(true)
+            } else {
+                Color.clear
+            }
         }
         .frame(width: size, height: size)
-        .shadow(color: shadowColor, radius: 4, x: 0, y: 2)
-    }
-
-    @ViewBuilder
-    private var glyph: some View {
-        switch kind {
-        case .cursor: CursorCubeGlyph()
-        case .doubao: DoubaoMascotGlyph()
-        }
+        .shadow(color: shadowColor, radius: 3.5, x: 0, y: 1.8)
     }
 }
-
-private struct CursorCubeGlyph: View {
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            ZStack {
-                Path { path in
-                    path.move(to: CGPoint(x: w * 0.50, y: h * 0.04))
-                    path.addLine(to: CGPoint(x: w * 0.94, y: h * 0.27))
-                    path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.50))
-                    path.addLine(to: CGPoint(x: w * 0.06, y: h * 0.27))
-                    path.closeSubpath()
-                }
-                .fill(Color.white)
-
-                Path { path in
-                    path.move(to: CGPoint(x: w * 0.06, y: h * 0.31))
-                    path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.54))
-                    path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.96))
-                    path.addLine(to: CGPoint(x: w * 0.06, y: h * 0.73))
-                    path.closeSubpath()
-                }
-                .fill(Color.white.opacity(0.84))
-
-                Path { path in
-                    path.move(to: CGPoint(x: w * 0.94, y: h * 0.31))
-                    path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.54))
-                    path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.96))
-                    path.addLine(to: CGPoint(x: w * 0.94, y: h * 0.73))
-                    path.closeSubpath()
-                }
-                .fill(Color.white.opacity(0.58))
-            }
-        }
-    }
-}
-
-private struct DoubaoMascotGlyph: View {
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            ZStack {
-                // soft blob body, side nubs and a little top curl
-                ZStack {
-                    Ellipse()
-                        .fill(Color.white)
-                        .frame(width: w * 0.26, height: h * 0.25)
-                        .position(x: w * 0.15, y: h * 0.57)
-                    Ellipse()
-                        .fill(Color.white)
-                        .frame(width: w * 0.27, height: h * 0.24)
-                        .position(x: w * 0.85, y: h * 0.55)
-                    RoundedRectangle(cornerRadius: w * 0.40, style: .continuous)
-                        .fill(Color.white)
-                        .frame(width: w * 0.75, height: h * 0.68)
-                        .position(x: w * 0.50, y: h * 0.59)
-                    Capsule()
-                        .fill(Color.white)
-                        .frame(width: w * 0.14, height: h * 0.27)
-                        .rotationEffect(.degrees(22))
-                        .position(x: w * 0.55, y: h * 0.18)
-                }
-                .compositingGroup()
-                .shadow(color: Color.black.opacity(0.18), radius: 1.6, x: 0, y: 1.1)
-
-                Circle()
-                    .fill(Color(hex: 0xE89A86, alpha: 0.62))
-                    .frame(width: w * 0.13, height: w * 0.10)
-                    .position(x: w * 0.27, y: h * 0.65)
-                Circle()
-                    .fill(Color(hex: 0xE89A86, alpha: 0.62))
-                    .frame(width: w * 0.13, height: w * 0.10)
-                    .position(x: w * 0.73, y: h * 0.65)
-
-                HStack(spacing: w * 0.19) {
-                    Capsule()
-                        .fill(Color(hex: 0x7A4A1E))
-                        .frame(width: w * 0.08, height: h * 0.135)
-                    Capsule()
-                        .fill(Color(hex: 0x7A4A1E))
-                        .frame(width: w * 0.08, height: h * 0.135)
-                }
-                .position(x: w * 0.50, y: h * 0.54)
-
-                Capsule()
-                    .fill(Color(hex: 0x7A4A1E))
-                    .frame(width: w * 0.10, height: h * 0.045)
-                    .position(x: w * 0.50, y: h * 0.68)
-
-                Circle()
-                    .fill(Color.white.opacity(0.88))
-                    .frame(width: w * 0.10, height: w * 0.10)
-                    .position(x: w * 0.92, y: h * 0.36)
-            }
-        }
-    }
-}
-
-// MARK: - Bars & charts
 
 private struct FlyoutBar: View {
     let fraction: Double
