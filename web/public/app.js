@@ -24,12 +24,15 @@
   const DOUBAO_TYPE_LABELS = { image: "图片生成", video: "视频生成", chat: "对话" };
   const RANGE_WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 
-  function defaultCursorFilters() {
-    const range = R.currentMonthRange(Date.now());
+  function defaultCursorFilters(cycleRange) {
+    const range = cycleRange && cycleRange.start && cycleRange.end
+      ? R.normalizeRange(cycleRange.start, cycleRange.end)
+      : R.currentMonthRange(Date.now());
     return {
       account: "all",
       startDate: range.start,
       endDate: range.end,
+      rangePreset: "cycle",
       kind: "",
       category: "",
       model: "",
@@ -73,15 +76,36 @@
     return { key: raw.key, dir: raw.dir === "asc" ? "asc" : "desc" };
   }
 
-  function normalizeStoredCursor(raw) {
+  function normalizeStoredCursor(raw, migrateLegacyRange) {
     const defaults = defaultCursorFilters();
     const src = raw && typeof raw === "object" ? raw : {};
-    const f = src.filters && typeof src.filters === "object" ? src.filters : {};
+    const hasFilters = Boolean(src.filters && typeof src.filters === "object");
+    const f = hasFilters ? src.filters : {};
+    const startDate = readStoredDate(f, "startDate", defaults.startDate);
+    const endDate = readStoredDate(f, "endDate", defaults.endDate);
+    let rangePreset = "cycle";
+    if (hasFilters) {
+      if (f.rangePreset === "cycle") {
+        rangePreset = "cycle";
+      } else if (f.rangePreset === "") {
+        rangePreset = "";
+      } else if (migrateLegacyRange) {
+        // 旧版本默认自然月，升级后把未经用户自定义的默认月份迁移为「本额度周期」
+        const oldMonth = R.currentMonthRange(Date.now());
+        const legacyDefault = !Object.prototype.hasOwnProperty.call(f, "startDate") && !Object.prototype.hasOwnProperty.call(f, "endDate")
+          ? true
+          : startDate === oldMonth.start && endDate === oldMonth.end;
+        rangePreset = legacyDefault ? "cycle" : "";
+      } else {
+        rangePreset = "";
+      }
+    }
     return {
       filters: {
         account: typeof f.account === "string" && f.account ? f.account : "all",
-        startDate: readStoredDate(f, "startDate", defaults.startDate),
-        endDate: readStoredDate(f, "endDate", defaults.endDate),
+        startDate,
+        endDate,
+        rangePreset,
         kind: CURSOR_KINDS.includes(f.kind) ? f.kind : "",
         category: CURSOR_CATEGORIES.includes(f.category) ? f.category : "",
         model: typeof f.model === "string" ? f.model : "",
@@ -116,8 +140,10 @@
     };
   }
 
+  const QUERY_STATE_VERSION = 2;
   const SAVED_QUERY = readPersistedQuery();
-  const INITIAL_CURSOR_QUERY = normalizeStoredCursor(SAVED_QUERY && SAVED_QUERY.cursor);
+  const SAVED_VERSION = Number(SAVED_QUERY && SAVED_QUERY.version) || 1;
+  const INITIAL_CURSOR_QUERY = normalizeStoredCursor(SAVED_QUERY && SAVED_QUERY.cursor, SAVED_VERSION < QUERY_STATE_VERSION);
   const INITIAL_DOUBAO_QUERY = normalizeStoredDoubao(SAVED_QUERY && SAVED_QUERY.doubao);
 
   const el = {
@@ -343,7 +369,7 @@
     let payload = "";
     try {
       payload = JSON.stringify({
-        version: 1,
+        version: QUERY_STATE_VERSION,
         view: state.view,
         cursor: {
           filters: state.filters,
@@ -386,7 +412,61 @@
     return { year: Math.floor(total / 12), month: ((total % 12) + 12) % 12 + 1 };
   }
 
-  function dateRangePresets(nowMs) {
+  function accountQuotaCycleRange(acc) {
+    if (!acc || typeof acc !== "object") return null;
+    const startMs = R.parseIsoMs(acc.billing_cycle_start);
+    if (startMs !== null) {
+      const endMs = R.parseIsoMs(acc.billing_cycle_end);
+      const start = R.eventDate(startMs);
+      let end = endMs !== null && endMs >= startMs ? R.eventDate(endMs) : start;
+      if (!end || end < start) end = start;
+      return { start, end };
+    }
+    const kind = String(acc.account_kind || "").trim().toLowerCase().replace(/-/g, "_");
+    if (kind === "temporary" || kind === "temp" || kind === "short") {
+      const tempStart = R.parseIsoMs(acc.temp_start_at);
+      if (tempStart !== null) {
+        const days = Math.min(999, Math.max(0, Number(acc.temp_valid_days) || 0));
+        const hours = Math.min(23, Math.max(0, Number(acc.temp_valid_hours) || 0));
+        const span = days * R.MS_DAY + hours * 3600000;
+        const endMs = span > 0 ? tempStart + span : tempStart;
+        return { start: R.eventDate(tempStart), end: R.eventDate(Math.max(tempStart, endMs)) };
+      }
+    }
+    return null;
+  }
+
+  function selectedCursorCycleAccount(accountFilter) {
+    if (typeof state === "undefined" || !state || !Array.isArray(state.accounts)) return null;
+    const target = accountFilter === undefined
+      ? (state.filters ? state.filters.account : "all")
+      : String(accountFilter || "all");
+    if (target !== "all") {
+      return state.accounts.find((acc) => acc && acc.id === target) || null;
+    }
+    const active = state.accounts.find((acc) => acc && acc.id === state.activeAccountId);
+    if (active && accountQuotaCycleRange(active)) return active;
+    return state.accounts.find((acc) => accountQuotaCycleRange(acc)) || active || state.accounts[0] || null;
+  }
+
+  function currentQuotaCycleRange(accountFilter) {
+    return accountQuotaCycleRange(selectedCursorCycleAccount(accountFilter));
+  }
+
+  function resolvedCursorDefaultFilters(accountFilter) {
+    return defaultCursorFilters(currentQuotaCycleRange(accountFilter));
+  }
+
+  function applyCycleRangeToFilters() {
+    if (!state.filters || state.filters.rangePreset !== "cycle") return false;
+    const range = currentQuotaCycleRange() || R.currentMonthRange(Date.now());
+    const normalized = R.normalizeRange(range.start, range.end);
+    state.filters.startDate = normalized.start;
+    state.filters.endDate = normalized.end;
+    return true;
+  }
+
+  function dateRangePresets(nowMs, cycleRange) {
     const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
     const today = R.eventDate(now);
     const parts = today.split("-").map(Number);
@@ -396,7 +476,12 @@
     const prev = shiftYearMonth(year, month, -1);
     const lastMonth = monthRangeFor(prev.year, prev.month);
     const yesterday = shiftDate(today, -1);
-    return [
+    const presets = [];
+    const cycle = cycleRange ? R.normalizeRange(cycleRange.start, cycleRange.end) : null;
+    if (cycle && cycle.start && cycle.end) {
+      presets.push({ key: "cycle", label: "本额度周期", start: cycle.start, end: cycle.end });
+    }
+    return presets.concat([
       { key: "today", label: "今天", start: today, end: today },
       { key: "yesterday", label: "昨天", start: yesterday, end: yesterday },
       { key: "7d", label: "近 7 天", start: shiftDate(today, -6), end: today },
@@ -406,7 +491,7 @@
       { key: "lastMonth", label: "上月", start: lastMonth.start, end: lastMonth.end },
       { key: "thisYear", label: "今年", start: `${year}-01-01`, end: `${year}-12-31` },
       { key: "all", label: "全部时间", start: "", end: "" },
-    ];
+    ]);
   }
 
   function formatRangeText(start, end) {
@@ -598,10 +683,16 @@
       }
     }
 
+    function currentPresets() {
+      return options.getPresets ? options.getPresets(Date.now()) : dateRangePresets(Date.now());
+    }
+
     function renderPresets() {
-      presets = dateRangePresets(Date.now());
+      presets = currentPresets();
       presetList.innerHTML = presets.map((preset) => (
-        `<button type="button" class="range-preset" data-preset="${preset.key}" aria-pressed="false">${escapeHtml(preset.label)}</button>`
+        `<button type="button" class="range-preset" data-preset="${preset.key}" aria-pressed="false"` +
+        (preset.start && preset.end ? ` title="${escapeHtml(`${preset.label}：${formatRangeText(preset.start, preset.end)}`)}"` : "") +
+        `>${escapeHtml(preset.label)}</button>`
       )).join("");
     }
 
@@ -709,10 +800,10 @@
       }
     }
 
-    function applyAndClose(start, end) {
+    function applyAndClose(start, end, presetKey) {
       const range = R.normalizeRange(start, end);
       close();
-      options.onChange(range.start, range.end);
+      options.onChange(range.start, range.end, presetKey || "");
     }
 
     function open() {
@@ -780,8 +871,8 @@
       const target = ev.target;
       const presetBtn = target.closest("[data-preset]");
       if (presetBtn) {
-        const preset = dateRangePresets(Date.now()).find((item) => item.key === presetBtn.getAttribute("data-preset"));
-        if (preset) applyAndClose(preset.start, preset.end);
+        const preset = currentPresets().find((item) => item.key === presetBtn.getAttribute("data-preset"));
+        if (preset) applyAndClose(preset.start, preset.end, preset.key);
         return;
       }
       const navBtn = target.closest("[data-nav]");
@@ -839,9 +930,11 @@
         valueEl: el.cursorDateValue,
         durationEl: el.cursorDateDuration,
         getRange: () => ({ start: state.filters.startDate, end: state.filters.endDate }),
-        onChange: (start, end) => {
+        getPresets: () => dateRangePresets(Date.now(), currentQuotaCycleRange()),
+        onChange: (start, end, presetKey) => {
           state.filters.startDate = start;
           state.filters.endDate = end;
+          state.filters.rangePreset = presetKey === "cycle" ? "cycle" : "";
           persistQueryState();
           syncDateTrigger("cursor");
           render();
@@ -884,7 +977,7 @@
   function renderCursorFilterChips() {
     if (!el.filterChips) return;
     const f = state.filters;
-    const def = defaultCursorFilters();
+    const def = resolvedCursorDefaultFilters();
     const range = R.normalizeRange(f.startDate, f.endDate);
     const dateText = formatRangeText(range.start, range.end);
     const dateDefault = range.start === def.startDate && range.end === def.endDate;
@@ -923,13 +1016,15 @@
   function clearCursorFilter(key) {
     const f = state.filters;
     if (key === "dates") {
-      const def = defaultCursorFilters();
+      const def = resolvedCursorDefaultFilters();
       f.startDate = def.startDate;
       f.endDate = def.endDate;
+      f.rangePreset = "cycle";
       syncDateTrigger("cursor");
     } else if (key === "account") {
       f.account = "all";
       el.fAccount.value = "all";
+      if (applyCycleRangeToFilters()) syncDateTrigger("cursor");
       rebuildModelOptions();
     } else if (key === "scope") {
       f.scope = "mine";
@@ -1691,7 +1786,7 @@
       el.filterBox.open = !collapseFilters;
       el.doubaoFilterBox.open = !collapseFilters;
     }
-    // 首屏恢复上次查询条件（没有记录时用当前自然月）；同步推送新快照时也校验失效的账号/模型选项
+    // 首屏恢复上次查询条件（没有记录时默认本额度周期）；同步推送新快照时也校验失效的账号/模型选项
     applyQueryStateToUi();
 
     renderHeader();
@@ -1709,6 +1804,7 @@
     if (state.filters.account !== "all" && !state.accounts.some((acc) => acc.id === state.filters.account)) {
       state.filters.account = "all";
     }
+    if (state.filters.rangePreset === "cycle") applyCycleRangeToFilters();
     const cursorRange = R.normalizeRange(state.filters.startDate, state.filters.endDate);
     state.filters.startDate = cursorRange.start;
     state.filters.endDate = cursorRange.end;
@@ -1741,7 +1837,7 @@
   }
 
   function resetFiltersToUi() {
-    state.filters = defaultCursorFilters();
+    state.filters = resolvedCursorDefaultFilters("all");
     state.search = "";
     state.sort = { key: "date", dir: "desc" };
     el.fAccount.value = state.filters.account;
@@ -2035,7 +2131,8 @@
   function activeFilterCount() {
     let n = 0;
     const f = state.filters;
-    if (!isCurrentMonthRange(f.startDate, f.endDate)) n++;
+    const def = resolvedCursorDefaultFilters();
+    if (f.startDate !== def.startDate || f.endDate !== def.endDate) n++;
     if (f.account !== "all") n++;
     if (state.teamAvailable && f.scope === "team") n++;
     if (f.kind) n++;
@@ -2049,7 +2146,7 @@
   function render() {
     if (!state.snap) return;
     const filterCount = activeFilterCount();
-    el.filterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "当前月";
+    el.filterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "本额度周期";
     el.filterBadge.classList.toggle("active", filterCount > 0);
     renderCursorFilterChips();
     if (state.dbMode) {
@@ -2447,7 +2544,7 @@
       emptyText: series.length ? "" : "所选日期范围晚于今天",
     });
     if (el.cursorTrendSummary) el.cursorTrendSummary.innerHTML = trendSummaryHtml(stats, cfg);
-    if (el.cursorTrendHint) el.cursorTrendHint.textContent = single ? "已选中单日 · 点「重置」返回本月" : "点柱条筛选当日 · 虚线为日均";
+    if (el.cursorTrendHint) el.cursorTrendHint.textContent = single ? "已选中单日 · 点「重置」返回本额度周期" : "点柱条筛选当日 · 虚线为日均";
     updateSegmented(el.cursorTrendMetrics, metric);
     state.cursorTrend = { series, config: cfg, stats, onPick: (date) => pickTrendDate("cursor", date) };
   }
@@ -2464,7 +2561,7 @@
       emptyText: series.length ? "" : "所选日期范围晚于今天",
     });
     if (el.doubaoTrendSummary) el.doubaoTrendSummary.innerHTML = trendSummaryHtml(stats, cfg);
-    if (el.doubaoTrendHint) el.doubaoTrendHint.textContent = single ? "已选中单日 · 点「重置」返回本月" : "点柱条筛选当日 · 虚线为日均";
+    if (el.doubaoTrendHint) el.doubaoTrendHint.textContent = single ? "已选中单日 · 点「重置」返回本额度周期" : "点柱条筛选当日 · 虚线为日均";
     updateSegmented(el.doubaoTrendMetrics, metric);
     state.doubaoTrend = { series, config: cfg, stats, onPick: (date) => pickTrendDate("doubao", date) };
   }
@@ -2477,15 +2574,16 @@
       syncDateTrigger("doubao");
       persistQueryState();
       renderDoubao();
-      toast(`已筛选 ${date} 当日豆包明细，点「重置」返回本月`);
+      toast(`已筛选 ${date} 当日豆包明细，点「重置」返回本额度周期`);
       return;
     }
     state.filters.startDate = date;
     state.filters.endDate = date;
+    state.filters.rangePreset = "";
     syncDateTrigger("cursor");
     persistQueryState();
     render();
-    toast(`已筛选 ${date} 当日 Cursor 明细，点「重置」返回本月`);
+    toast(`已筛选 ${date} 当日 Cursor 明细，点「重置」返回本额度周期`);
   }
 
   function wireTrendEvents(container, getTrend) {
@@ -3037,9 +3135,10 @@
     if (!state.accounts.some((acc) => acc.id === accountId)) return;
     state.filters.account = accountId;
     state.filters.scope = "mine";
-    const current = R.currentMonthRange(Date.now());
-    state.filters.startDate = current.start;
-    state.filters.endDate = current.end;
+    state.filters.rangePreset = "cycle";
+    const range = accountQuotaCycleRange(state.accounts.find((acc) => acc && acc.id === accountId)) || R.currentMonthRange(Date.now());
+    state.filters.startDate = range.start;
+    state.filters.endDate = range.end;
     if (el.fAccount) el.fAccount.value = accountId;
     if (el.fScope) el.fScope.value = "mine";
     syncDateTrigger("cursor");
@@ -3959,6 +4058,7 @@
 
     el.fAccount.addEventListener("change", () => {
       state.filters.account = el.fAccount.value;
+      if (applyCycleRangeToFilters()) syncDateTrigger("cursor");
       rebuildModelOptions();
       persistQueryState();
       render();
