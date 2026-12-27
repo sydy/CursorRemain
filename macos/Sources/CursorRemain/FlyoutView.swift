@@ -6,30 +6,30 @@ import SwiftUI
 /// 3A「余量看板」弹窗的尺寸与高度计算。
 /// 视图内部每个区块都使用固定高度，窗口控制器据此同步 NSPanel 尺寸。
 enum FlyoutLayout {
-    static let width: CGFloat = 480
-    static let cornerRadius: CGFloat = 26
-    static let padding: CGFloat = 18
-    static let headerHeight: CGFloat = 42
-    static let headerGap: CGFloat = 12
-    static let cardGap: CGFloat = 12
-    static let cardRadius: CGFloat = 20
-    static let cardPadding: CGFloat = 16
-    static let cardHeaderHeight: CGFloat = 34
-    static let cardHeaderGap: CGFloat = 10
-    static let cardSectionGap: CGFloat = 10
-    static let cursorHeroHeight: CGFloat = 78
-    static let cursorFactsHeight: CGFloat = 40
-    static let cursorTrendHeight: CGFloat = 106
-    static let cursorErrorHeight: CGFloat = 48
-    static let doubaoDetailRowHeight: CGFloat = 24
-    static let doubaoDetailGap: CGFloat = 5
-    static let doubaoDetailPanelPad: CGFloat = 7
-    static let doubaoBodyMinHeight: CGFloat = 96
-    static let doubaoErrorHeight: CGFloat = 48
-    static let toolbarHeight: CGFloat = 38
-    static let toolbarGap: CGFloat = 12
+    static let width: CGFloat = 420
+    static let cornerRadius: CGFloat = 24
+    static let padding: CGFloat = 14
+    static let headerHeight: CGFloat = 34
+    static let headerGap: CGFloat = 9
+    static let cardGap: CGFloat = 10
+    static let cardRadius: CGFloat = 18
+    static let cardPadding: CGFloat = 13
+    static let cardHeaderHeight: CGFloat = 29
+    static let cardHeaderGap: CGFloat = 8
+    static let cardSectionGap: CGFloat = 8
+    static let cursorHeroHeight: CGFloat = 68
+    static let cursorFactsHeight: CGFloat = 34
+    static let cursorTrendHeight: CGFloat = 84
+    static let cursorErrorHeight: CGFloat = 44
+    static let doubaoDetailRowHeight: CGFloat = 20
+    static let doubaoDetailGap: CGFloat = 4
+    static let doubaoDetailPanelPad: CGFloat = 5
+    static let doubaoBodyMinHeight: CGFloat = 82
+    static let doubaoErrorHeight: CGFloat = 44
+    static let toolbarHeight: CGFloat = 34
+    static let toolbarGap: CGFloat = 10
 
-    static let size = CGSize(width: width, height: 644)
+    static let size = CGSize(width: width, height: 535)
 
     static func cursorFactCount(_ usage: UsageSnapshot?) -> Int {
         guard let usage else { return 0 }
@@ -72,6 +72,14 @@ enum FlyoutLayout {
         height += toolbarGap + toolbarHeight
         return height
     }
+}
+
+struct FlyoutTrendBar: Identifiable {
+    let id: Int
+    let ts: Double
+    let used: Double
+    let label: String
+    let isToday: Bool
 }
 
 enum FlyoutFormat {
@@ -140,6 +148,46 @@ enum FlyoutFormat {
         let date = Date(timeIntervalSince1970: unixSeconds)
         let calendar = Calendar.current
         return "\(calendar.component(.month, from: date))/\(calendar.component(.day, from: date))"
+    }
+
+    static func trendBars(_ points: [HistoryPoint], now: Date = Date()) -> [FlyoutTrendBar] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        let days: [Date] = (0..<7).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset - 6, to: today)
+        }
+        let daySet = Set(days)
+        var consumed: [Date: Double] = [:]
+        let sorted = points.sorted { $0.ts < $1.ts }
+        if sorted.count >= 2 {
+            for index in 1..<sorted.count {
+                let previous = sorted[index - 1]
+                let current = sorted[index]
+                let drop = previous.remaining - current.remaining
+                guard drop > 0.02 else { continue }
+                let day = calendar.startOfDay(for: Date(timeIntervalSince1970: current.ts))
+                guard daySet.contains(day) else { continue }
+                consumed[day, default: 0] += drop
+            }
+        }
+        return days.enumerated().map { index, day in
+            FlyoutTrendBar(
+                id: index,
+                ts: day.timeIntervalSince1970,
+                used: min(100, max(0, consumed[day] ?? 0)),
+                label: shortDay(day.timeIntervalSince1970),
+                isToday: day == today
+            )
+        }
+    }
+
+    static func barValueText(_ value: Double) -> String {
+        if value < 0.05 { return "0" }
+        let rounded = (value * 10).rounded() / 10
+        if abs(rounded - rounded.rounded()) < 0.05 {
+            return "\(Int(rounded.rounded()))%"
+        }
+        return String(format: "%.1f%%", rounded)
     }
 
     static func axisLabels(_ points: [HistoryPoint]) -> [String] {
@@ -349,23 +397,23 @@ struct FlyoutView: View {
     // MARK: - 顶部标题
 
     private func header(_ theme: FlyoutTheme) -> some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 8) {
             FlyoutBrandMark(theme: theme)
-            VStack(alignment: .leading, spacing: 0.5) {
+            VStack(alignment: .leading, spacing: 0.2) {
                 Text("余量看板")
-                    .font(.system(size: 21, weight: .bold))
+                    .font(.system(size: 18, weight: .bold))
                     .tracking(-0.3)
                     .foregroundStyle(theme.headerTitle)
                 Text("多平台额度总览")
-                    .font(.system(size: 11.5, weight: .regular))
+                    .font(.system(size: 10, weight: .regular))
                     .foregroundStyle(theme.headerSubtitle)
             }
             Spacer(minLength: 8)
-            HStack(spacing: 4.5) {
+            HStack(spacing: 4) {
                 Image(systemName: "clock")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 9.3, weight: .medium))
                 Text(headerUpdatedText)
-                    .font(.system(size: 11.2, weight: .medium))
+                    .font(.system(size: 9.8, weight: .medium))
                     .monospacedDigit()
             }
             .foregroundStyle(theme.headerClock)
@@ -424,26 +472,26 @@ struct FlyoutView: View {
                     lineWidth: 0.8
                 )
         )
-        .shadow(color: theme.cursorCardShadow, radius: 10, x: 0, y: 4)
+        .shadow(color: theme.cursorCardShadow, radius: 8, x: 0, y: 3)
     }
 
     private func cursorHeader(_ theme: FlyoutTheme) -> some View {
-        HStack(spacing: 9) {
-            PlatformAppIcon(kind: .cursor, dark: dark, size: 30)
+        HStack(spacing: 8) {
+            PlatformAppIcon(kind: .cursor, dark: dark, size: 26)
 
             Text("Cursor")
-                .font(.system(size: 18.5, weight: .bold))
+                .font(.system(size: 17, weight: .bold))
                 .tracking(-0.3)
                 .foregroundStyle(theme.cursorHeaderTitle)
 
             if let pill = cursorPlanPill {
                 Text(pill)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(theme.cursorPillText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .padding(.horizontal, 9)
-                    .frame(height: 23)
+                    .padding(.horizontal, 8)
+                    .frame(height: 21)
                     .background(theme.cursorPillBg, in: Capsule())
                     .overlay(Capsule().strokeBorder(theme.cursorPillBorder, lineWidth: 0.8))
             }
@@ -455,9 +503,9 @@ struct FlyoutView: View {
                     store.openDashboard()
                 } label: {
                     Image(systemName: "arrow.up.right")
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(theme.cursorAccent)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 23, height: 23)
                         .background(theme.cursorIconButtonBg, in: Circle())
                         .overlay(Circle().strokeBorder(theme.cursorIconButtonBorder, lineWidth: 0.8))
                 }
@@ -492,47 +540,47 @@ struct FlyoutView: View {
     }
 
     private func cursorHero(_ usage: UsageSnapshot, theme: FlyoutTheme) -> some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 1.5) {
                     if usage.isUnlimited {
                         Text("不限量")
-                            .font(.system(size: 28, weight: .bold))
+                            .font(.system(size: 25, weight: .bold))
                             .tracking(-0.7)
                             .foregroundStyle(theme.cursorNumber)
                     } else {
                         Text(FlyoutFormat.bigNumber(usage.remainingPercent))
-                            .font(.system(size: 40, weight: .bold))
-                            .tracking(-1.4)
+                            .font(.system(size: 36, weight: .bold))
+                            .tracking(-1.2)
                             .monospacedDigit()
                             .foregroundStyle(theme.cursorNumber)
                             .lineLimit(1)
                             .minimumScaleFactor(0.68)
                         Text("%")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(theme.cursorLabel)
                     }
                 }
-                .frame(height: 43, alignment: .leading)
+                .frame(height: 39, alignment: .leading)
 
                 Text(usage.isXSubscription ? "本周剩余" : "本期剩余")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 11.3, weight: .medium))
                     .foregroundStyle(theme.cursorLabel)
                     .padding(.top, -2)
 
                 FlyoutBar(
                     fraction: usage.isUnlimited ? 1 : usage.remainingPercent / 100,
                     colors: theme.cursorBarColors,
-                    height: 8,
+                    height: 7,
                     track: theme.cursorTrack
                 )
-                .padding(.top, 6)
+                .padding(.top, 5)
             }
-            .frame(width: 140, alignment: .leading)
+            .frame(width: 124, alignment: .leading)
 
             if !cursorMetrics.isEmpty {
                 let compact = cursorMetrics.count >= 3
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     ForEach(cursorMetrics) { metric in
                         cursorMetricTile(metric, compact: compact, theme: theme)
                     }
@@ -546,35 +594,35 @@ struct FlyoutView: View {
     }
 
     private func cursorMetricTile(_ metric: CursorMetric, compact: Bool, theme: FlyoutTheme) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
-                cursorMetricBadge(metric, size: 15.5, theme: theme)
+            HStack(spacing: 3) {
+                cursorMetricBadge(metric, size: 13.5, theme: theme)
                 Text(metric.title)
-                    .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold))
+                    .font(.system(size: compact ? 9.1 : 10.5, weight: .semibold))
                     .foregroundStyle(theme.cursorMetricTitle)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.68)
+                    .minimumScaleFactor(0.66)
             }
-            .frame(height: 16)
+            .frame(height: 14)
 
             Text(FlyoutFormat.percent(metric.percent))
-                .font(.system(size: compact ? 19.5 : 21.5, weight: .bold))
+                .font(.system(size: compact ? 17.5 : 20, weight: .bold))
                 .tracking(-0.45)
                 .monospacedDigit()
                 .foregroundStyle(theme.cursorMetricValue)
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
-                .padding(.top, 1)
+                .padding(.top, 0.5)
 
             Text("已使用")
-                .font(.system(size: compact ? 9.3 : 10, weight: .medium))
+                .font(.system(size: compact ? 8.6 : 9.2, weight: .medium))
                 .foregroundStyle(theme.cursorMetricSub)
                 .lineLimit(1)
                 .padding(.top, 0)
         }
-        .padding(.horizontal, compact ? 6 : 9)
-        .frame(maxWidth: .infinity, minHeight: 66, maxHeight: 66, alignment: .leading)
+        .padding(.horizontal, compact ? 5.5 : 8)
+        .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56, alignment: .leading)
         .background(theme.cursorMetricBg, in: shape)
         .overlay(shape.strokeBorder(theme.cursorMetricBorder, lineWidth: 0.8))
         .overlay(
@@ -584,7 +632,7 @@ struct FlyoutView: View {
                     lineWidth: 0.7
                 )
         )
-        .shadow(color: theme.cursorTileShadow, radius: 4, x: 0, y: 2)
+        .shadow(color: theme.cursorTileShadow, radius: 3, x: 0, y: 1.5)
     }
 
     private func cursorMetricBadge(_ metric: CursorMetric, size: CGFloat, theme: FlyoutTheme) -> some View {
@@ -614,7 +662,7 @@ struct FlyoutView: View {
     }
 
     private func cursorFacts(_ usage: UsageSnapshot, theme: FlyoutTheme) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             if let primary = FlyoutFormat.cursorPrimaryFact(usage) {
                 cursorFactTile(icon: primary.icon, text: primary.text, theme: theme)
             }
@@ -626,21 +674,21 @@ struct FlyoutView: View {
     }
 
     private func cursorFactTile(icon: String, text: String, theme: FlyoutTheme) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        return HStack(spacing: 7) {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return HStack(spacing: 6) {
             FlyoutFactIcon(systemName: icon, theme: theme)
-                .frame(width: 24, height: 24)
+                .frame(width: 21, height: 21)
 
             Text(text)
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.system(size: 12.8, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(theme.cursorFactText)
                 .lineLimit(1)
-                .minimumScaleFactor(0.66)
+                .minimumScaleFactor(0.62)
 
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: FlyoutLayout.cursorFactsHeight, maxHeight: FlyoutLayout.cursorFactsHeight)
         .background(theme.cursorFactBg, in: shape)
         .overlay(shape.strokeBorder(theme.cursorFactBorder, lineWidth: 0.8))
@@ -648,25 +696,21 @@ struct FlyoutView: View {
 
     private func cursorTrend(_ usage: UsageSnapshot, theme: FlyoutTheme) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 FlyoutTrendIcon(theme: theme)
-                    .frame(width: 20, height: 20)
+                    .frame(width: 18, height: 18)
 
-                Text("近 7 天趋势")
-                    .font(.system(size: 13, weight: .semibold))
+                Text("近 7 天消耗")
+                    .font(.system(size: 12.2, weight: .semibold))
                     .foregroundStyle(theme.cursorTrendTitle)
 
                 Spacer(minLength: 6)
                 estimatePill(usage, theme: theme)
             }
-            .frame(height: 22)
+            .frame(height: 20)
 
-            FlyoutTrendChart(points: store.historyPoints, theme: theme)
-                .frame(height: 60)
-                .padding(.top, 3)
-
-            FlyoutAxisLabels(points: store.historyPoints, theme: theme)
-                .frame(height: 16)
+            FlyoutTrendBars(points: store.historyPoints, theme: theme)
+                .frame(height: 62)
                 .padding(.top, 2)
         }
         .frame(height: FlyoutLayout.cursorTrendHeight, alignment: .top)
@@ -675,17 +719,17 @@ struct FlyoutView: View {
     private func estimatePill(_ usage: UsageSnapshot, theme: FlyoutTheme) -> some View {
         let text = StatusText.formatEstimateCaption(usage)
         let style = estimateStyle(text, theme: theme)
-        return HStack(spacing: 5) {
+        return HStack(spacing: 4) {
             Circle()
                 .fill(style.dot)
-                .frame(width: 4.5, height: 4.5)
+                .frame(width: 4, height: 4)
             Text(text)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: 9.6, weight: .semibold))
                 .lineLimit(1)
         }
         .foregroundStyle(style.text)
-        .padding(.horizontal, 8)
-        .frame(height: 20)
+        .padding(.horizontal, 7)
+        .frame(height: 18)
         .background(style.bg, in: Capsule())
     }
 
@@ -748,26 +792,26 @@ struct FlyoutView: View {
                     lineWidth: 0.8
                 )
         )
-        .shadow(color: theme.doubaoCardShadow, radius: 10, x: 0, y: 4)
+        .shadow(color: theme.doubaoCardShadow, radius: 8, x: 0, y: 3)
     }
 
     private func doubaoHeader(_ theme: FlyoutTheme) -> some View {
-        HStack(spacing: 9) {
-            PlatformAppIcon(kind: .doubao, dark: dark, size: 30)
+        HStack(spacing: 8) {
+            PlatformAppIcon(kind: .doubao, dark: dark, size: 26)
 
             Text("豆包")
-                .font(.system(size: 18.5, weight: .bold))
+                .font(.system(size: 17, weight: .bold))
                 .tracking(-0.3)
                 .foregroundStyle(theme.doubaoTitle)
 
             if let membership = store.config.activeDoubaoAccount?.membershipType, !membership.isEmpty {
                 Text(membership)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(theme.doubaoPillText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .padding(.horizontal, 9)
-                    .frame(height: 23)
+                    .padding(.horizontal, 8)
+                    .frame(height: 21)
                     .background(theme.doubaoPillBg, in: Capsule())
                     .overlay(Capsule().strokeBorder(theme.doubaoPillBorder, lineWidth: 0.8))
             }
@@ -780,16 +824,16 @@ struct FlyoutView: View {
                     store.reloginActiveDoubao()
                 }
                 .buttonStyle(FlyoutPressButtonStyle())
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(theme.doubaoPillText)
-                .padding(.horizontal, 9)
-                .frame(height: 23)
+                .padding(.horizontal, 8)
+                .frame(height: 21)
                 .background(theme.doubaoPillBg, in: Capsule())
                 .overlay(Capsule().strokeBorder(theme.doubaoPillBorder, lineWidth: 0.8))
                 .disabled(store.doubaoLoginBusy)
             } else if let label = store.config.activeDoubaoAccount?.displayLabel, !label.isEmpty {
                 Text(label)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(theme.doubaoAccount)
                     .lineLimit(1)
             }
@@ -800,53 +844,53 @@ struct FlyoutView: View {
     @ViewBuilder
     private func doubaoBody(_ theme: FlyoutTheme) -> some View {
         if let error = store.doubaoError {
-            let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
             Text(error)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(theme.doubaoErrorText)
                 .lineLimit(2)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: FlyoutLayout.doubaoErrorHeight, maxHeight: FlyoutLayout.doubaoErrorHeight, alignment: .leading)
                 .background(theme.doubaoErrorBg, in: shape)
                 .overlay(shape.strokeBorder(theme.doubaoErrorBorder, lineWidth: 0.8))
         } else if let headline = doubaoHeadlineWindow {
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
                 doubaoHeadlineBlock(headline, theme: theme)
                 doubaoDetailArea(headline, theme: theme)
             }
             .frame(height: FlyoutLayout.doubaoBodyHeight(rowCount: doubaoRows.count, hasError: false))
         } else {
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .center, spacing: 0) {
                         Text("—")
-                            .font(.system(size: 40, weight: .bold))
+                            .font(.system(size: 34, weight: .bold))
                             .foregroundStyle(theme.doubaoLabel)
-                            .frame(height: 43, alignment: .leading)
+                            .frame(height: 38, alignment: .leading)
                         Spacer(minLength: 0)
                         FlyoutArtworkImage(image: FlyoutArtwork.mascot)
-                            .frame(width: 44, height: 44)
-                            .offset(y: 3)
+                            .frame(width: 38, height: 38)
+                            .offset(y: 2)
                     }
-                    .frame(height: 46)
+                    .frame(height: 41)
                     Text("剩余额度")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 11.3, weight: .medium))
                         .foregroundStyle(theme.doubaoLabel)
                         .padding(.top, -2)
-                    FlyoutBar(fraction: 0, colors: theme.doubaoBarColors, height: 8, track: theme.doubaoBarTrack)
-                        .padding(.top, 6)
+                    FlyoutBar(fraction: 0, colors: theme.doubaoBarColors, height: 7, track: theme.doubaoBarTrack)
+                        .padding(.top, 5)
                 }
-                .frame(width: 140, alignment: .leading)
+                .frame(width: 124, alignment: .leading)
 
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(theme.doubaoDetailBg)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
                                 .strokeBorder(theme.doubaoDetailBorder, lineWidth: 0.8)
                         )
                     Text("等待刷新…")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(theme.doubaoDetailCaption)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -869,43 +913,43 @@ struct FlyoutView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 1) {
                     if window.unlimited {
                         Text("不限量")
-                            .font(.system(size: 26, weight: .bold))
+                            .font(.system(size: 23, weight: .bold))
                             .tracking(-0.7)
                             .foregroundStyle(theme.doubaoNumber)
                     } else {
                         Text(FlyoutFormat.bigNumber(remaining))
-                            .font(.system(size: 40, weight: .bold))
-                            .tracking(-1.4)
+                            .font(.system(size: 36, weight: .bold))
+                            .tracking(-1.2)
                             .monospacedDigit()
                             .foregroundStyle(theme.doubaoNumber)
                             .lineLimit(1)
                             .minimumScaleFactor(0.62)
                             .layoutPriority(1)
                         Text("%")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(theme.doubaoLabel)
                     }
                 }
-                .frame(height: 43, alignment: .leading)
+                .frame(height: 39, alignment: .leading)
 
                 Spacer(minLength: 0)
 
                 FlyoutArtworkImage(image: FlyoutArtwork.mascot)
-                    .frame(width: 48, height: 48)
-                    .offset(y: 4)
-                    .shadow(color: Color(hex: 0x8A6A3A, alpha: theme.dark ? 0.0 : 0.14), radius: 4, x: 0, y: 2)
+                    .frame(width: 42, height: 42)
+                    .offset(y: 3)
+                    .shadow(color: Color(hex: 0x8A6A3A, alpha: theme.dark ? 0.0 : 0.14), radius: 3.5, x: 0, y: 1.5)
             }
-            .frame(height: 47)
+            .frame(height: 41)
 
             Text("剩余额度")
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 11.3, weight: .medium))
                 .foregroundStyle(theme.doubaoLabel)
                 .padding(.top, -2)
 
-            FlyoutBar(fraction: remaining / 100, colors: theme.doubaoBarColors, height: 8, track: theme.doubaoBarTrack)
-                .padding(.top, 6)
+            FlyoutBar(fraction: remaining / 100, colors: theme.doubaoBarColors, height: 7, track: theme.doubaoBarTrack)
+                .padding(.top, 5)
         }
-        .frame(width: 140, alignment: .leading)
+        .frame(width: 124, alignment: .leading)
     }
 
     @ViewBuilder
@@ -920,109 +964,109 @@ struct FlyoutView: View {
 
     private func doubaoDetailTile(_ window: UsageWindow, theme: FlyoutTheme) -> some View {
         let remaining = window.unlimited ? 100 : max(0, min(100, 100 - window.usedPercent))
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Text(doubaoWindowLabel(window))
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11.2, weight: .semibold))
                     .foregroundStyle(theme.doubaoDetailLabel)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-                Spacer(minLength: 4)
+                    .minimumScaleFactor(0.68)
+                Spacer(minLength: 3)
                 let caption = doubaoWindowCaption(window)
                 if !caption.isEmpty {
                     Text(caption)
-                        .font(.system(size: 9.8, weight: .medium))
+                        .font(.system(size: 9.0, weight: .medium))
                         .foregroundStyle(theme.doubaoDetailCaption)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.76)
                 }
             }
-            .frame(height: 17)
+            .frame(height: 15)
 
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(doubaoBigValueText(window))
-                    .font(.system(size: 23, weight: .bold))
-                    .tracking(-0.4)
+                    .font(.system(size: 20.5, weight: .bold))
+                    .tracking(-0.35)
                     .monospacedDigit()
                     .foregroundStyle(theme.doubaoDetailValue)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 if !window.unlimited {
                     Text("剩余")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(theme.doubaoDetailCaption)
                 }
                 Spacer(minLength: 2)
                 Text(doubaoUsedText(window))
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 9.5, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(theme.doubaoDetailSub)
                     .lineLimit(1)
             }
-            .padding(.top, 2)
+            .padding(.top, 1)
 
-            Spacer(minLength: 3)
+            Spacer(minLength: 2)
 
-            FlyoutBar(fraction: remaining / 100, colors: theme.doubaoBarColors, height: 6, track: theme.doubaoBarTrack)
+            FlyoutBar(fraction: remaining / 100, colors: theme.doubaoBarColors, height: 5, track: theme.doubaoBarTrack)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.doubaoDetailBg, in: shape)
         .overlay(shape.strokeBorder(theme.doubaoDetailBorder, lineWidth: 0.8))
-        .overlay(alignment: .topTrailing) {
+        .overlay(alignment: .bottomTrailing) {
             FlyoutSparkle()
-                .fill(theme.sparkleGold.opacity(theme.dark ? 0.5 : 0.65))
-                .frame(width: 7, height: 7)
-                .offset(x: -6, y: 6)
+                .fill(theme.sparkleGold.opacity(theme.dark ? 0.45 : 0.6))
+                .frame(width: 5, height: 5)
+                .offset(x: -6, y: -4)
         }
-        .shadow(color: theme.doubaoDetailShadow, radius: 4, x: 0, y: 2)
+        .shadow(color: theme.doubaoDetailShadow, radius: 3, x: 0, y: 1.5)
     }
 
     private func doubaoDetailRowsPanel(_ rows: [UsageWindow], theme: FlyoutTheme) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         return VStack(spacing: FlyoutLayout.doubaoDetailGap) {
             ForEach(rows, id: \.key) { window in
                 doubaoDetailRow(window, theme: theme)
             }
         }
-        .padding(.horizontal, 11)
+        .padding(.horizontal, 9)
         .padding(.vertical, FlyoutLayout.doubaoDetailPanelPad)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .background(theme.doubaoDetailBg, in: shape)
         .overlay(shape.strokeBorder(theme.doubaoDetailBorder, lineWidth: 0.8))
-        .shadow(color: theme.doubaoDetailShadow, radius: 5, x: 0, y: 2)
+        .shadow(color: theme.doubaoDetailShadow, radius: 3, x: 0, y: 1.5)
     }
 
     private func doubaoDetailRow(_ window: UsageWindow, theme: FlyoutTheme) -> some View {
         let remaining = window.unlimited ? 100 : max(0, min(100, 100 - window.usedPercent))
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
                 Circle()
                     .fill(theme.doubaoAccent)
-                    .frame(width: 5, height: 5)
+                    .frame(width: 4, height: 4)
                 Text(doubaoRowLabel(window))
-                    .font(.system(size: 10.8, weight: .semibold))
+                    .font(.system(size: 10.0, weight: .semibold))
                     .foregroundStyle(theme.doubaoDetailLabel)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.82)
                 let caption = doubaoRowCaption(window)
                 if !caption.isEmpty {
                     Text(caption)
-                        .font(.system(size: 9.8, weight: .medium))
+                        .font(.system(size: 8.8, weight: .medium))
                         .foregroundStyle(theme.doubaoDetailCaption)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .minimumScaleFactor(0.82)
                 }
                 Spacer(minLength: 4)
                 Text(doubaoRemainingText(window))
-                    .font(.system(size: 10.8, weight: .bold))
+                    .font(.system(size: 10.0, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(theme.doubaoDetailValue)
                     .lineLimit(1)
             }
-            FlyoutBar(fraction: remaining / 100, colors: theme.doubaoBarColors, height: 4, track: theme.doubaoBarTrack)
+            FlyoutBar(fraction: remaining / 100, colors: theme.doubaoBarColors, height: 3.5, track: theme.doubaoBarTrack)
         }
         .frame(height: FlyoutLayout.doubaoDetailRowHeight, alignment: .center)
     }
@@ -1094,7 +1138,7 @@ struct FlyoutView: View {
     // MARK: - 底部操作
 
     private func toolBar(_ theme: FlyoutTheme) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             toolButton("复制", "doc.on.doc", theme: theme) { store.copySummary() }
             toolButton("刷新", "arrow.clockwise", theme: theme) { store.requestRefresh() }
             toolButton("明细", "list.bullet.rectangle", theme: theme) {
@@ -1110,14 +1154,14 @@ struct FlyoutView: View {
     }
 
     private func toolButton(_ title: String, _ systemImage: String, theme: FlyoutTheme, action: @escaping () -> Void) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return Button(action: action) {
-            HStack(spacing: 5.5) {
+            HStack(spacing: 4.5) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 11.2, weight: .semibold))
                     .foregroundStyle(theme.toolbarIcon)
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 11.2, weight: .semibold))
                     .foregroundStyle(theme.toolbarText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -1126,7 +1170,7 @@ struct FlyoutView: View {
             .frame(height: FlyoutLayout.toolbarHeight)
             .background(theme.toolbarBg, in: shape)
             .overlay(shape.strokeBorder(theme.toolbarBorder, lineWidth: 0.8))
-            .shadow(color: theme.toolbarShadow, radius: 4, x: 0, y: 2)
+            .shadow(color: theme.toolbarShadow, radius: 3, x: 0, y: 1.5)
         }
         .buttonStyle(FlyoutPressButtonStyle())
         .help(title)
@@ -1349,15 +1393,15 @@ private struct FlyoutBrandMark: View {
                             endPoint: .bottom
                         )
                     )
-                    .frame(width: 8.0, height: 15.2)
-                    .offset(y: -5.6)
+                    .frame(width: 6.8, height: 12.8)
+                    .offset(y: -4.7)
                     .rotationEffect(.degrees(Double(index) * 60 + 30))
             }
             Circle()
                 .fill(Color(hex: 0xF7F3E8, alpha: theme.dark ? 0.85 : 0.95))
-                .frame(width: 3.4, height: 3.4)
+                .frame(width: 2.9, height: 2.9)
         }
-        .frame(width: 26, height: 26)
+        .frame(width: 22, height: 22)
     }
 }
 
@@ -1394,28 +1438,23 @@ private struct FlyoutTrendIcon: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                 .fill(theme.cursorTrendIconBg)
             GeometryReader { geo in
-                let w = geo.size.width
                 let h = geo.size.height
-                ZStack {
-                    Path { path in
-                        path.move(to: CGPoint(x: w * 0.20, y: h * 0.68))
-                        path.addLine(to: CGPoint(x: w * 0.42, y: h * 0.44))
-                        path.addLine(to: CGPoint(x: w * 0.58, y: h * 0.56))
-                        path.addLine(to: CGPoint(x: w * 0.82, y: h * 0.27))
+                HStack(alignment: .bottom, spacing: 1.4) {
+                    ForEach([0.34, 0.54, 0.74, 0.96], id: \.self) { ratio in
+                        Capsule()
+                            .fill(theme.trendLine.opacity(ratio > 0.9 ? 0.95 : 0.72))
+                            .frame(width: 2.4, height: h * ratio)
                     }
-                    .stroke(theme.trendLine, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                    Circle()
-                        .fill(theme.trendLine)
-                        .frame(width: 3.2, height: 3.2)
-                        .position(x: w * 0.82, y: h * 0.27)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
+            .padding(3.4)
         }
         .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                 .strokeBorder(Color.white.opacity(theme.dark ? 0.06 : 0.45), lineWidth: 0.6)
         )
     }
@@ -1708,152 +1747,92 @@ private struct FlyoutBar: View {
     }
 }
 
-private struct FlyoutTrendChart: View {
+private struct FlyoutTrendBars: View {
     let points: [HistoryPoint]
     let theme: FlyoutTheme
 
-    var body: some View {
-        GeometryReader { geo in
-            let width = geo.size.width
-            let height = geo.size.height
-            let insetX: CGFloat = 4
-            let insetY: CGFloat = 4
-            let plotWidth = max(1, width - insetX * 2)
-            let plotHeight = max(1, height - insetY * 2)
-            let plot = SparklineGeometry.layout(
-                points,
-                width: Double(plotWidth),
-                height: Double(plotHeight),
-                nowTs: Date().timeIntervalSince1970
-            )
+    private let labelHeight: CGFloat = 10
+    private let barHeight: CGFloat = 36
+    private let barWidth: CGFloat = 17
 
+    var body: some View {
+        let bars = FlyoutFormat.trendBars(points)
+        let maxUsed = bars.map(\.used).max() ?? 0
+        let hasData = points.count >= 2
+        let hasUsage = hasData && maxUsed > 0.05
+
+        VStack(spacing: 0) {
             ZStack {
-                gridLine(at: insetY + plotHeight * 0.25, width: width, insetX: insetX)
-                gridLine(at: insetY + plotHeight * 0.50, width: width, insetX: insetX)
-                gridLine(at: insetY + plotHeight * 0.75, width: width, insetX: insetX)
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(bars) { bar in
+                        VStack(spacing: 1.5) {
+                            Text(hasUsage ? FlyoutFormat.barValueText(bar.used) : " ")
+                                .font(.system(size: 8.2, weight: bar.isToday ? .bold : .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(bar.isToday ? theme.trendLine : theme.trendAxis)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .frame(height: labelHeight, alignment: .bottom)
 
-                if plot.points.count >= 2 {
-                    let mapped = plot.points.map { CGPoint(x: $0.x + insetX, y: $0.y + insetY) }
-
-                    smoothAreaPath(mapped, floorY: height - 1)
-                        .fill(areaFill())
-
-                    smoothLinePath(mapped)
-                        .stroke(
-                            theme.trendLine,
-                            style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
-                        )
-
-                    if mapped.count <= 12 {
-                        ForEach(Array(mapped.enumerated()), id: \.offset) { index, point in
-                            if index < mapped.count - 1 {
-                                Circle()
-                                    .fill(theme.trendDotCore)
-                                    .frame(width: 5.4, height: 5.4)
-                                    .overlay(Circle().stroke(theme.trendLine, lineWidth: 1.8))
-                                    .position(point)
+                            ZStack(alignment: .bottom) {
+                                Capsule()
+                                    .fill(theme.trendLine.opacity(theme.dark ? 0.11 : 0.09))
+                                    .frame(width: barWidth, height: barHeight)
+                                if hasUsage, bar.used > 0.02 {
+                                    Capsule()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [
+                                                    theme.trendLine.opacity(theme.dark ? 0.98 : 0.94),
+                                                    theme.trendLine.opacity(theme.dark ? 0.62 : 0.56)
+                                                ],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                        )
+                                        .frame(
+                                            width: barWidth,
+                                            height: max(4, barHeight * CGFloat(bar.used / maxUsed))
+                                        )
+                                        .shadow(
+                                            color: theme.trendLine.opacity(theme.dark ? 0.22 : 0.16),
+                                            radius: 2.5,
+                                            x: 0,
+                                            y: 1
+                                        )
+                                }
                             }
+                            .frame(height: barHeight, alignment: .bottom)
                         }
+                        .frame(maxWidth: .infinity)
                     }
+                }
 
-                    if let last = mapped.last {
-                        Circle()
-                            .fill(theme.trendLine)
-                            .frame(width: 8.4, height: 8.4)
-                            .overlay(Circle().stroke(theme.trendDotCore, lineWidth: 2))
-                            .shadow(color: theme.trendLine.opacity(theme.dark ? 0.25 : 0.18), radius: 3, x: 0, y: 1)
-                            .position(last)
-                    }
-                } else {
-                    Text(SparklineCopy.emptyHint)
-                        .font(.system(size: 11, weight: .medium))
+                if !hasUsage {
+                    Text(points.count >= 2 ? "近 7 天暂无消耗" : "刷新几次后显示每日消耗")
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(theme.trendAxis)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(theme.cursorFactBg.opacity(0.9), in: Capsule())
+                        .offset(y: 4)
                 }
             }
-        }
-    }
+            .frame(height: labelHeight + 1.5 + barHeight)
 
-    private func gridLine(at y: CGFloat, width: CGFloat, insetX: CGFloat) -> some View {
-        Path { path in
-            path.move(to: CGPoint(x: insetX, y: y))
-            path.addLine(to: CGPoint(x: width - insetX, y: y))
-        }
-        .stroke(theme.trendGrid, style: StrokeStyle(lineWidth: 0.7, dash: [3, 4]))
-    }
-
-    private func smoothLinePath(_ points: [CGPoint]) -> Path {
-        var path = Path()
-        guard let first = points.first else { return path }
-        path.move(to: first)
-        guard points.count > 1 else { return path }
-        for index in 0..<(points.count - 1) {
-            let p0 = points[max(index - 1, 0)]
-            let p1 = points[index]
-            let p2 = points[index + 1]
-            let p3 = points[min(index + 2, points.count - 1)]
-            let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6)
-            let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
-            path.addCurve(to: p2, control1: c1, control2: c2)
-        }
-        return path
-    }
-
-    private func smoothAreaPath(_ points: [CGPoint], floorY: CGFloat) -> Path {
-        var path = smoothLinePath(points)
-        guard let first = points.first, let last = points.last else { return path }
-        path.addLine(to: CGPoint(x: last.x, y: floorY))
-        path.addLine(to: CGPoint(x: first.x, y: floorY))
-        path.closeSubpath()
-        return path
-    }
-
-    private func areaFill() -> LinearGradient {
-        LinearGradient(
-            colors: [
-                theme.trendLine.opacity(theme.dark ? 0.36 : 0.34),
-                theme.trendLine.opacity(theme.dark ? 0.05 : 0.035),
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-    }
-}
-
-private struct FlyoutAxisLabels: View {
-    let points: [HistoryPoint]
-    let theme: FlyoutTheme
-
-    var body: some View {
-        let labels = FlyoutFormat.axisLabels(points)
-        Group {
-            if labels.isEmpty {
-                Text("近 7 天")
-                    .font(.system(size: 10.3, weight: .medium))
-                    .foregroundStyle(theme.trendAxis)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else if labels.count == 1 {
-                Text(labels[0])
-                    .font(.system(size: 10.3, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(theme.trendAxis)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                HStack(spacing: 0) {
-                    ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
-                        Text(label)
-                            .font(.system(size: 10.3, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(theme.trendAxis)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .frame(
-                                maxWidth: .infinity,
-                                alignment: index == 0 ? .leading : (index == labels.count - 1 ? .trailing : .center)
-                            )
-                    }
+            HStack(spacing: 0) {
+                ForEach(bars) { bar in
+                    Text(bar.label)
+                        .font(.system(size: 9.0, weight: bar.isToday ? .semibold : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(bar.isToday ? theme.cursorTrendTitle.opacity(0.82) : theme.trendAxis)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
                 }
             }
+            .frame(height: 12)
+            .padding(.top, 2.5)
         }
     }
 }
