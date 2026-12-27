@@ -548,6 +548,28 @@ public static class AppUpdate
             || name.Equals(LegacyMacAppName, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// 发版时间戳形如 `2026.12.27.0956`，包含日期和时分；
+    /// 不能按 semver 截成 `2026.12.27` 比较，否则同一天内的旧构建会被误判为更新。
+    public static int? CompareBuildTimestamps(string? left, string? right)
+    {
+        var a = (left ?? "").Trim();
+        var b = (right ?? "").Trim();
+        if (!IsBuildTimestamp(a) || !IsBuildTimestamp(b)) return null;
+        return string.CompareOrdinal(a, b) switch { < 0 => -1, > 0 => 1, _ => 0 };
+    }
+
+    public static bool IsBuildTimestamp(string? raw)
+    {
+        var parts = (raw ?? "").Trim().Split('.');
+        if (parts.Length != 4) return false;
+        int[] widths = { 4, 2, 2, 4 };
+        for (var i = 0; i < 4; i++)
+        {
+            if (parts[i].Length != widths[i] || !parts[i].All(char.IsDigit)) return false;
+        }
+        return true;
+    }
+
     public static UpdateDecision Evaluate(
         AppRelease release,
         string assetName,
@@ -564,17 +586,29 @@ public static class AppUpdate
         if (asset.Size > MaxBytesForAsset(asset.Name))
             return new UpdateDecision { Message = "安装包过大，已取消更新" };
 
-        var remoteVersion = NormalizeProductVersion(release.Version);
-        if (remoteVersion.Length == 0)
-            remoteVersion = ProductVersionFromRelease(release.Tag, release.Body);
-        var localVersion = NormalizeProductVersion(currentVersion ?? ProductVersion);
-        if (remoteVersion.Length > 0 && localVersion.Length > 0)
+        var localRaw = (currentVersion ?? ProductVersion).Trim();
+        var stampCmp = CompareBuildTimestamps(release.Version, localRaw);
+        if (stampCmp.HasValue)
         {
-            var cmp = CompareProductVersions(remoteVersion, localVersion);
-            if (cmp < 0)
+            if (stampCmp.Value < 0)
                 return new UpdateDecision { UpToDate = true, Message = "已是最新版本", Release = release, Asset = asset };
-            if (cmp > 0)
+            if (stampCmp.Value > 0)
                 return Available(release, asset);
+        }
+        else
+        {
+            var remoteVersion = NormalizeProductVersion(release.Version);
+            if (remoteVersion.Length == 0)
+                remoteVersion = ProductVersionFromRelease(release.Tag, release.Body);
+            var localVersion = NormalizeProductVersion(localRaw);
+            if (remoteVersion.Length > 0 && localVersion.Length > 0)
+            {
+                var cmp = CompareProductVersions(remoteVersion, localVersion);
+                if (cmp < 0)
+                    return new UpdateDecision { UpToDate = true, Message = "已是最新版本", Release = release, Asset = asset };
+                if (cmp > 0)
+                    return Available(release, asset);
+            }
         }
 
         var localSha = NormalizeSha(currentSha);

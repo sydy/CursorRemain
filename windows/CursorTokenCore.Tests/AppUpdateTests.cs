@@ -252,6 +252,47 @@ public class AppUpdateTests
     }
 
     [Fact]
+    public void SameDayBuildTimestampDoesNotDowngrade()
+    {
+        var asset = new AppReleaseAsset
+        {
+            Id = 27233965,
+            Name = AppUpdate.MacosAssetName,
+            Url = AppUpdate.AssetDownloadUrl(AppUpdate.MacosAssetName),
+            Size = 3_000_000,
+        };
+        var older = new AppRelease
+        {
+            Tag = "v2.2.8",
+            Version = "2026.12.27.0324",
+            CommitSha = "9e793e83baf5340520e7ef2e4ff83a9bdf06d054",
+            Assets = [asset],
+        };
+        var olderDecision = AppUpdate.Evaluate(
+            older,
+            AppUpdate.MacosAssetName,
+            "110625b903106d9f267b946e796e639a78ef469f",
+            currentVersion: "2026.12.27.0956");
+        Assert.True(olderDecision.UpToDate);
+        Assert.False(olderDecision.Available);
+
+        var newer = new AppRelease
+        {
+            Tag = "v2.2.9",
+            Version = "2026.12.27.1020",
+            CommitSha = "2222222222222222222222222222222222222222",
+            Assets = [asset],
+        };
+        var newerDecision = AppUpdate.Evaluate(
+            newer,
+            AppUpdate.MacosAssetName,
+            "110625b903106d9f267b946e796e639a78ef469f",
+            currentVersion: "2026.12.27.0956");
+        Assert.True(newerDecision.Available);
+        Assert.False(newerDecision.UpToDate);
+    }
+
+    [Fact]
     public void IgnoresLegacyZipWhenCurrentAssetMissing()
     {
         var release = new AppRelease

@@ -508,18 +508,28 @@ public enum AppUpdate {
         if asset.size > maxBytesForAsset(asset.name) {
             return UpdateDecision(message: "安装包过大，已取消更新")
         }
-        var remoteVersion = normalizeProductVersion(release.version)
-        if remoteVersion.isEmpty {
-            remoteVersion = productVersionFromRelease(release.tag, body: release.body)
-        }
-        let localVersion = normalizeProductVersion(currentVersion ?? productVersion)
-        if !remoteVersion.isEmpty, !localVersion.isEmpty {
-            let cmp = compareProductVersions(remoteVersion, localVersion)
+        let localRaw = (currentVersion ?? productVersion).trimmingCharacters(in: .whitespaces)
+        if let cmp = compareBuildTimestamps(release.version, localRaw) {
             if cmp < 0 {
                 return UpdateDecision(upToDate: true, message: "已是最新版本", release: release, asset: asset)
             }
             if cmp > 0 {
                 return available(release, asset)
+            }
+        } else {
+            var remoteVersion = normalizeProductVersion(release.version)
+            if remoteVersion.isEmpty {
+                remoteVersion = productVersionFromRelease(release.tag, body: release.body)
+            }
+            let localVersion = normalizeProductVersion(localRaw)
+            if !remoteVersion.isEmpty, !localVersion.isEmpty {
+                let cmp = compareProductVersions(remoteVersion, localVersion)
+                if cmp < 0 {
+                    return UpdateDecision(upToDate: true, message: "已是最新版本", release: release, asset: asset)
+                }
+                if cmp > 0 {
+                    return available(release, asset)
+                }
             }
         }
         var localSha = normalizeSha(currentSha)
@@ -615,6 +625,26 @@ public enum AppUpdate {
         if value.isEmpty { return latestTag }
         if value.count > 7 { value = String(value.prefix(7)) }
         return value
+    }
+
+    /// 发版时间戳形如 `2026.12.27.0956`，包含日期和时分；
+    /// 不能按 semver 截成 `2026.12.27` 比较，否则同一天内的旧构建会被误判为更新。
+    public static func compareBuildTimestamps(_ left: String, _ right: String) -> Int? {
+        let a = left.trimmingCharacters(in: .whitespaces)
+        let b = right.trimmingCharacters(in: .whitespaces)
+        guard isBuildTimestamp(a), isBuildTimestamp(b) else { return nil }
+        if a == b { return 0 }
+        return a < b ? -1 : 1
+    }
+
+    public static func isBuildTimestamp(_ raw: String) -> Bool {
+        let parts = raw.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        let widths = [4, 2, 2, 4]
+        for (part, width) in zip(parts, widths) {
+            guard part.count == width, part.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+        }
+        return true
     }
 
     public static func shouldAutoCheck(lastCheckAt: String, now: Date = Date(), manual: Bool) -> Bool {

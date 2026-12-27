@@ -178,6 +178,44 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(decision.asset?.id, 9)
     }
 
+    func testSameDayBuildTimestampDoesNotDowngrade() {
+        let asset = AppReleaseAsset(
+            id: 27233965,
+            name: AppUpdate.macosAssetName,
+            url: AppUpdate.assetDownloadURL(AppUpdate.macosAssetName),
+            size: 3_000_000
+        )
+        let older = AppRelease(
+            tag: "v2.2.8",
+            version: "2026.12.27.0324",
+            commitSha: "9e793e83baf5340520e7ef2e4ff83a9bdf06d054",
+            assets: [asset]
+        )
+        let olderDecision = AppUpdate.evaluate(
+            release: older,
+            assetName: AppUpdate.macosAssetName,
+            currentSha: "110625b903106d9f267b946e796e639a78ef469f",
+            currentVersion: "2026.12.27.0956"
+        )
+        XCTAssertTrue(olderDecision.upToDate)
+        XCTAssertFalse(olderDecision.available)
+
+        let newer = AppRelease(
+            tag: "v2.2.9",
+            version: "2026.12.27.1020",
+            commitSha: "2222222222222222222222222222222222222222",
+            assets: [asset]
+        )
+        let newerDecision = AppUpdate.evaluate(
+            release: newer,
+            assetName: AppUpdate.macosAssetName,
+            currentSha: "110625b903106d9f267b946e796e639a78ef469f",
+            currentVersion: "2026.12.27.0956"
+        )
+        XCTAssertTrue(newerDecision.available)
+        XCTAssertFalse(newerDecision.upToDate)
+    }
+
     func testIgnoresLegacyZipWhenCurrentAssetMissing() {
         let release = AppRelease(
             tag: "latest",
