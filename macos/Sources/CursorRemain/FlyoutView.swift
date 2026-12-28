@@ -264,7 +264,7 @@ private struct FlyoutTheme {
     var cursorCardBg: Color { dark ? Color(hex: 0x111C2D) : Color.white }
     var cursorCardGlow: Color { dark ? Color(hex: 0x4380FF, alpha: 0.13) : Color(hex: 0x3B82F6, alpha: 0.06) }
     var cursorBorder: Color { dark ? Color.white.opacity(0.085) : Color(hex: 0x94A3B8, alpha: 0.18) }
-    var cursorCardShadow: Color { dark ? Color.black.opacity(0.24) : Color(hex: 0x254480, alpha: 0.11) }
+    var cursorCardShadow: Color { dark ? Color.black.opacity(0.24) : Color(hex: 0x0F172A, alpha: 0.10) }
     var cursorHeaderTitle: Color { dark ? Color(hex: 0xF3F7FF) : Color(hex: 0x0F172A) }
     var cursorNumber: Color { dark ? Color(hex: 0xF4F8FF) : Color(hex: 0x0F172A) }
     var cursorLabel: Color { dark ? Color(hex: 0x8FA3BF) : Color(hex: 0x74849A) }
@@ -326,7 +326,7 @@ private struct FlyoutTheme {
     var doubaoCardBg: Color { dark ? Color(hex: 0x1A1B24) : Color.white }
     var doubaoCardGlow: Color { dark ? Color(hex: 0xF5B45A, alpha: 0.11) : Color(hex: 0xFBBF24, alpha: 0.09) }
     var doubaoBorder: Color { dark ? Color.white.opacity(0.08) : Color(hex: 0xB48C5A, alpha: 0.16) }
-    var doubaoCardShadow: Color { dark ? Color.black.opacity(0.28) : Color(hex: 0x785628, alpha: 0.10) }
+    var doubaoCardShadow: Color { dark ? Color.black.opacity(0.28) : Color(hex: 0x0F172A, alpha: 0.10) }
     var doubaoSwirlOpacity: Double { dark ? 0.16 : 0.10 }
     var doubaoTitle: Color { dark ? Color(hex: 0xF3F7FF) : Color(hex: 0x0F172A) }
     var doubaoNumber: Color { dark ? Color(hex: 0xFFE2B4) : Color(hex: 0x8F4F12) }
