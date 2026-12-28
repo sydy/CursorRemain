@@ -2308,8 +2308,8 @@
   function renderKpiCells(container, cells) {
     if (!container) return;
     container.innerHTML = cells
-      .map(([label, value, sub]) => (
-        `<div class="kpi"><div class="kpi-label">${escapeHtml(label)}</div>` +
+      .map(([label, value, sub, title]) => (
+        `<div class="kpi"${title ? ` title="${escapeHtml(title)}"` : ""}><div class="kpi-label">${escapeHtml(label)}</div>` +
         `<div class="kpi-value">${escapeHtml(value)}</div>` +
         (sub ? `<div class="kpi-sub">${escapeHtml(sub)}</div>` : "") +
         "</div>"
@@ -3561,6 +3561,61 @@
     return `≈ Token 为按模型额度消耗倍率反推的参考估算，不是真实 Token 用量：1x 基准 = ${baseRate} Token/积分（对应 ${coeff} AFP/万 Token），各模型按菜单倍率折算（如 DeepSeek V4.1 Flash 0.01x ≈ 400,000 Token/积分、Kimi K3.1 Pro 高速 1.44x ≈ 2,778 Token/积分）；仅对话计入，取优惠前原价积分（含免费/折扣抵扣），图片、视频及未匹配倍率的模型不计入。`;
   }
 
+  /* 豆包剩余积分：按桌面端最近一次同步的额度余量百分比 × 9,000 积分套餐估算（与额度总览口径一致） */
+  function doubaoRemainingSummary() {
+    const quotaAccounts = state.snap && Array.isArray(state.snap.doubao_accounts)
+      ? state.snap.doubao_accounts.filter((acc) => acc && acc.id)
+      : [];
+    const selected = state.doubaoFilters && state.doubaoFilters.account;
+    let scope = quotaAccounts;
+    if (selected && selected !== "all") {
+      scope = quotaAccounts.filter((acc) => String(acc.id) === String(selected));
+    } else {
+      // 「全部账号」优先按明细页里有使用记录的账号统计，避免把已失效的旧账号额度也算进去
+      const usageIds = new Set((state.doubaoAccounts || []).map((acc) => String(acc.id)));
+      const linked = quotaAccounts.filter((acc) => usageIds.has(String(acc.id)));
+      if (linked.length) scope = linked;
+    }
+    const planPoints = Number(R.DOUBAO_TOKEN_ESTIMATE.planPoints) || 0;
+    let points = 0;
+    let counted = 0;
+    let errorCount = 0;
+    const details = [];
+    for (const acc of scope) {
+      const hasError = Boolean(String(acc.last_error || "").trim());
+      if (hasError) errorCount += 1;
+      const raw = acc.last_remaining;
+      const pct = Number(raw);
+      if (raw === null || raw === undefined || raw === "" || !Number.isFinite(pct)) continue;
+      const clamped = Math.min(100, Math.max(0, pct));
+      const est = Math.max(0, Math.round(planPoints * clamped / 100));
+      points += est;
+      counted += 1;
+      const ms = R.parseIsoMs(acc.usage_updated_at) || 0;
+      details.push({ label: String(acc.label || ""), pct: clamped, est, hasError, ms });
+    }
+    return { scopeCount: scope.length, counted, errorCount, points, planPoints, details };
+  }
+
+  function doubaoRemainingKpiCell() {
+    const summary = doubaoRemainingSummary();
+    if (!summary.counted) {
+      const sub = summary.errorCount > 0 ? "额度刷新异常，请在桌面端重新登录豆包" : "暂未同步豆包额度";
+      return ["剩余积分", "—", sub];
+    }
+    const parts = [];
+    if (summary.counted > 1) parts.push(`${summary.counted} 个账号合计`);
+    parts.push(`按 ${R.formatPoints(summary.planPoints)} 积分套餐估算`);
+    if (summary.errorCount > 0) parts.push(`${summary.errorCount} 个账号刷新异常`);
+    const detailLines = summary.details.map((item) => {
+      const name = item.label ? `${item.label} ` : "";
+      const time = item.ms ? `，${R.formatTime(item.ms)} 更新` : "";
+      return `${name}余量 ${item.pct}% ≈ ${R.formatPoints(item.est)} 积分${time}${item.hasError ? "（额度刷新异常）" : ""}`;
+    });
+    detailLines.push(`按最近一次额度余量百分比 × ${R.formatPoints(summary.planPoints)} 积分套餐估算，仅供参考`);
+    return ["剩余积分", R.formatPoints(summary.points), parts.join(" · "), detailLines.join("；")];
+  }
+
   function doubaoRecordListPoints(rec) {
     if (rec && rec.list_points !== undefined && rec.list_points !== null && Number.isFinite(Number(rec.list_points))) {
       return Number(rec.list_points) || 0;
@@ -3718,6 +3773,7 @@
     const est = report.tokenEstimate || R.DOUBAO_TOKEN_ESTIMATE;
     const cells = [
       ["消耗积分", R.formatPoints(report.totalPoints), `${paidCount} 次计费`],
+      doubaoRemainingKpiCell(),
       ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), "仅对话 · 按模型倍率估算"],
       ["节省积分", R.formatPoints(report.savedPoints), `免费 ${Number(report.freeCount) || 0} 次`],
       ["对话", Number(counts.chat || 0).toLocaleString("en-US"), ""],
@@ -3847,6 +3903,7 @@
     const est = report.tokenEstimate || R.DOUBAO_TOKEN_ESTIMATE;
     const cells = [
       ["消耗积分", R.formatPoints(report.totalPoints), `${paidCount} 次计费`],
+      doubaoRemainingKpiCell(),
       ["≈ Token 用量（估）", R.formatTokenCount(report.estimatedTokens), "仅对话 · 按模型倍率估算"],
       ["节省积分", R.formatPoints(report.savedPoints), `免费 ${report.freeCount} 次`],
       ["对话", counts.chat.toLocaleString("en-US"), ""],
