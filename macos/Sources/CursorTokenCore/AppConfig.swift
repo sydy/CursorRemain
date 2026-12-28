@@ -6,8 +6,8 @@ import Darwin
 public enum AppPaths {
     public static let appSupportName = "CursorRemain"
     public static let legacyAppSupportName = "CursorTokenTray"
-    public static let displayName = "Cursor 余量"
-    public static let settingsTitle = "余量设置"
+    public static let displayName = "余量计 Remain"
+    public static let settingsTitle = "余量计设置"
     public static let launchLabel = "com.harker.cursortokentray"
 
     public static func supportDirectory(home: URL? = nil, name: String) -> URL {

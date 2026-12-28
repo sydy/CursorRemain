@@ -3,7 +3,7 @@ import Combine
 import CursorTokenCore
 import SwiftUI
 
-/// 「云白极简」余量看板弹窗的尺寸与高度计算（方案 A，与 Windows 端对齐）。
+/// 「云白极简」余量计 Remain 弹窗的尺寸与高度计算（方案 A，与 Windows 端对齐）。
 /// 视图内部每个区块都使用固定高度，窗口控制器据此同步 NSPanel 尺寸。
 enum FlyoutLayout {
     static let width: CGFloat = 420
@@ -420,7 +420,7 @@ struct FlyoutView: View {
             FlyoutBrandMark(theme: theme)
                 .frame(width: 26, height: 26)
             VStack(alignment: .leading, spacing: 0.5) {
-                Text("余量看板")
+                Text("余量计 Remain")
                     .font(.system(size: 16.6, weight: .bold))
                     .tracking(-0.3)
                     .foregroundStyle(theme.headerTitle)

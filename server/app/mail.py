@@ -11,16 +11,16 @@ def send_code(email: str, code: str, purpose: str) -> None:
     if not settings.SMTP_HOST or not settings.SMTP_FROM:
         raise RuntimeError("邮件服务尚未配置")
     subject, action = (
-        ("CursorRemain 邮箱验证", "完成邮箱验证")
+        ("余量计 Remain 邮箱验证", "完成邮箱验证")
         if purpose == "verify"
-        else ("CursorRemain 密码重置", "重置云同步登录密码")
+        else ("余量计 Remain 密码重置", "重置云同步登录密码")
     )
     message = EmailMessage()
     message["Subject"] = subject
     message["From"] = settings.SMTP_FROM
     message["To"] = email
     message.set_content(
-        f"你的 CursorRemain 验证码是：{code}\n\n"
+        f"你的余量计 Remain 验证码是：{code}\n\n"
         f"请在 {settings.VERIFY_CODE_MINUTES} 分钟内输入此验证码以{action}。"
         "如果这不是你发起的操作，请忽略此邮件。"
     )

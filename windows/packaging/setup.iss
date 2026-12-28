@@ -1,4 +1,4 @@
-; Cursor 余量 Windows 安装程序（用户目录，无需管理员）。
+; 余量计 Remain Windows 安装程序（用户目录，无需管理员）。
 ; 本地 / CI：ISCC.exe /DAppPublishDir=... /DRepoRoot=... /DOutputDir=...
 
 #ifndef RepoRoot
@@ -11,7 +11,7 @@
   #define OutputDir RepoRoot
 #endif
 #ifndef AppVersion
-  #define AppVersion "2.2.7"
+  #define AppVersion "2.4.0"
 #endif
 #ifdef SourceRevisionId
   #define AppVersionText AppVersion + " (" + Copy(SourceRevisionId, 1, 7) + ")"
@@ -19,7 +19,7 @@
   #define AppVersionText AppVersion
 #endif
 
-#define MyAppName "Cursor 余量"
+#define MyAppName "余量计 Remain"
 #define MyAppExe "CursorRemain.exe"
 #define MyAppMutex "Local\CursorRemain_SingleInstance_v2"
 

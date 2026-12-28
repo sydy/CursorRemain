@@ -7,8 +7,8 @@ using CursorTokenCore;
 namespace CursorRemain;
 
 /// <summary>
-/// 3A「余量看板」托盘悬浮窗（Windows）。布局、配色、字号与 macOS FlyoutView.swift 对齐：
-/// 头部 + Cursor 余量卡（大数字 / 指标格 / 事实条 / 近 7 天趋势）+ 豆包额度卡 + 底部工具栏。
+/// 3A「余量计 Remain」托盘悬浮窗（Windows）。布局、配色、字号与 macOS FlyoutView.swift 对齐：
+/// 头部 + Cursor 额度卡（大数字 / 指标格 / 事实条 / 近 7 天趋势）+ 豆包额度卡 + 底部工具栏。
 /// </summary>
 sealed class FlyoutForm : Form
 {
@@ -633,7 +633,7 @@ sealed class FlyoutForm : Form
         var mark = new RectangleF(hx, rect.Y + (rect.Height - 26) / 2f, 26, 26);
         DrawBrandMark(g, th, mark);
         var titleX = hx + 26 + 9;
-        DrawText(g, "余量看板", 16.6f, FontStyle.Bold, th.HeaderTitle, new RectangleF(titleX, rect.Y - 1.5f, 200, 22), StringAlignment.Near, StringAlignment.Center);
+        DrawText(g, "余量计 Remain", 16.6f, FontStyle.Bold, th.HeaderTitle, new RectangleF(titleX, rect.Y - 1.5f, 200, 22), StringAlignment.Near, StringAlignment.Center);
         DrawText(g, "多平台额度总览", 9.9f, FontStyle.Regular, th.HeaderSubtitle, new RectangleF(titleX + 0.5f, rect.Y + 20.5f, 200, 12), StringAlignment.Near, StringAlignment.Center);
 
         var clock = ShortClock(_updated);

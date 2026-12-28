@@ -61,7 +61,7 @@ same_sha_release() {
 
 write_notes() {
   {
-    printf '%s\n' "Cursor 余量 **${VERSION}** 正式版。"
+    printf '%s\n' "余量计 Remain **${VERSION}** 正式版。"
     printf '%s\n' ""
     printf '%s\n' "- **版本**: \`${STAMP}\`"
     printf '%s\n' "- **产品版本**: \`${VERSION}\`"
@@ -92,7 +92,7 @@ if gh release view "$TAG" >/dev/null 2>&1; then
 fi
 
 if gh release create "$TAG" \
-  --title "Cursor 余量 ${VERSION}" \
+  --title "余量计 Remain ${VERSION}" \
   --notes-file "${NOTES_FILE}" \
   --latest \
   --target "${GITHUB_SHA}" \

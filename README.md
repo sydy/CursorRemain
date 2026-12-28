@@ -1,6 +1,6 @@
-# Cursor 余量 (CursorRemain)
+# 余量计 Remain
 
-轻量级 Cursor 额度监控工具，常驻 Windows 系统托盘 / macOS 菜单栏，实时查看套餐剩余百分比与用量详情。
+轻量级多平台额度监控工具，常驻 Windows 系统托盘 / macOS 菜单栏，实时查看 Cursor、豆包等平台的剩余额度与用量详情。
 
 ## 特性
 

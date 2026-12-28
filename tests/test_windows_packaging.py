@@ -89,7 +89,7 @@ class WindowsInstallerPackagingTests(unittest.TestCase):
         official = (ROOT / ".github" / "scripts" / "publish-official-release.sh").read_text(
             encoding="utf-8"
         )
-        self.assertIn("Cursor 余量", official)
+        self.assertIn("余量计 Remain", official)
         self.assertIn("CursorRemain-windows-light.zip", official)
         self.assertNotIn("CursorTokenTray-windows.zip", official)
         self.assertNotIn("程序已更名为", official)

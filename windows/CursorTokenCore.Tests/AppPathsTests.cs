@@ -78,6 +78,6 @@ public class AppPathsTests
         Assert.Equal(dir, AppPaths.ConfigDirectory(dir));
         Assert.Equal(AppPaths.AppName, "CursorRemain");
         Assert.Equal(AppPaths.LegacyAppName, "CursorTokenTray");
-        Assert.Equal("Cursor 余量", AppPaths.DisplayName);
+        Assert.Equal("余量计 Remain", AppPaths.DisplayName);
     }
 }

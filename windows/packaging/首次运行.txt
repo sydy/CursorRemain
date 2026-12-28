@@ -1,4 +1,4 @@
-﻿Cursor 余量（Windows）
+﻿余量计 Remain（Windows）
 
 本包已内嵌 .NET 运行时，解压后直接运行 CursorRemain.exe 即可，无需另装 Desktop Runtime。
 可拷到任意位置使用；开机自启会指向该 exe。

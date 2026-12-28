@@ -1,4 +1,4 @@
-# Cursor 余量 · 云端用量与账号管理（remain.harker.cn）
+# 余量计 Remain · 云端用量与账号管理（remain.harker.cn）
 
 把桌面端原来的「用量报表 / 账号对比 / 额度总览 / 账号与成本设置」搬到 Web：Cursor 与豆包两个页签、筛选条件持久化、KPI、模型汇总与模型堆叠走势（Cursor 按日/按小时、豆包按日；实付/Token/次数切换、模型图例显隐、点柱条筛选单日）、明细表与 CSV 导出；账号对比与 CSV；额度总览；设置（成本参数、账号改名/实际月费/默认账号/移除）；云账号注册、邮箱验证、找回密码、改密与注销。豆包按 `cost_text` 汇总消耗积分、按记录原价统计节省积分，并按统一参考口径估算对话 Token 用量（非真实 Token 数据）；豆包 KPI 另有「剩余积分」块，直接展示桌面端从豆包「可用额度」接口（`quota_balance/detail`）同步的真实可用积分（多账号合计、随账号筛选切换）。桌面端已移除报表、对比、账号编辑、成本参数和完整云账号管理入口，只保留轻量浮窗、账号添加/切换与云端入口。
 
@@ -36,7 +36,7 @@ python3 server.py --snapshot .cache/snapshot.local.json
 python3 server.py --host 127.0.0.1 --port 18090 --sync-url http://127.0.0.1:8010 --secure-cookie
 ```
 
-- 浏览器用「Cursor 余量」云同步账号（邮箱 + 密码）登录；`POST /api/login` 向云同步服务 `/v1/auth/login` 换取访问令牌，放进 `HttpOnly; Secure; SameSite=Lax` Cookie（`cr_web_token`），服务端不保存密码。
+- 浏览器用「余量计 Remain」云同步账号（邮箱 + 密码）登录；`POST /api/login` 向云同步服务 `/v1/auth/login` 换取访问令牌，放进 `HttpOnly; Secure; SameSite=Lax` Cookie（`cr_web_token`），服务端不保存密码。
 - 认证接口：`POST /api/register`、`POST /api/verify-email`、`POST /api/resend-verification`、`POST /api/password-reset/request`、`POST /api/password-reset/confirm`，均代理到云同步服务并透传业务错误。
 - `GET /api/snapshot` 用 Cookie/`Authorization: Bearer` 读取 `/v1/me` 与 `/v1/store`，按白名单下发账号、设置、Cursor 用量、豆包用量和 `doubao_accounts` 额度概要；Token、密码、Cookie 等敏感字段不会下发，`Cache-Control: no-store`。
 - 数据库查询模式：`GET /api/bootstrap` 读取云端轻量元数据（账号、设置、额度、筛选可选项与记录数，不下发明细）；`GET /api/query/cursor`、`/api/query/doubao` 接收筛选、搜索、排序、分页参数（`page_size=0` 返回全量用于导出），`/api/query/compare` 返回账号对比；服务端从 SQLite 明细索引表查询并返回当前页、KPI、模型汇总、走势与分页信息，浏览器 IndexedDB 只缓存轻量 bootstrap。桌面端本地桥接与 `--snapshot` 本地演示仍走 `/api/snapshot` 整包快照。

@@ -1335,7 +1335,7 @@ public enum AccountSync {
 
     public static func decryptEnvelope(_ envelope: [String: Any], passphrase: String) throws -> SyncSnapshot {
         let fmt = str(envelope["format"])
-        if fmt != format && fmt != formatV2 { throw CursorAPIError("不是 Cursor 余量账号同步文件") }
+        if fmt != format && fmt != formatV2 { throw CursorAPIError("不是余量计 Remain 账号同步文件") }
         if str(envelope["kdf"]) != kdf { throw CursorAPIError("不支持的同步文件密钥算法") }
         guard let salt = Data(base64Encoded: str(envelope["salt"])),
               let nonce = Data(base64Encoded: str(envelope["nonce"])),

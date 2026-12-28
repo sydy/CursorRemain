@@ -8,8 +8,8 @@
     <ApplicationIcon>..\..\assets\app_icon.ico</ApplicationIcon>
     <AssemblyName>CursorRemain</AssemblyName>
     <RootNamespace>CursorRemain</RootNamespace>
-    <Product>Cursor 余量</Product>
-    <AssemblyTitle>Cursor 余量</AssemblyTitle>
+    <Product>余量计 Remain</Product>
+    <AssemblyTitle>余量计 Remain</AssemblyTitle>
     <InformationalVersion Condition="'$(SourceRevisionId)' != ''">$(Version)+$(SourceRevisionId)</InformationalVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

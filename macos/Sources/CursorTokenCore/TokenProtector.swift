@@ -19,7 +19,7 @@ public enum TokenProtector {
     static let keyAccount = "wrap-key-v2"
     static let legacyKeyAccount = "wrap-key-v1"
     static let wrapKeyFileName = "wrap-key"
-    static let accessDescriptor = "Cursor 余量 Token 密钥"
+    static let accessDescriptor = "余量计 Remain Token 密钥"
     /// Test-only directory so file-key cases do not touch the login keychain.
     static var testDirectory: URL?
 
@@ -177,7 +177,7 @@ public enum TokenProtector {
         ]
         var attrs: [String: Any] = [
             kSecValueData as String: data,
-            kSecAttrLabel as String: "Cursor 余量",
+            kSecAttrLabel as String: "余量计 Remain",
         ]
         if let access {
             attrs[kSecAttrAccess as String] = access

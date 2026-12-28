@@ -637,7 +637,7 @@ def put_assistant_sync(body: AssistantSyncPutBody, request: Request):
 def validate_envelope(envelope: dict) -> dict:
     fmt = str(envelope.get("format") or "")
     if fmt not in SUPPORTED_FORMATS:
-        raise HTTPException(status_code=400, detail="不是 Cursor 余量账号同步文件")
+        raise HTTPException(status_code=400, detail="不是余量计 Remain 账号同步文件")
     if str(envelope.get("kdf") or "") != "pbkdf2-sha256":
         raise HTTPException(status_code=400, detail="不支持的同步文件密钥算法")
     for key in ("salt", "nonce", "ciphertext"):

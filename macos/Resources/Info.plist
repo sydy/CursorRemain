@@ -3,15 +3,15 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>CursorRemain</string>
+    <string>余量计 Remain</string>
     <key>CFBundleDisplayName</key>
-    <string>Cursor 余量</string>
+    <string>余量计 Remain</string>
     <key>CFBundleIdentifier</key>
     <string>com.harker.cursortokentray</string>
     <key>CFBundleVersion</key>
-    <string>2.3.0</string>
+    <string>2.4.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.3.0</string>
+    <string>2.4.0</string>
     <key>CFBundleExecutable</key>
     <string>CursorRemain</string>
     <key>CFBundlePackageType</key>

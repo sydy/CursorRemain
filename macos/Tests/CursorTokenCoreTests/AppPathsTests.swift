@@ -46,6 +46,6 @@ final class AppPathsTests: XCTestCase {
         XCTAssertEqual(dest.lastPathComponent, "CursorRemain")
         XCTAssertTrue(FileManager.default.fileExists(atPath: dest.appendingPathComponent("config.json").path))
         XCTAssertEqual(AppPaths.appSupportName, "CursorRemain")
-        XCTAssertEqual(AppPaths.displayName, "Cursor 余量")
+        XCTAssertEqual(AppPaths.displayName, "余量计 Remain")
     }
 }

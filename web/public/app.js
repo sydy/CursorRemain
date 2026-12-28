@@ -1,4 +1,4 @@
-/* Cursor 余量 · 用量明细 Web 原型页面逻辑 */
+/* 余量计 Remain · 用量明细 Web 原型页面逻辑 */
 (function () {
   "use strict";
 
@@ -4583,7 +4583,7 @@
     initRangePickers();
     bindEvents();
     if (DESKTOP) {
-      if (el.brandSub) el.brandSub.textContent = "Cursor 余量 · 桌面端";
+      if (el.brandSub) el.brandSub.textContent = "余量计 Remain · 桌面端";
       showLoading();
       window.CRWeb = {
         setSnapshot: onDesktopSnapshot,

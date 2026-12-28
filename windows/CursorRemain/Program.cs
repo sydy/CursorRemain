@@ -32,7 +32,7 @@ static class Program
         {
             if (LaunchReport && TrayIpc.RequestOpenReport()) return;
             if (LaunchSettings && TrayIpc.RequestOpenSettings()) return;
-            MessageBox.Show("余量已经在托盘运行。", "已在后台运行", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("余量计已经在托盘运行。", "已在后台运行", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         Application.Run(new TrayContext());

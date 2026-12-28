@@ -1288,7 +1288,7 @@ public static class AccountSync
     public static SyncSnapshot DecryptEnvelope(JsonElement envelope, string passphrase)
     {
         var format = Str(envelope, "format");
-        if (format != Format && format != FormatV2) throw new CursorApiException("不是 Cursor 余量账号同步文件");
+        if (format != Format && format != FormatV2) throw new CursorApiException("不是余量计 Remain 账号同步文件");
         if (Str(envelope, "kdf") != Kdf) throw new CursorApiException("不支持的同步文件密钥算法");
         byte[] salt, nonce, blob;
         int iterations;

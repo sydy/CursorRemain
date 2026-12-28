@@ -567,8 +567,8 @@ public static class AppPaths
 {
     public const string AppName = "CursorRemain";
     public const string LegacyAppName = "CursorTokenTray";
-    public const string DisplayName = "Cursor 余量";
-    public const string SettingsTitle = "余量设置";
+    public const string DisplayName = "余量计 Remain";
+    public const string SettingsTitle = "余量计设置";
 
     public static string ConfigDirectory(string? overrideDir = null)
     {
