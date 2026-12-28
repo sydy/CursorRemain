@@ -333,9 +333,12 @@ public static class CloudSync
             var merged = AccountSync.MergeSnapshots(local, remote);
             merged = AccountSync.MergeSnapshots(AccountSync.SnapshotFromConfig(cfg), merged);
             var changed = AccountSync.ApplySnapshotToConfig(cfg, merged);
-            if (write && AccountSync.SnapshotIdentity(merged) != AccountSync.SnapshotIdentity(remote))
+            var upload = AccountSync.TrimSnapshotForUpload(merged, AccountSync.SyncStorePlaintextBudget);
+            if (write && AccountSync.SnapshotIdentity(upload) != AccountSync.SnapshotIdentity(remote))
             {
-                var put = await PutStoreAsync(cfg, merged, revision, stamp, ct);
+                upload.UpdatedAt = stamp;
+                upload.DeviceId = cfg.SyncDeviceId;
+                var put = await PutStoreAsync(cfg, upload, revision, stamp, ct);
                 changed = put.Changed || changed;
                 revision = put.Revision;
                 status.Pushed = put.Pushed;
@@ -388,13 +391,14 @@ public static class CloudSync
             var remote = ParseStore(got.RootElement);
             var local = AccountSync.SnapshotFromConfig(cfg);
             local.DeviceId = cfg.SyncDeviceId;
-            merged = AccountSync.MergeSnapshots(local, remote);
-            var changed = AccountSync.ApplySnapshotToConfig(cfg, merged);
-            if (AccountSync.SnapshotIdentity(merged) == AccountSync.SnapshotIdentity(remote))
+            var combined = AccountSync.MergeSnapshots(local, remote);
+            var changed = AccountSync.ApplySnapshotToConfig(cfg, combined);
+            var upload = AccountSync.TrimSnapshotForUpload(combined, AccountSync.SyncStorePlaintextBudget);
+            if (AccountSync.SnapshotIdentity(upload) == AccountSync.SnapshotIdentity(remote))
                 return new PutResult(false, changed, revision);
-            merged.UpdatedAt = stamp;
-            merged.DeviceId = cfg.SyncDeviceId;
-            using var put = await AuthedAsync(cfg, HttpMethod.Put, "/v1/store", StoreBody(merged, revision), ct);
+            upload.UpdatedAt = stamp;
+            upload.DeviceId = cfg.SyncDeviceId;
+            using var put = await AuthedAsync(cfg, HttpMethod.Put, "/v1/store", StoreBody(upload, revision), ct);
             return new PutResult(true, changed, ReadRevision(put, revision + 1));
         }
     }

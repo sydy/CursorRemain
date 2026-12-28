@@ -632,6 +632,13 @@ public static class AppPaths
         if (aid.Length == 0) aid = "account";
         return Path.Combine(root, teamScope ? $"usage_events.{aid}.team.jsonl" : $"usage_events.{aid}.jsonl");
     }
+    public static string DoubaoUsagePath(string? accountId, string? dir = null)
+    {
+        var root = ConfigDirectory(dir);
+        var aid = Token.SafeAccountId((accountId ?? "").Trim());
+        if (aid.Length == 0) aid = "account";
+        return Path.Combine(root, $"doubao_usage.{aid}.json");
+    }
 }
 
 public sealed class ConfigLockException : IOException

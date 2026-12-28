@@ -241,6 +241,8 @@ public class FixtureTests
             Assert.Equal(exp.GetProperty("total_tokens").GetInt64(), report.TotalTokens);
             Assert.Equal(exp.GetProperty("total_cents").GetDouble(), report.TotalCents, 3);
             Assert.Equal(exp.GetProperty("has_cost").GetBoolean(), report.HasCost);
+            if (exp.TryGetProperty("empty_count", out var emptyExp))
+                Assert.Equal(emptyExp.GetInt32(), report.EmptyCount);
             Assert.Equal(exp.GetProperty("included_count").GetInt32(), report.IncludedCount);
             Assert.Equal(exp.GetProperty("free_count").GetInt32(), report.FreeCount);
             Assert.Equal(exp.GetProperty("on_demand_count").GetInt32(), report.OnDemandCount);

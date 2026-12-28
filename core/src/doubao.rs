@@ -4,7 +4,7 @@
 //! `docs/豆包额度接入开发说明.md`）。解析必须容错：字段缺失、类型漂移、
 //! 未知窗口都按「忽略」处理，不 panic。
 
-use crate::jsonutil::{as_bool, as_f64, as_string, child, get, has, is_empty};
+use crate::jsonutil::{as_bool, as_f64, as_int, as_string, child, get, has, is_empty};
 use crate::numbers::{clamp_percent, round1};
 use crate::usage::timestamp_to_iso;
 use serde_json::{json, Value};
@@ -488,6 +488,235 @@ pub fn reset_text(window: &Value, now: Option<&str>) -> String {
 
 fn parse_iso_seconds(text: &str) -> Option<f64> {
     crate::usage::parse_iso(Some(text))
+}
+
+
+pub const USAGE_TIMELINE_URL: &str = "https://www.doubao.com/alice/commerce/usage/timeline/";
+pub const USAGE_AID: &str = "497858";
+pub const USAGE_PAGE_SIZE: usize = 50;
+pub const USAGE_CATEGORIES: [i64; 2] = [3, 7];
+pub const USAGE_TITLE_MAX_CHARS: usize = 120;
+pub const USAGE_MAX_RECORDS: usize = 2000;
+
+fn field_text(value: &Value, key: &str) -> String {
+    as_string(get(value, key)).unwrap_or_default().trim().to_string()
+}
+
+fn collapse_whitespace(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn truncate_chars(raw: &str, max_chars: usize) -> String {
+    if raw.chars().count() <= max_chars {
+        return raw.to_string();
+    }
+    let mut out: String = raw.chars().take(max_chars).collect();
+    out.push('…');
+    out
+}
+
+/// 豆包明细里的模型大致分三类：图片（Seedream/SeedEdit）、视频（Seedance）、对话。
+pub fn usage_kind(model: &str) -> &'static str {
+    let lower = model.to_ascii_lowercase();
+    if lower.contains("seedream")
+        || lower.contains("seededit")
+        || lower.contains("image")
+        || model.contains("图片")
+        || model.contains("即梦")
+    {
+        "image"
+    } else if lower.contains("seedance") || lower.contains("video") || model.contains("视频") {
+        "video"
+    } else {
+        "chat"
+    }
+}
+
+/// 兼容原始 timeline usage 字段与本地/云同步落盘后的规范字段。
+pub fn normalize_usage_record(item: &Value) -> Option<Value> {
+    if !item.is_object() {
+        return None;
+    }
+    let ts = item
+        .get("timestamp_ms")
+        .and_then(as_int)
+        .or_else(|| item.get("occurred_at_ms").and_then(as_int))?;
+    if ts <= 0 {
+        return None;
+    }
+    let mut id = field_text(item, "id");
+    if id.is_empty() {
+        id = field_text(item, "item_id");
+    }
+    let model = if field_text(item, "model").is_empty() {
+        field_text(item, "model_display_name")
+    } else {
+        field_text(item, "model")
+    };
+    let title_raw = if field_text(item, "title").is_empty() {
+        field_text(item, "display_name")
+    } else {
+        field_text(item, "title")
+    };
+    let title = truncate_chars(&collapse_whitespace(&title_raw), USAGE_TITLE_MAX_CHARS);
+    if id.is_empty() {
+        if model.is_empty() && title.is_empty() {
+            return None;
+        }
+        id = format!("{ts}|{model}");
+    }
+    let source = if item.get("quota_source").is_some_and(Value::is_object) {
+        child(item, "quota_source")
+    } else {
+        item
+    };
+    let pick = |direct: &str, nested: &str| -> String {
+        let value = field_text(item, direct);
+        if !value.is_empty() {
+            value
+        } else {
+            field_text(source, nested)
+        }
+    };
+    let source_code = pick("source_code", "quota_source_code");
+    let source_name = pick("source_name", "display_name");
+    let cost_text = pick("cost_text", "display_text");
+    let original_cost_text = pick("original_cost_text", "original_display_text");
+    let discount_text = pick("discount_text", "discount_txt");
+    let kind_raw = field_text(item, "kind").to_ascii_lowercase();
+    let kind = if matches!(kind_raw.as_str(), "image" | "video" | "chat") {
+        kind_raw
+    } else {
+        usage_kind(&model).to_string()
+    };
+    Some(json!({
+        "id": id,
+        "timestamp_ms": ts,
+        "model": model,
+        "title": title,
+        "kind": kind,
+        "source_code": source_code,
+        "source_name": source_name,
+        "cost_text": cost_text,
+        "original_cost_text": original_cost_text,
+        "discount_text": discount_text,
+        "category": item.get("category").and_then(as_int).unwrap_or(0),
+    }))
+}
+
+/// 解析 `alice/commerce/usage/timeline` 的一页响应。
+pub fn parse_usage_timeline(payload: &Value, category: i64) -> Value {
+    let failure = |code: Option<i64>, auth: bool, message: String| {
+        json!({
+            "ok": false,
+            "error": message,
+            "code": code,
+            "auth_error": auth,
+            "category": category,
+            "entries": [],
+            "has_more": false,
+            "next_cursor": "",
+            "window_start_time_ms": Value::Null,
+            "window_end_time_ms": Value::Null,
+        })
+    };
+    if !payload.is_object() {
+        return failure(None, false, "查询失败：接口返回格式异常".to_string());
+    }
+    let code = as_f64(get(payload, "code")).map(|n| n.round() as i64);
+    let auth = code == Some(LOGIN_INVALID_CODE);
+    if let Some(code) = code {
+        if code != 0 {
+            let mut message = field_text(payload, "message");
+            if message.is_empty() {
+                message = field_text(payload, "msg");
+            }
+            if message.is_empty() {
+                message = format!("查询失败（code {code}）");
+            }
+            return failure(Some(code), auth, message);
+        }
+    } else if !has(payload, "data") {
+        return failure(None, false, "查询失败：接口返回格式异常".to_string());
+    }
+    let data = child(payload, "data");
+    if is_empty(data) {
+        return failure(code, false, "查询失败：没有返回使用明细".to_string());
+    }
+    let mut records: Vec<Value> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in get(data, "entries").as_array().into_iter().flatten() {
+        let usage = child(entry, "usage");
+        if is_empty(&usage) {
+            continue;
+        }
+        let Some(mut rec) = normalize_usage_record(&usage) else { continue };
+        rec["category"] = json!(category);
+        let id = rec["id"].as_str().unwrap_or("").to_string();
+        if seen.insert(id) {
+            records.push(rec);
+        }
+    }
+    json!({
+        "ok": true,
+        "error": "",
+        "code": code.unwrap_or(0),
+        "auth_error": false,
+        "category": category,
+        "entries": records,
+        "has_more": as_bool(get(data, "has_more")),
+        "next_cursor": field_text(data, "next_cursor"),
+        "window_start_time_ms": data.get("window_start_time_ms").cloned().unwrap_or(Value::Null),
+        "window_end_time_ms": data.get("window_end_time_ms").cloned().unwrap_or(Value::Null),
+    })
+}
+
+/// 去重合并使用明细，保留 `timestamp_ms >= min_timestamp_ms` 的最新记录。
+pub fn merge_usage_records(existing: &[Value], incoming: &[Value], min_timestamp_ms: i64, max_records: usize) -> Vec<Value> {
+    use std::collections::BTreeMap;
+    let mut by_id: BTreeMap<String, Value> = BTreeMap::new();
+    for item in existing.iter().chain(incoming.iter()) {
+        let Some(rec) = normalize_usage_record(item) else { continue };
+        let ts = rec["timestamp_ms"].as_i64().unwrap_or(0);
+        if ts < min_timestamp_ms {
+            continue;
+        }
+        let id = rec["id"].as_str().unwrap_or("").to_string();
+        if let Some(prev) = by_id.get(&id) {
+            let mut chosen = prev.clone();
+            for key in [
+                "model",
+                "title",
+                "source_code",
+                "source_name",
+                "cost_text",
+                "original_cost_text",
+                "discount_text",
+            ] {
+                if chosen[key].as_str().unwrap_or("").is_empty() && !rec[key].as_str().unwrap_or("").is_empty() {
+                    chosen[key] = rec[key].clone();
+                }
+            }
+            if chosen["category"].as_i64().unwrap_or(0) == 0 && rec["category"].as_i64().unwrap_or(0) > 0 {
+                chosen["category"] = rec["category"].clone();
+            }
+            by_id.insert(id, chosen);
+        } else {
+            by_id.insert(id, rec);
+        }
+    }
+    let mut out: Vec<Value> = by_id.into_values().collect();
+    out.sort_by(|a, b| {
+        b["timestamp_ms"]
+            .as_i64()
+            .unwrap_or(0)
+            .cmp(&a["timestamp_ms"].as_i64().unwrap_or(0))
+            .then_with(|| a["id"].as_str().unwrap_or("").cmp(b["id"].as_str().unwrap_or("")))
+    });
+    if max_records > 0 && out.len() > max_records {
+        out.truncate(max_records);
+    }
+    out
 }
 
 pub fn is_auth_code(code: Option<i64>) -> bool {

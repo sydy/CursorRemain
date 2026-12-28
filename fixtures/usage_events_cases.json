@@ -146,6 +146,105 @@
   ],
   "report": [
     {
+      "name": "empty_rows_excluded_from_counts",
+      "events": [
+        {
+          "id": "1787800000000|152683922|grok-4.7-high",
+          "timestamp_ms": 1787800000000,
+          "model": "grok-4.7-high",
+          "kind": "included",
+          "user_email": "celeste@example.com",
+          "owning_user": "152683922",
+          "tokens": 1000000,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_write_tokens": 0,
+          "cache_read_tokens": 0,
+          "charged_cents": 100.0,
+          "total_cents": 100.0,
+          "is_headless": false,
+          "is_chargeable": true
+        },
+        {
+          "id": "1787800100000|152683922|grok-4.7",
+          "timestamp_ms": 1787800100000,
+          "model": "grok-4.7",
+          "kind": "included",
+          "user_email": "celeste@example.com",
+          "owning_user": "152683922",
+          "tokens": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_write_tokens": 0,
+          "cache_read_tokens": 0,
+          "charged_cents": 0.0,
+          "total_cents": null,
+          "is_headless": false,
+          "is_chargeable": false
+        },
+        {
+          "id": "1787800200000|152683922|grok-4.7",
+          "timestamp_ms": 1787800200000,
+          "model": "grok-4.7",
+          "kind": "included",
+          "user_email": "celeste@example.com",
+          "owning_user": "152683922",
+          "tokens": 0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_write_tokens": 0,
+          "cache_read_tokens": 0,
+          "charged_cents": 7.0,
+          "total_cents": 7.0,
+          "is_headless": false,
+          "is_chargeable": true
+        }
+      ],
+      "filter": {
+        "kind": "",
+        "category": "",
+        "model": "",
+        "headless": null,
+        "owning_user": ""
+      },
+      "expected": {
+        "event_count": 2,
+        "empty_count": 1,
+        "total_tokens": 1000000,
+        "total_cents": 107.0,
+        "has_cost": true,
+        "included_count": 2,
+        "free_count": 0,
+        "on_demand_count": 0,
+        "other_count": 0,
+        "headless_count": 0,
+        "daily": [
+          {
+            "date": "2026-08-27",
+            "tokens": 1000000,
+            "cents": 107.0,
+            "count": 2
+          }
+        ],
+        "models": [
+          {
+            "name": "grok-4.7-high",
+            "tokens": 1000000,
+            "cents": 100.0,
+            "count": 1,
+            "headless_count": 0
+          },
+          {
+            "name": "grok-4.7",
+            "tokens": 0,
+            "cents": 7.0,
+            "count": 1,
+            "headless_count": 0
+          }
+        ]
+      }
+    },
+    {
       "name": "all_events",
       "events": [
         {
@@ -706,7 +805,7 @@
     { "cny": 7.5, "cents": 100, "rate": 7.5, "kind": "free", "output": "—" },
     { "cny": 7.5, "cents": 0, "rate": 7.5, "kind": "included", "output": "—" }
   ],
-  "csv_header": "日期(本地时间),用户,类型,模型,Token,费用,实付,折扣,云端Agent",
+  "csv_header": "日期(本地时间),用户,类型,模型,Token,费用,实付,折扣,云端Agent,空记录",
   "cny_spend": {
     "defaults": [
       { "membership": "Pro", "output": 20 },

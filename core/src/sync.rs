@@ -1,3 +1,4 @@
+use crate::doubao;
 use crate::events::{self, merge as merge_events};
 use crate::jsonutil::{as_f64, as_int, get, has};
 use crate::login::sanitize_email;
@@ -47,6 +48,13 @@ pub fn parse_snapshot(raw: &Value) -> Value {
             .filter_map(parse_usage)
             .collect::<Vec<_>>()
     });
+    let doubao_usage = raw.get("doubao_usage").filter(|v| v.is_array()).map(|rows| {
+        rows.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(parse_doubao_usage_row)
+            .collect::<Vec<_>>()
+    });
     json!({
         "version": 1,
         "updated_at": text(raw, "updated_at"),
@@ -57,6 +65,7 @@ pub fn parse_snapshot(raw: &Value) -> Value {
         "deleted": sanitize_deleted(&deleted),
         "settings": settings,
         "usage": usage,
+        "doubao_usage": doubao_usage,
     })
 }
 
@@ -122,6 +131,7 @@ pub fn merge_snapshots(local: &Value, remote: &Value) -> Value {
         "deleted": deleted,
         "settings": settings,
         "usage": merge_usage(local.get("usage"), remote.get("usage"), &keep),
+        "doubao_usage": merge_doubao_usage(local.get("doubao_usage"), remote.get("doubao_usage")),
     })
 }
 
@@ -223,6 +233,53 @@ fn combine_accounts(left: &Value, right: &Value) -> Value {
     merged["billing_cycle_start"] = usage.get("billing_cycle_start").cloned().unwrap_or(json!(""));
     merged["billing_cycle_end"] = usage.get("billing_cycle_end").cloned().unwrap_or(json!(""));
     merged
+}
+
+fn parse_doubao_usage_row(item: &Value) -> Option<Value> {
+    if !item.is_object() {
+        return None;
+    }
+    let account_id = text(item, "account_id");
+    if account_id.is_empty() {
+        return None;
+    }
+    let records = item
+        .get("records")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Some(json!({
+        "account_id": account_id,
+        "label": text(item, "label"),
+        "records": doubao::merge_usage_records(&[], &records, 0, doubao::USAGE_MAX_RECORDS),
+    }))
+}
+
+fn merge_doubao_usage(local: Option<&Value>, remote: Option<&Value>) -> Option<Vec<Value>> {
+    if local.is_none() && remote.is_none() {
+        return None;
+    }
+    let mut rows: BTreeMap<String, Value> = BTreeMap::new();
+    for src in local.and_then(Value::as_array).into_iter().flatten().chain(remote.and_then(Value::as_array).into_iter().flatten()) {
+        let Some(row) = parse_doubao_usage_row(src) else { continue };
+        let id = row["account_id"].as_str().unwrap_or("").to_string();
+        if let Some(prev) = rows.get(&id) {
+            let prev_records = prev["records"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let next_records = row["records"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let records = doubao::merge_usage_records(prev_records, next_records, 0, doubao::USAGE_MAX_RECORDS);
+            let prev_label = prev["label"].as_str().unwrap_or("");
+            let next_label = row["label"].as_str().unwrap_or("");
+            let label = if next_label.is_empty() { prev_label } else { next_label };
+            rows.insert(id.clone(), json!({
+                "account_id": id,
+                "label": label,
+                "records": records,
+            }));
+        } else {
+            rows.insert(id, row);
+        }
+    }
+    Some(rows.into_values().collect())
 }
 
 fn parse_usage(item: &Value) -> Option<Value> {

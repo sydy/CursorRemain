@@ -1,0 +1,66 @@
+[
+  {
+    "name": "chat_and_image_entries",
+    "category": 7,
+    "payload": {
+      "code": 0,
+      "data": {
+        "entries": [
+          {
+            "entry_type": 1,
+            "usage": {
+              "item_id": "D1#chat-1",
+              "occurred_at_ms": 1798274318493,
+              "model_display_name": "DeepSeek V4.1 Flash",
+              "display_name": "帮我把  这段文字\n润色一下",
+              "quota_source": {
+                "quota_source_code": "task_order_free",
+                "display_name": "豆包订阅",
+                "display_text": "免费",
+                "original_display_text": "12.95",
+                "discount_txt": "小额免费"
+              }
+            }
+          },
+          {
+            "entry_type": 1,
+            "usage": {
+              "item_id": "D1#image-1",
+              "occurred_at_ms": 1798037434416,
+              "model_display_name": "Seedream 5.5",
+              "display_name": "生成一张蓝色圆环图标的安卓应用图标，简洁、无文字、透明背景，光感自然，细节清晰，适合放在手机桌面",
+              "quota_source": {
+                "quota_source_code": "doubao_activity_reward_quota",
+                "display_name": "活动赠送",
+                "display_text": "28.07"
+              }
+            }
+          },
+          {
+            "entry_type": 2,
+            "reset": {"occurred_at_ms": 1798037430000}
+          }
+        ],
+        "has_more": true,
+        "next_cursor": "v4.next-page",
+        "window_start_time_ms": 1795682753674,
+        "window_end_time_ms": 1798274753674
+      }
+    }
+  },
+  {
+    "name": "login_expired",
+    "category": 3,
+    "payload": {"code": 710012001, "message": "登录已过期"}
+  },
+  {
+    "name": "empty_entries",
+    "category": 3,
+    "payload": {"code": 0, "data": {"entries": []}}
+  },
+  {
+    "name": "invalid_payload",
+    "category": 3,
+    "payload": {}
+  }
+]

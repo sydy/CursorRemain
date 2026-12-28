@@ -102,6 +102,30 @@
     {
       "url": "https://github.com.evil.example/a.zip",
       "ok": false
+    },
+    {
+      "url": "https://cp-1.harker.cn/cursorremain/CursorRemain-macos.zip",
+      "ok": true
+    },
+    {
+      "url": "https://cp-1.harker.cn/cursorremain/update.json",
+      "ok": true
+    },
+    {
+      "url": "https://cp-1.harker.cn/cursorremain/macos.sha?v=202612261616",
+      "ok": true
+    },
+    {
+      "url": "https://cp-1.harker.cn.evil.example/CursorRemain-macos.zip",
+      "ok": false
+    },
+    {
+      "url": "https://sub.cp-1.harker.cn/CursorRemain-macos.zip",
+      "ok": false
+    },
+    {
+      "url": "http://cp-1.harker.cn/cursorremain/CursorRemain-macos.zip",
+      "ok": false
     }
   ],
   "packaged_windows": [

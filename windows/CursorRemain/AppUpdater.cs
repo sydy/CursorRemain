@@ -142,6 +142,18 @@ static class AppUpdater
 
     static async Task<AppRelease> FetchLatest(CancellationToken ct)
     {
+        // CP-1 发版中心是主更新源；清单里没有本平台包（例如只发了 macOS 包）或 CP-1
+        // 暂时不可用时，再走原有的 GitHub Releases 检查流程。
+        try
+        {
+            var cp1 = await TryFetchApi(AppUpdate.Cp1UpdateUrl, ct, TimeSpan.FromSeconds(10));
+            if (cp1 is not null && AppUpdate.FindPreferredAsset(cp1, AppUpdate.PlatformAssetName) is not null)
+                return cp1;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            CrashLog.Write(ex);
+        }
         Exception? apiError = null;
         AppRelease? official = null;
         AppRelease? rolling = null;

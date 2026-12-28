@@ -173,6 +173,15 @@ pub fn cost_cents(event: &Value) -> f64 {
     event["charged_cents"].as_f64().or_else(|| event["total_cents"].as_f64()).unwrap_or(0.0).max(0.0)
 }
 
+/// 「空记录」：Cursor 对一部分路由（grok-4.7 基础档、bot 自动化、部分第三方模型）只记一次请求，
+/// 既不回报 token，也不产生费用，明细接口里就是一条 tokens=0、chargedCents=0 的 included 行。
+/// 这些行留着能和上游对上账，但计进「请求次数」只会把 KPI 和按模型次数灌水，所以统计时单列。
+pub fn is_empty_event(event: &Value) -> bool {
+    event["tokens"].as_i64().unwrap_or(0) <= 0
+        && cost_cents(event) <= 0.0
+        && event["kind"].as_str().unwrap_or("").trim().eq_ignore_ascii_case("included")
+}
+
 pub fn format_cost(event: &Value) -> String {
     let cents = cost_cents(event);
     match event["kind"].as_str().unwrap_or("") {
@@ -306,6 +315,7 @@ pub fn build_report(events: &[Value], filter: &Value, spend: Option<&Value>, all
     let (mut included, mut free, mut on_demand, mut other, mut headless) = (0, 0, 0, 0, 0);
     let (mut first_party, mut api, mut grok_bot) = (0, 0, 0);
     let (mut total_tokens, mut total_cents, mut total_cny, mut has_cost) = (0, 0.0, 0.0, false);
+    let mut empty_count = 0;
     for ev in &selected {
         let cents = cost_cents(ev);
         let tokens = ev["tokens"].as_i64().unwrap_or(0);
@@ -314,6 +324,12 @@ pub fn build_report(events: &[Value], filter: &Value, spend: Option<&Value>, all
         total_cents += cents;
         total_cny += allocated;
         has_cost |= cents > 0.0;
+        // 空记录（0 token、0 费用、套餐内）只在明细里露脸，不参与次数那些统计，
+        // 否则 grok-4.7 基础档这类只计次的路由会把「请求」和按模型次数顶上去。
+        if is_empty_event(ev) {
+            empty_count += 1;
+            continue;
+        }
         match ev["kind"].as_str().unwrap_or("") {
             "included" => included += 1,
             "free" => free += 1,
@@ -336,7 +352,8 @@ pub fn build_report(events: &[Value], filter: &Value, spend: Option<&Value>, all
     }
     models.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.total_cmp(&a.2)).then(b.3.cmp(&a.3)));
     json!({
-        "event_count": selected.len(),
+        "event_count": selected.len().saturating_sub(empty_count),
+        "empty_count": empty_count,
         "total_tokens": total_tokens,
         "total_cents": total_cents,
         "has_cost": has_cost,
@@ -458,11 +475,15 @@ fn compare_row(item: &Value, now_ms: Option<i64>) -> Value {
     let included_sum: f64 = pool.iter().map(|ev| cost_cents(ev)).sum();
     let mut cats = BTreeMap::from([("first_party".to_string(), (0, 0, 0.0)), ("api".to_string(), (0, 0, 0.0)), ("grok_bot".to_string(), (0, 0, 0.0))]);
     let (mut on_demand, mut total_cny, mut total_tokens) = (0.0, 0.0, 0);
+    // 对比表里的「请求」「¥/次」同样按有效请求算，空记录只占个位数不出现在分母里。
+    let mut request_count = 0usize;
     for ev in &events {
         let amount = allocate_event(ev, included_sum, pool.len(), window_plan, rate, uses_actual);
         total_cny += amount;
         total_tokens += ev["tokens"].as_i64().unwrap_or(0);
         if ev["kind"].as_str() == Some("on_demand") { on_demand += amount; }
+        if is_empty_event(ev) { continue; }
+        request_count += 1;
         let bucket = classify_category(ev["model"].as_str());
         let row = cats.entry(bucket.to_string()).or_insert((0, 0, 0.0));
         row.0 += 1; row.1 += ev["tokens"].as_i64().unwrap_or(0); row.2 += amount;
@@ -485,10 +506,10 @@ fn compare_row(item: &Value, now_ms: Option<i64>) -> Value {
         "window_plan_cny": window_plan,
         "on_demand_cny": on_demand,
         "total_cny": total_cny,
-        "event_count": events.len(),
+        "event_count": request_count,
         "total_tokens": total_tokens,
         "cny_per_million": if denom > 1e-12 { total_cny.max(0.0) / denom } else { 0.0 },
-        "cny_per_request": if events.is_empty() { 0.0 } else { total_cny.max(0.0) / events.len() as f64 },
+        "cny_per_request": if request_count == 0 { 0.0 } else { total_cny.max(0.0) / request_count as f64 },
         "first_party": cat("first_party"),
         "api": cat("api"),
         "grok_bot": cat("grok_bot"),
@@ -565,13 +586,15 @@ fn iso_to_ms(value: Option<&str>) -> Option<i64> {
 }
 
 pub fn build_chart(events: &[Value], hourly: bool, hidden: &[String]) -> Value {
-    let models = chart_models(events);
+    // 空记录只有次数没有 token/费用，放进图表只会多出一条零高度图例和虚高的「次数」。
+    let live: Vec<&Value> = events.iter().filter(|ev| !is_empty_event(ev)).collect();
+    let models = chart_models(&live);
     let visible: Vec<String> = models.iter().filter(|name| !hidden.iter().any(|item| item == *name)).cloned().collect();
-    if events.is_empty() { return json!({"hourly": hourly, "caption": chart_caption(hourly, &[]), "models": models, "buckets": []}); }
+    if live.is_empty() { return json!({"hourly": hourly, "caption": chart_caption(hourly, &[]), "models": models, "buckets": []}); }
     let keys = if hourly { hour_keys(events) } else { day_keys(events) };
     type ChartCell = ((String, String), (i64, f64, i64));
     let mut cells: Vec<ChartCell> = Vec::new();
-    for ev in events {
+    for ev in &live {
         let key = if hourly { event_hour(ev["timestamp_ms"].as_i64().unwrap_or(0)) } else { event_date(ev["timestamp_ms"].as_i64().unwrap_or(0)) };
         if key.as_str() < keys[0].as_str() || key.as_str() > keys.last().map(String::as_str).unwrap_or("") { continue; }
         let name = ev["model"].as_str().filter(|s| !s.is_empty()).unwrap_or("—").to_string();
@@ -598,7 +621,7 @@ pub fn chart_model_label(name: Option<&str>) -> String {
     text.strip_prefix("cursor-").unwrap_or(text).to_string()
 }
 
-pub const CSV_HEADER: &str = "日期(本地时间),用户,类型,模型,Token,费用,实付,折扣,云端Agent";
+pub const CSV_HEADER: &str = "日期(本地时间),用户,类型,模型,Token,费用,实付,折扣,云端Agent,空记录";
 pub const COMPARE_CSV_HEADER: &str = "账号,渠道,套餐,窗口,窗口天数,日均持有,窗口实付,请求,Token,¥/百万Token,¥/次,First-party次数,First-party Token,First-party实付,First-party ¥/百万,First-party ¥/次,API次数,API Token,API实付,API ¥/百万,API ¥/次,Grok Bot次数,Grok Bot Token,Grok Bot实付,Grok Bot ¥/百万,Grok Bot ¥/次";
 
 pub fn account_compare_csv(report: &Value, newline: &str) -> String {
@@ -690,6 +713,7 @@ pub fn usage_events_csv_full(
             cny_text,
             discount,
             if event["is_headless"].as_bool().unwrap_or(false) { "是" } else { "否" }.to_string(),
+            if is_empty_event(event) { "是" } else { "否" }.to_string(),
         ];
         let mut line = cells.map(|cell| csv_cell(&cell)).join(",");
         if has_account {
@@ -740,7 +764,7 @@ pub fn format_time(timestamp_ms: i64) -> String { display(timestamp_ms).format("
 pub fn event_date(timestamp_ms: i64) -> String { display(timestamp_ms).format("%Y-%m-%d") }
 pub fn event_hour(timestamp_ms: i64) -> String { display(floor_hour(timestamp_ms)).format("%Y-%m-%d %H:00") }
 
-fn chart_models(events: &[Value]) -> Vec<String> {
+fn chart_models(events: &[&Value]) -> Vec<String> {
     let mut totals: Vec<(String, i64, f64, i64)> = Vec::new();
     for ev in events {
         let name = ev["model"].as_str().filter(|s| !s.is_empty()).unwrap_or("—").to_string();
