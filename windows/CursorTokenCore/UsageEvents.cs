@@ -52,6 +52,9 @@ public sealed class UsageReportFilter
 public sealed class UsageReport
 {
     public int EventCount { get; init; }
+    /// <summary>只计次、没有 token 也没有费用的记录（grok-4.7 基础档、bot 自动化等路由）。
+    /// 已经不算进 <see cref="EventCount"/>，这里单独报个数给明细开关用。</summary>
+    public int EmptyCount { get; init; }
     public long TotalTokens { get; init; }
     public double TotalCents { get; init; }
     public bool HasCost { get; init; }
@@ -218,7 +221,7 @@ public static partial class UsageEvents
     public const string WindowFallback = "fallback";
     static readonly string[] ChannelOrder = [ChannelSelfPay, ChannelThirdParty, ""];
     public const string TzLabel = "本地时间";
-    public const string CsvHeader = "日期(本地时间),用户,类型,模型,Token,费用,实付,折扣,云端Agent";
+    public const string CsvHeader = "日期(本地时间),用户,类型,模型,Token,费用,实付,折扣,云端Agent,空记录";
     public const double DefaultUsdCnyRate = 7.50;
     public const int HourlyChartWindowHours = 48;
     const long MsHour = 3_600_000;
@@ -265,6 +268,12 @@ public static partial class UsageEvents
         if (ev.TotalCents is { } total) return Math.Max(0, total);
         return 0;
     }
+
+    /// <summary>空记录：Cursor 只记了这次请求，既没 token 也没费用（与 Rust 侧 is_empty_event 同一口径）。</summary>
+    public static bool IsEmptyEvent(UsageEvent ev) =>
+        ev.Tokens <= 0
+        && CostCents(ev) <= 0
+        && string.Equals(ev.Kind, KindIncluded, StringComparison.OrdinalIgnoreCase);
 
     public static string FormatCost(UsageEvent ev) =>
         RustCore.String("format_event_cost", new { @event = EventJson(ev) });

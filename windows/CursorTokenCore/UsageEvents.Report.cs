@@ -51,6 +51,7 @@ public static partial class UsageEvents
         return new UsageReport
         {
             EventCount = result.GetProperty("event_count").GetInt32(),
+            EmptyCount = result.TryGetProperty("empty_count", out var empty) && empty.ValueKind == JsonValueKind.Number ? empty.GetInt32() : 0,
             TotalTokens = result.GetProperty("total_tokens").GetInt64(),
             TotalCents = result.GetProperty("total_cents").GetDouble(),
             HasCost = result.GetProperty("has_cost").GetBoolean(),

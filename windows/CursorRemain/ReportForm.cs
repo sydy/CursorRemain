@@ -105,6 +105,9 @@ sealed class ReportForm : Form
         MaximumSize = new Size(720, 4000),
     };
     readonly Label _detailsLabel = UiChrome.Heading("明细");
+    /// <summary>Cursor 会给一部分路由补发「只计次、无 token 无费用」的空记录，
+    /// 明细默认折叠它们，想核对上游时再取消勾选。</summary>
+    readonly CheckBox _hideEmpty = new FlatCheck { Text = "隐藏空记录", Margin = Padding.Empty, Checked = true };
     readonly TableLayoutPanel _root = new()
     {
         Dock = DockStyle.Fill,
@@ -265,11 +268,26 @@ sealed class ReportForm : Form
         modelWrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         modelWrap.Controls.Add(UiChrome.Heading("按模型"), 0, 0);
         modelWrap.Controls.Add(_models, 0, 1);
+        var detailsHead = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = Padding.Empty,
+        };
+        detailsHead.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        detailsHead.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _hideEmpty.Anchor = AnchorStyles.Right;
+        _hideEmpty.Margin = new Padding(0, 0, 2, 0);
+        detailsHead.Controls.Add(_detailsLabel, 0, 0);
+        detailsHead.Controls.Add(_hideEmpty, 1, 0);
         var detailsWrap = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
         detailsWrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         detailsWrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         detailsWrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        detailsWrap.Controls.Add(_detailsLabel, 0, 0);
+        detailsWrap.Controls.Add(detailsHead, 0, 0);
         detailsWrap.Controls.Add(_grid, 0, 1);
         detailsWrap.Controls.Add(_pageBar, 0, 2);
         _split.Panel1.Padding = new Padding(0, 8, 0, 0);
@@ -319,6 +337,7 @@ sealed class ReportForm : Form
         _syncBtn.Click += (_, _) => _ = SyncAsync(true);
         _exportBtn.Click += (_, _) => ExportCsv();
         _pageSize.SelectedIndexChanged += (_, _) => OnPageSizeChanged();
+        _hideEmpty.CheckedChanged += (_, _) => OnHideEmptyChanged();
         _prevPage.Click += (_, _) => GoPage(_pageIndex - 1);
         _nextPage.Click += (_, _) => GoPage(_pageIndex + 1);
         Shown += (_, _) => _ = SyncAsync(false);
@@ -908,6 +927,7 @@ sealed class ReportForm : Form
     void ApplySummary(UsageReport report, UsageChartSeries chart)
     {
         _mixKinds = $"套餐内 {report.IncludedCount} · 免费 {report.FreeCount} · 按需 {report.OnDemandCount}";
+        if (report.EmptyCount > 0) _mixKinds += $" · 空记录 {report.EmptyCount}";
         _mixSources = $"First-party {report.FirstPartyCount} · API {report.ApiCount} · Grok Bot {report.GrokBotCount}";
         if (report.HeadlessCount > 0) _mixSources += $" · 云端 {report.HeadlessCount}";
         var discount = UsageEvents.FormatDiscount(report.TotalCny, report.TotalCents, report.UsdCnyRate);
@@ -947,16 +967,21 @@ sealed class ReportForm : Form
         if (_models.Columns["cloud"] is { } modelCloud)
             modelCloud.Visible = report.Models.Any(row => row.HeadlessCount > 0);
 
-        _detailEvents = report.Events;
+        _detailEvents = _hideEmpty.Checked
+            ? report.Events.Where(ev => !UsageEvents.IsEmptyEvent(ev)).ToArray()
+            : report.Events;
+        var hidden = _hideEmpty.Checked ? report.Events.Count(UsageEvents.IsEmptyEvent) : 0;
         if (_grid.Columns["user"] is { } userCol)
             userCol.Visible = _state().IsTeam;
         if (_grid.Columns["account"] is { } accountCol)
             accountCol.Visible = _accounts.Count > 1;
         ApplyPaging();
         var empty = StatusText.FormatReportFilterEmpty(_all.Count);
-        _detailsLabel.Text = _all.Count == 0 || report.Events.Count > 0 || empty.Length == 0
+        var head = _all.Count == 0 || report.Events.Count > 0 || empty.Length == 0
             ? "明细"
             : "明细 · " + empty;
+        if (hidden > 0) head += $" · 已隐藏 {hidden:N0} 条空记录";
+        _detailsLabel.Text = head;
         var wide = ClientSize.Width >= UiLayout.ScalePx(1280, DeviceDpi);
         ApplyGridMetrics(_models, UiLayout.ScalePx(wide ? 32 : DesignHeaderH, DeviceDpi), UiLayout.ScalePx(wide ? 26 : DesignRowH, DeviceDpi), ModelMinWidths, DeviceDpi);
         ApplyGridMetrics(_grid, UiLayout.ScalePx(wide ? 32 : DesignHeaderH, DeviceDpi), UiLayout.ScalePx(wide ? 26 : DesignRowH, DeviceDpi), DetailMinWidths, DeviceDpi);
@@ -982,6 +1007,14 @@ sealed class ReportForm : Form
         if (!_ready) return;
         _pageIndex = 0;
         ApplyPaging();
+    }
+
+    /// <summary>空记录开关只影响明细列表，KPI 和按模型统计在 Rust 侧已经排除过了，不用重算。</summary>
+    void OnHideEmptyChanged()
+    {
+        if (!_ready) return;
+        _pageIndex = 0;
+        ApplyDetails();
     }
 
     void GoPage(int index)
