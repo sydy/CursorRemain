@@ -264,9 +264,10 @@ sealed class FlyoutForm : Form
 
     float ComputeHeight()
     {
+        // 2 * Pad 已包含顶部与底部内边距，这里不能再追加 Pad，否则工具栏下方会多出一截空白。
         var h = 2 * Pad + HeaderH + HeaderGap + CursorCardHeight();
         if (_showsDoubao) h += CardGap + DoubaoCardHeight();
-        h += CardGap + ToolbarH + Pad;
+        h += CardGap + ToolbarH;
         return h;
     }
 
