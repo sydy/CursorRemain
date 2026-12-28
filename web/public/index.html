@@ -353,17 +353,6 @@
         <div class="meta-line" id="doubao-meta-line"></div>
         <p class="estimate-note" id="doubao-estimate-note"></p>
 
-        <section class="card quota-detail-card" id="doubao-quota-details" aria-labelledby="doubao-quota-details-title">
-          <div class="card-head quota-detail-head">
-            <div>
-              <h2 id="doubao-quota-details-title">积分获取明细</h2>
-              <p class="hint">来自豆包「可用额度」接口，仅展示未到期的积分来源、已用与到期时间</p>
-            </div>
-            <span id="doubao-quota-details-summary" class="hint"></span>
-          </div>
-          <div id="doubao-quota-details-body" class="quota-detail-body"></div>
-        </section>
-
         <section class="card trend-card usage-chart-card" aria-label="豆包用量走势">
           <div class="card-head trend-head usage-chart-head">
             <div class="trend-title-wrap">
@@ -469,6 +458,23 @@
 
       <footer class="foot" id="foot-note"></footer>
     </main>
+  </div>
+
+  <div id="doubao-quota-details" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="doubao-quota-details-title">
+    <div class="modal-backdrop" data-close-quota-details></div>
+    <div class="modal-card quota-modal-card card">
+      <div class="modal-head quota-modal-head">
+        <div class="quota-modal-top">
+          <h2 id="doubao-quota-details-title">积分获取明细</h2>
+          <button id="doubao-quota-details-close" class="btn ghost small" type="button">关闭</button>
+        </div>
+        <div class="quota-modal-sub">
+          <p class="hint">来自豆包「可用额度」接口，仅展示未到期的积分来源、已用与到期时间</p>
+          <span id="doubao-quota-details-summary" class="hint quota-detail-summary"></span>
+        </div>
+      </div>
+      <div id="doubao-quota-details-body" class="quota-detail-body quota-detail-body-modal"></div>
+    </div>
   </div>
 
   <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">

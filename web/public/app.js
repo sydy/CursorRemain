@@ -241,6 +241,7 @@
     doubaoFilterBadge: $("#doubao-filter-badge"),
     doubaoKpi: $("#doubao-kpi"),
     doubaoQuotaDetails: $("#doubao-quota-details"),
+    doubaoQuotaDetailsClose: $("#doubao-quota-details-close"),
     doubaoQuotaDetailsBody: $("#doubao-quota-details-body"),
     doubaoQuotaDetailsSummary: $("#doubao-quota-details-summary"),
     doubaoMeta: $("#doubao-meta-line"),
@@ -351,6 +352,7 @@
     compareReport: null,
     doubaoQuotaAccounts: [],
     quotaDetailsExpanded: {},
+    quotaDetailsOpen: false,
     settingsOpen: false,
     // 数据库查询模式（线上 Web 使用；桌面端与本地演示仍走内存快照）
     dbMode: false,
@@ -2324,8 +2326,9 @@
           );
         }
         const hint = action.hint || "查看明细";
+        const popup = action.dialog ? ' aria-haspopup="dialog"' : "";
         return (
-          `<button type="button" class="kpi kpi-link" data-kpi-target="${escapeHtml(action.target || "")}" ` +
+          `<button type="button" class="kpi kpi-link" data-kpi-target="${escapeHtml(action.target || "")}"${popup} ` +
           `aria-label="${escapeHtml(`${label} ${value}，${hint}`)}"${titleAttr}>` +
           `<div class="kpi-label"><span>${escapeHtml(label)}</span><span class="kpi-link-hint">${escapeHtml(hint)} ›</span></div>` +
           `<div class="kpi-value">${escapeHtml(value)}</div>` +
@@ -3621,7 +3624,7 @@
       let sub = "暂未同步豆包额度";
       if (summary.errorCount > 0) sub = "额度刷新异常，请在桌面端重新登录豆包";
       else if (summary.scopeCount > 0) sub = "请在桌面端更新并刷新豆包额度";
-      return ["剩余积分", "—", sub, sourceTip, { target: "doubao-quota-details", hint: "查看明细" }];
+      return ["剩余积分", "—", sub, sourceTip, { target: "doubao-quota-details", hint: "查看明细", dialog: true }];
     }
     const parts = [];
     if (summary.counted > 1) parts.push(`${summary.counted} 个账号合计`);
@@ -3635,7 +3638,7 @@
       return `${name}可用 ${R.formatPoints(item.points)} 积分${time}${item.hasError ? "（额度刷新异常）" : ""}`;
     });
     detailLines.push(sourceTip);
-    return ["剩余积分", R.formatPoints(summary.points), parts.join(" · "), detailLines.join("；"), { target: "doubao-quota-details", hint: "查看明细" }];
+    return ["剩余积分", R.formatPoints(summary.points), parts.join(" · "), detailLines.join("；"), { target: "doubao-quota-details", hint: "查看明细", dialog: true }];
   }
 
   function doubaoQuotaCategoryLabel(category) {
@@ -3798,15 +3801,18 @@
     }
   }
 
-  function jumpToDoubaoQuotaDetails() {
-    const target = el.doubaoQuotaDetails || $("#doubao-quota-details");
-    if (!target) return;
-    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
-    target.classList.remove("is-flash");
-    void target.offsetWidth;
-    target.classList.add("is-flash");
-    window.setTimeout(() => target.classList.remove("is-flash"), 1600);
+  function openDoubaoQuotaDetails() {
+    if (!el.doubaoQuotaDetails) return;
+    state.quotaDetailsExpanded = {};
+    renderDoubaoQuotaDetails();
+    state.quotaDetailsOpen = true;
+    el.doubaoQuotaDetails.classList.remove("hidden");
+    if (el.doubaoQuotaDetailsClose) el.doubaoQuotaDetailsClose.focus();
+  }
+
+  function closeDoubaoQuotaDetails() {
+    state.quotaDetailsOpen = false;
+    if (el.doubaoQuotaDetails) el.doubaoQuotaDetails.classList.add("hidden");
   }
 
   function doubaoRecordListPoints(rec) {
@@ -4061,7 +4067,7 @@
 
   function renderDoubao() {
     if (!state.snap || !el.doubaoKpi) return;
-    renderDoubaoQuotaDetails();
+    if (state.quotaDetailsOpen) renderDoubaoQuotaDetails();
     if (state.dbMode) {
       const filterCount = activeDoubaoFilterCount();
       el.doubaoFilterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "当前月";
@@ -4442,7 +4448,12 @@
     }
     if (el.cloudDeleteConfirm) el.cloudDeleteConfirm.addEventListener("click", onCloudDeleteConfirm);
     document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && state.settingsOpen) closeSettings();
+      if (ev.key !== "Escape") return;
+      if (state.quotaDetailsOpen) {
+        closeDoubaoQuotaDetails();
+        return;
+      }
+      if (state.settingsOpen) closeSettings();
     });
 
     el.tabCursor.addEventListener("click", () => switchView("cursor"));
@@ -4453,8 +4464,18 @@
         if (!trigger) return;
         const target = document.getElementById(trigger.getAttribute("data-kpi-target") || "");
         if (!target) return;
-        if (target.id === "doubao-quota-details") jumpToDoubaoQuotaDetails();
+        if (target.id === "doubao-quota-details") openDoubaoQuotaDetails();
         else target.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
+    if (el.doubaoQuotaDetailsClose) {
+      el.doubaoQuotaDetailsClose.addEventListener("click", closeDoubaoQuotaDetails);
+    }
+    if (el.doubaoQuotaDetails) {
+      el.doubaoQuotaDetails.addEventListener("click", (ev) => {
+        if (ev.target && ev.target.matches && ev.target.matches("[data-close-quota-details]")) {
+          closeDoubaoQuotaDetails();
+        }
       });
     }
     if (el.doubaoQuotaDetailsBody) {
