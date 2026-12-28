@@ -41,7 +41,7 @@ readonly struct FlyoutTheme
     public Color CursorCardBg => Dark ? H(0x111C2D) : H(0xFFFFFF);
     public Color CursorCardGlow => Dark ? H(0x4380FF, 0.13) : H(0x3B82F6, 0.06);
     public Color CursorBorder => Dark ? W(0.085) : H(0x94A3B8, 0.18);
-    public Color CursorCardShadow => Dark ? H(0x000000, 0.24) : H(0x254480, 0.11);
+    public Color CursorCardShadow => Dark ? H(0x000000, 0.24) : H(0x0F172A, 0.10);
     public Color CursorHeaderTitle => Dark ? H(0xF3F7FF) : H(0x0F172A);
     public Color CursorNumber => Dark ? H(0xF4F8FF) : H(0x0F172A);
     public Color CursorLabel => Dark ? H(0x8FA3BF) : H(0x74849A);
@@ -102,7 +102,7 @@ readonly struct FlyoutTheme
     public Color DoubaoCardBg => Dark ? H(0x1A1B24) : H(0xFFFFFF);
     public Color DoubaoCardGlow => Dark ? H(0xF5B45A, 0.11) : H(0xFBBF24, 0.09);
     public Color DoubaoBorder => Dark ? W(0.08) : H(0xB48C5A, 0.16);
-    public Color DoubaoCardShadow => Dark ? H(0x000000, 0.28) : H(0x785628, 0.10);
+    public Color DoubaoCardShadow => Dark ? H(0x000000, 0.28) : H(0x0F172A, 0.10);
     public float DoubaoSwirlOpacity => Dark ? 0.16f : 0.10f;
     public Color DoubaoTitle => Dark ? H(0xF3F7FF) : H(0x0F172A);
     public Color DoubaoNumber => Dark ? H(0xFFE2B4) : H(0x8F4F12);

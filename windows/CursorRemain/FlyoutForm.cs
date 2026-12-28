@@ -69,6 +69,7 @@ sealed class FlyoutForm : Form
     bool _showsDoubao;
     string _trendStyle = "bars";
     float _s = 1f;
+    FlyoutShadowWindow? _shadow;
 
     FlyoutTheme Theme => new(!UiChrome.UseLightTheme());
     bool CursorReady => _usage is not null;
@@ -161,10 +162,8 @@ sealed class FlyoutForm : Form
     {
         get
         {
-            const int CsDropShadow = 0x00020000;
             const int WsExToolwindow = 0x00000080;
             var cp = base.CreateParams;
-            cp.ClassStyle |= CsDropShadow;
             cp.ExStyle |= WsExToolwindow;
             return cp;
         }
@@ -204,9 +203,24 @@ sealed class FlyoutForm : Form
         var screen = Screen.FromPoint(anchor).WorkingArea;
         var (x, y) = UiLayout.FitPopup(screen.Left, screen.Top, screen.Right, screen.Bottom, Width, Height, anchor.X, anchor.Y);
         Location = new Point(x, y);
-        if (!Visible) Show();
-        else BringToFront();
+        if (!Visible)
+        {
+            SyncShadow();
+            Show();
+        }
+        else
+        {
+            SyncShadow();
+            BringToFront();
+        }
         _activateTimer.Start();
+    }
+
+    void SyncShadow()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        _shadow ??= new FlyoutShadowWindow();
+        _shadow.Sync(this, Theme.Dark);
     }
 
     public void PopupNearTray() => PopupNear(Cursor.Position);
@@ -222,6 +236,7 @@ sealed class FlyoutForm : Form
     {
         base.OnDpiChanged(e);
         ApplyScaledSize();
+        if (Visible) SyncShadow();
         Invalidate();
     }
 
@@ -229,6 +244,20 @@ sealed class FlyoutForm : Form
     {
         base.OnSizeChanged(e);
         ApplyRoundedRegion();
+        if (Visible) SyncShadow();
+    }
+
+    protected override void OnLocationChanged(EventArgs e)
+    {
+        base.OnLocationChanged(e);
+        if (Visible) SyncShadow();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (Visible) SyncShadow();
+        else _shadow?.Hide();
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -329,6 +358,7 @@ sealed class FlyoutForm : Form
     public void RefreshChrome()
     {
         BackColor = Theme.PanelBase;
+        if (Visible) SyncShadow();
         Invalidate();
     }
 
@@ -537,12 +567,15 @@ sealed class FlyoutForm : Form
     void DrawSoftShadow(Graphics g, RectangleF dRect, float radius, Color shadow, float spread = 8f, float offsetY = 4f)
     {
         if (shadow.A <= 0) return;
-        const int layers = 8;
+        // 以 16 层低透明度圆角矩形叠加模拟 SwiftUI 高斯阴影：亮色每层约 1/255，
+// 峰值透明度约 6%，向外逐层衰减，避免 8 层高 alpha 叠加产生的厚重硬边与分层感。
+        const int layers = 16;
+        const double peakScale = 0.55;
+        var alpha = Math.Clamp((int)Math.Round(shadow.A * peakScale / layers), 1, 255);
         for (var i = layers; i >= 1; i--)
         {
             var grow = spread * i / layers;
             var r = new RectangleF(dRect.X - grow, dRect.Y - grow + offsetY, dRect.Width + grow * 2, dRect.Height + grow * 2);
-            var alpha = (int)Math.Round(shadow.A * 0.20);
             FillRound(g, r, radius + grow, Color.FromArgb(alpha, shadow.R, shadow.G, shadow.B));
         }
     }
@@ -1690,6 +1723,8 @@ sealed class FlyoutForm : Form
             _activateTimer.Dispose();
             _holdTimer.Dispose();
             _hideTimer.Dispose();
+            _shadow?.Dispose();
+            _shadow = null;
             foreach (var font in _fonts.Values) font.Dispose();
             _fonts.Clear();
         }
