@@ -174,10 +174,10 @@ public struct Account: Equatable, Sendable, Codable {
     public var billingCycleEnd: String
     public var reportStartDate: String
     public var reportEndDate: String
-    /// 豆包账号的真实头像地址（登录/刷新时从网页 SSR 取），Cursor 账号留空。
+    /// 豆包账号的真实头像地址（登录/刷新时从网页 SSR 取），Gork Build 账号留空。
     public var avatarURL: String
-    /// 该账号在 Cursor 客户端里的完整登录态快照（cursorAuth/* 原始键值 JSON）。
-    /// 只存本机、加密落盘，不参与云同步；切换 Cursor 账号时整份替换，避免残留上一个账号的登录字段。
+    /// 该账号在 Gork Build 客户端里的完整登录态快照（cursorAuth/* 原始键值 JSON）。
+    /// 只存本机、加密落盘，不参与云同步；切换 Gork Build 账号时整份替换，避免残留上一个账号的登录字段。
     public var authSnapshot: String
 
     public init(
@@ -314,7 +314,7 @@ public struct AppConfig: Equatable, Sendable {
     public var accounts: [Account]
     public var activeAccountId: String
     public var activeAccountUpdatedAt: String
-    /// 浮窗展示哪个豆包账号。不属于 Cursor 会话，也不参与云同步。
+    /// 浮窗展示哪个豆包账号。不属于 Gork Build 会话，也不参与云同步。
     public var activeDoubaoAccountId: String
     public var settingsFieldUpdatedAt: [String: String]
     public var refreshIntervalMinutes: Int
@@ -446,7 +446,7 @@ public struct AppConfig: Equatable, Sendable {
         return true
     }
 
-    /// 「当前账号」永远是 Cursor 账号：菜单栏圆环、告警和历史只认它。
+    /// 「当前账号」永远是 Gork Build 账号：菜单栏圆环、告警和历史只认它。
     public var cursorAccounts: [Account] {
         accounts.filter(\.isCursor)
     }
@@ -1076,7 +1076,7 @@ public enum ConfigStore {
         var activeId = cfg.activeAccountId.trimmingCharacters(in: .whitespaces)
         if !token.isEmpty {
             let active = accounts.first(where: { $0.id == activeId && $0.isCursor })
-            // 只有 Cursor 账号参与 session_token 对账：豆包 Cookie 永远不是 Cursor Token。
+            // 只有 Gork Build 账号参与 session_token 对账：豆包 Cookie 永远不是 Gork Build Token。
             if active == nil || active?.token != token {
                 let createdEmpty = cfg.cursorAccounts.isEmpty
                 if let result = try? cfg.upsertAccount(token: token, activate: true) {

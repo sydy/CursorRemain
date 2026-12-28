@@ -1,6 +1,6 @@
 # 余量计 Remain · 云端用量与账号管理（remain.harker.cn）
 
-把桌面端原来的「用量报表 / 账号对比 / 额度总览 / 账号与成本设置」搬到 Web：Cursor 与豆包两个页签、筛选条件持久化、KPI、模型汇总与模型堆叠走势（Cursor 按日/按小时、豆包按日；实付/Token/次数切换、模型图例显隐、点柱条筛选单日）、明细表与 CSV 导出；账号对比与 CSV；额度总览；设置（成本参数、账号改名/实际月费/默认账号/移除）；云账号注册、邮箱验证、找回密码、改密与注销。豆包按 `cost_text` 汇总消耗积分、按记录原价统计节省积分，并按统一参考口径估算对话 Token 用量（非真实 Token 数据）；豆包 KPI 另有「剩余积分」块，直接展示桌面端从豆包「可用额度」接口（`quota_balance/detail`）同步的真实可用积分（多账号合计、随账号筛选切换）。桌面端已移除报表、对比、账号编辑、成本参数和完整云账号管理入口，只保留轻量浮窗、账号添加/切换与云端入口。
+把桌面端原来的「用量报表 / 账号对比 / 额度总览 / 账号与成本设置」搬到 Web：Gork Build 与豆包两个页签、筛选条件持久化、KPI、模型汇总与模型堆叠走势（Gork Build 按日/按小时、豆包按日；实付/Token/次数切换、模型图例显隐、点柱条筛选单日）、明细表与 CSV 导出；账号对比与 CSV；额度总览；设置（成本参数、账号改名/实际月费/默认账号/移除）；云账号注册、邮箱验证、找回密码、改密与注销。豆包按 `cost_text` 汇总消耗积分、按记录原价统计节省积分，并按统一参考口径估算对话 Token 用量（非真实 Token 数据）；豆包 KPI 另有「剩余积分」块，直接展示桌面端从豆包「可用额度」接口（`quota_balance/detail`）同步的真实可用积分（多账号合计、随账号筛选切换）。桌面端已移除报表、对比、账号编辑、成本参数和完整云账号管理入口，只保留轻量浮窗、账号添加/切换与云端入口。
 
 线上地址：<https://remain.harker.cn>（独立二级域名，不与其它服务共用）
 
@@ -38,14 +38,14 @@ python3 server.py --host 127.0.0.1 --port 18090 --sync-url http://127.0.0.1:8010
 
 - 浏览器用「余量计 Remain」云同步账号（邮箱 + 密码）登录；`POST /api/login` 向云同步服务 `/v1/auth/login` 换取访问令牌，放进 `HttpOnly; Secure; SameSite=Lax` Cookie（`cr_web_token`），服务端不保存密码。
 - 认证接口：`POST /api/register`、`POST /api/verify-email`、`POST /api/resend-verification`、`POST /api/password-reset/request`、`POST /api/password-reset/confirm`，均代理到云同步服务并透传业务错误。
-- `GET /api/snapshot` 用 Cookie/`Authorization: Bearer` 读取 `/v1/me` 与 `/v1/store`，按白名单下发账号、设置、Cursor 用量、豆包用量和 `doubao_accounts` 额度概要；Token、密码、Cookie 等敏感字段不会下发，`Cache-Control: no-store`。
+- `GET /api/snapshot` 用 Cookie/`Authorization: Bearer` 读取 `/v1/me` 与 `/v1/store`，按白名单下发账号、设置、Gork Build 用量、豆包用量和 `doubao_accounts` 额度概要；Token、密码、Cookie 等敏感字段不会下发，`Cache-Control: no-store`。
 - 数据库查询模式：`GET /api/bootstrap` 读取云端轻量元数据（账号、设置、额度、筛选可选项与记录数，不下发明细）；`GET /api/query/cursor`、`/api/query/doubao` 接收筛选、搜索、排序、分页参数（`page_size=0` 返回全量用于导出），`/api/query/compare` 返回账号对比；服务端从 SQLite 明细索引表查询并返回当前页、KPI、模型汇总、走势与分页信息，浏览器 IndexedDB 只缓存轻量 bootstrap。桌面端本地桥接与 `--snapshot` 本地演示仍走 `/api/snapshot` 整包快照。
 - 云端写入：`PATCH /api/settings`（成本参数）、`PATCH /api/accounts/{id}`（改名/实际月费）、`POST /api/accounts/{id}/active`（默认账号）、`DELETE /api/accounts/{id}`（移除账号）；`POST /api/cloud/password`、`POST /api/cloud/logout`、`DELETE /api/cloud/account` 代理云账号管理。写入时读取最新快照后带 `revision` 做乐观锁更新，冲突自动重试。
 - 只支持云同步的「服务器保存明细」模式；旧版端到端信封模式会提示到桌面端切换。
 - 也接受 `Authorization: Bearer <token>`（用于接口排查与自动测试）。
 - 云同步快照随桌面端同步（客户端最多上传近 120 天明细；同步服务支持 gzip 压缩请求体，快照按 4MB 明文预算裁剪），因此 Web 上能看到的时间范围以快照为准。
-- 筛选条件、搜索、排序、当前页签和走势指标保存在浏览器 `localStorage`（文件/受限环境下用 `window.name` 兜底）；Cursor 页首次打开与点「重置」默认「本额度周期」（按默认账号计费周期的起止日期；切到单个账号或点「查看该账号用量」时跟随该账号周期），豆包页默认东八区当前自然月。
-- 日期筛选使用自绘日期范围选择器：Cursor 快捷预设含「本额度周期」（今天、昨天、近 7/30/90 天、本月、上月、今年、全部时间），豆包页不含「本额度周期」；双月日历、年月下拉跳转、起止点选/反序自动交换、单日选择、悬停预览区间、键盘方向键与 Esc 关闭；移动端转为底部抽屉。当前条件以 chips 展示，除默认本额度周期/当前月外均可单项移除；「已筛选 N 项」只统计非默认条件。
+- 筛选条件、搜索、排序、当前页签和走势指标保存在浏览器 `localStorage`（文件/受限环境下用 `window.name` 兜底）；Gork Build 页首次打开与点「重置」默认「本额度周期」（按默认账号计费周期的起止日期；切到单个账号或点「查看该账号用量」时跟随该账号周期），豆包页默认东八区当前自然月。
+- 日期筛选使用自绘日期范围选择器：Gork Build 快捷预设含「本额度周期」（今天、昨天、近 7/30/90 天、本月、上月、今年、全部时间），豆包页不含「本额度周期」；双月日历、年月下拉跳转、起止点选/反序自动交换、单日选择、悬停预览区间、键盘方向键与 Esc 关闭；移动端转为底部抽屉。当前条件以 chips 展示，除默认本额度周期/当前月外均可单项移除；「已筛选 N 项」只统计非默认条件。
 - 页签栏右侧可切换外观模板：默认「亮色」，可切换「暗色」或「自动（跟随系统）」；选择保存在 `localStorage` 的 `cursorremain.theme.v1`，加载样式前由 `theme.js` 写入 `data-theme`，首屏不闪烁。
 
 ### 与桌面端口径对齐

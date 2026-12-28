@@ -681,7 +681,7 @@ sealed class FlyoutForm : Form
         g.DrawLine(pen, SP(cx, cy), SP(cx + 2.2f, cy + 1.3f));
     }
 
-    // ---------- Cursor 卡片 ----------
+    // ---------- Gork Build 卡片 ----------
 
     void DrawCursorCard(Graphics g, FlyoutTheme th, RectangleF rect)
     {
@@ -723,7 +723,7 @@ sealed class FlyoutForm : Form
         var iconRect = new RectangleF(rect.X, rect.Y + (rect.Height - 26) / 2f, 26, 26);
         FlyoutArtwork.Draw(g, FlyoutArtwork.CursorAppIcon, SR(iconRect));
         var titleX = rect.X + 26 + 8;
-        DrawText(g, "Cursor", 16f, FontStyle.Bold, th.CursorHeaderTitle, new RectangleF(titleX, rect.Y, 70, rect.Height), StringAlignment.Near, StringAlignment.Center);
+        DrawText(g, "Gork Build", 16f, FontStyle.Bold, th.CursorHeaderTitle, new RectangleF(titleX, rect.Y, 110, rect.Height), StringAlignment.Near, StringAlignment.Center);
 
         var rawPlan = _usage?.MembershipType;
         if (string.IsNullOrWhiteSpace(rawPlan)) rawPlan = _accountMembership;
@@ -736,7 +736,7 @@ sealed class FlyoutForm : Form
             && !accountLabel.Equals(rawPlan?.Trim(), StringComparison.OrdinalIgnoreCase))
             parts.Add(accountLabel);
         var pillText = string.Join(" · ", parts);
-        var pillX = titleX + TextWidth(g, "Cursor", 16f, FontStyle.Bold) + 8;
+        var pillX = titleX + TextWidth(g, "Gork Build", 16f, FontStyle.Bold) + 8;
         if (!string.IsNullOrWhiteSpace(pillText))
         {
             var maxW = Math.Max(0, rect.Right - (CursorReady ? 26 : 0) - 8 - pillX);

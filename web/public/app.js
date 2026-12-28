@@ -1459,7 +1459,7 @@
     }
     if (el.accountsManage) {
       if (!state.accounts.length) {
-        el.accountsManage.innerHTML = '<div class="quota-empty">还没有 Cursor 账号。</div>';
+        el.accountsManage.innerHTML = '<div class="quota-empty">还没有 Gork Build 账号。</div>';
       } else {
         el.accountsManage.innerHTML = state.accounts.map((acc) => {
           const active = acc.id === state.activeAccountId;
@@ -2251,7 +2251,7 @@
             : "云端快照里还没有豆包使用明细，先在桌面端刷新一次并同步。";
       }
     } else if (!state.accounts.length) {
-      banner = "还没有可查看的 Cursor 账号，先在桌面端添加账号。";
+      banner = "还没有可查看的 Gork Build 账号，先在桌面端添加账号。";
     } else if (state.current && state.current.teamScope && !Number(state.current.report.eventCount || 0)) {
       banner = "当前云端还没有「全员」用量明细；桌面端同步团队用量后会自动显示。";
     } else if (state.dbMode ? !(state.queryMeta && state.queryMeta.cursor && Number(state.queryMeta.cursor.event_count) > 0) : !state.allEvents.length) {
@@ -2533,7 +2533,7 @@
     syncDateTrigger("cursor");
     persistQueryState();
     render();
-    toast(`已筛选 ${date} 当日 Cursor 明细，点「重置」返回本额度周期`);
+    toast(`已筛选 ${date} 当日 Gork Build 明细，点「重置」返回本额度周期`);
   }
 
   /* ---------- 模型用量堆叠图（按日 / 按小时） ---------- */
@@ -2984,8 +2984,8 @@
     state.compareReport = report;
     if (el.compareMeta) el.compareMeta.textContent = report.rows.length ? `${report.rows.length} 个账号 · ${report.groups.length} 个渠道` : "";
     if (!report.rows.length) {
-      if (el.compareHint) el.compareHint.textContent = "还没有可对比的 Cursor 账号。";
-      el.compareWrap.innerHTML = '<div class="compare-empty">还没有可对比的 Cursor 账号</div>';
+      if (el.compareHint) el.compareHint.textContent = "还没有可对比的 Gork Build 账号。";
+      el.compareWrap.innerHTML = '<div class="compare-empty">还没有可对比的 Gork Build 账号</div>';
       return;
     }
     const mixed = R.compareWindowsMixed(report.rows);
@@ -3171,7 +3171,7 @@
       }
     }
     if (!cursorAccounts.length) {
-      el.cursorQuotaGrid.innerHTML = '<div class="quota-empty">还没有 Cursor 账号。</div>';
+      el.cursorQuotaGrid.innerHTML = '<div class="quota-empty">还没有 Gork Build 账号。</div>';
     } else {
       el.cursorQuotaGrid.innerHTML = cursorAccounts.map((acc) => {
         const start = quotaDatePart(acc.billing_cycle_start);

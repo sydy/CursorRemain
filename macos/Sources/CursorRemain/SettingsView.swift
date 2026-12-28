@@ -403,11 +403,11 @@ struct SettingsRootView: View {
                 Button("登录新账号") { loginNewAccount() }
                     .buttonStyle(.borderedProminent)
                     .disabled(importing)
-                InfoHint(text: "用 Cursor 官方 CLI 生成授权链接，在本窗口内完成登录，不跳默认浏览器；该账号也会同步成为 cursor-agent 的命令行登录账号。")
+                InfoHint(text: "用 Gork Build 官方 CLI 生成授权链接，在本窗口内完成登录，不跳默认浏览器；该账号也会同步成为 cursor-agent 的命令行登录账号。")
             }
             HStack(spacing: 6) {
                 Text("粘贴已有 Token").font(.headline)
-                InfoHint(text: "每行一个 Token；已在 Cursor 登录时点「从 Cursor 导入」即可。")
+                InfoHint(text: "每行一个 Token；已在 Gork Build 登录时点「从 Gork Build 导入」即可。")
             }
             .padding(.top, 4)
             TextEditor(text: $tokenText)
@@ -418,7 +418,7 @@ struct SettingsRootView: View {
             HStack {
                 Button("添加") { Task { await addPastedAccounts() } }
                     .disabled(importing)
-                Button("从 Cursor 导入") { Task { await importFrom(prefer: "cursor-app") } }
+                Button("从 Gork Build 导入") { Task { await importFrom(prefer: "cursor-app") } }
                     .disabled(importing)
                 Spacer()
                 Button("完成") { addOpen = false }
@@ -817,8 +817,8 @@ struct SettingsRootView: View {
         .buttonStyle(.bordered)
         .controlSize(.small)
         .disabled(busy)
-        .help("让 Cursor 客户端切换到「\(account.displayLabel)」：优先无感热切，不退出登录；必要时会重新打开 Cursor")
-        .accessibilityLabel("切换 Cursor 到 \(account.displayLabel)")
+        .help("让 Gork Build 客户端切换到「\(account.displayLabel)」：优先无感热切，不退出登录；必要时会重新打开 Gork Build")
+        .accessibilityLabel("切换 Gork Build 到 \(account.displayLabel)")
     }
 
     var accountEditor: some View {
@@ -829,7 +829,7 @@ struct SettingsRootView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("让 Cursor 使用此账号") { Task { await loginToCursor() } }
+                Button("让 Gork Build 使用此账号") { Task { await loginToCursor() } }
                     .buttonStyle(.plain)
                     .font(.caption)
                     .foregroundStyle(Color.accentColor)
@@ -1085,7 +1085,7 @@ struct SettingsRootView: View {
     func loginWithAgentCLI(profileId: String) async {
         if importing { return }
         importing = true
-        store.importStatus = "正在向 Cursor 申请授权链接…"
+        store.importStatus = "正在向 Gork Build 申请授权链接…"
         let outcome = await PasswordLoginController.shared.runAgentCLI(profileId: profileId)
         importing = false
         switch outcome {
@@ -1218,11 +1218,11 @@ struct SettingsRootView: View {
 
     func loginToCursor() async {
         importing = true
-        store.importStatus = "正在写入 Cursor…"
+        store.importStatus = "正在写入 Gork Build…"
         let result = await store.loginToCursor(confirmClose: { running in
             if !running { return true }
             let alert = NSAlert()
-            alert.messageText = "让 Cursor 使用此账号"
+            alert.messageText = "让 Gork Build 使用此账号"
             alert.informativeText = CursorAuth.confirmCloseMessage
             alert.addButton(withTitle: "关闭并写入")
             alert.addButton(withTitle: "取消")
@@ -1230,7 +1230,7 @@ struct SettingsRootView: View {
         })
         importing = false
         store.importStatus = result.message
-        hint = result.ok ? "已写入 Cursor" : result.message
+        hint = result.ok ? "已写入 Gork Build" : result.message
     }
 
     var storageBinding: Binding<String> {

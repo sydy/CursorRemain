@@ -131,7 +131,7 @@
     <main>
       <div class="views-bar">
         <nav class="view-tabs" role="tablist" aria-label="数据视图">
-          <button id="tab-cursor" class="view-tab active" type="button" role="tab" aria-selected="true" data-view="cursor">Cursor 用量</button>
+          <button id="tab-cursor" class="view-tab active" type="button" role="tab" aria-selected="true" data-view="cursor">Gork Build 用量</button>
           <button id="tab-doubao" class="view-tab" type="button" role="tab" aria-selected="false" data-view="doubao">豆包使用明细 <span id="doubao-tab-count" class="tab-count"></span></button>
           <button id="tab-compare" class="view-tab" type="button" role="tab" aria-selected="false" data-view="compare">账号对比</button>
           <button id="tab-quota" class="view-tab" type="button" role="tab" aria-selected="false" data-view="quota">额度总览</button>
@@ -229,7 +229,7 @@
         <section class="kpi-grid" id="kpi" aria-label="汇总指标"></section>
         <div class="meta-line" id="meta-line"></div>
 
-        <section class="card trend-card usage-chart-card" aria-label="Cursor 用量走势">
+        <section class="card trend-card usage-chart-card" aria-label="Gork Build 用量走势">
           <div class="card-head trend-head usage-chart-head">
             <div class="trend-title-wrap">
               <h2>用量走势</h2>
@@ -237,7 +237,7 @@
             </div>
             <div class="trend-actions">
               <span id="cursor-trend-hint" class="hint">点柱条筛选当日 · 虚线为日均</span>
-              <div class="segmented" id="cursor-trend-metrics" role="group" aria-label="Cursor 走势指标">
+              <div class="segmented" id="cursor-trend-metrics" role="group" aria-label="Gork Build 走势指标">
                 <button type="button" class="seg-btn active" data-metric="cny" aria-pressed="true">实付</button>
                 <button type="button" class="seg-btn" data-metric="tokens" aria-pressed="false">Token</button>
                 <button type="button" class="seg-btn" data-metric="count" aria-pressed="false">次数</button>
@@ -286,7 +286,7 @@
               <button id="empty-reset" class="btn ghost" type="button">清空筛选</button>
             </div>
           </div>
-          <div id="detail-pager" class="pager hidden" role="navigation" aria-label="Cursor 明细分页">
+          <div id="detail-pager" class="pager hidden" role="navigation" aria-label="Gork Build 明细分页">
             <button id="detail-prev" class="btn ghost small" type="button">上一页</button>
             <span id="detail-page-info" class="pager-info"></span>
             <button id="detail-next" class="btn ghost small" type="button">下一页</button>
@@ -440,7 +440,7 @@
       <div id="quota-view" class="view-section hidden">
         <section class="card quota-card">
           <div class="card-head">
-            <h2>Cursor 账号额度</h2>
+            <h2>Gork Build 账号额度</h2>
             <span id="cursor-quota-hint" class="hint"></span>
           </div>
           <div id="cursor-quota-summary" class="quota-summary"></div>
@@ -470,7 +470,7 @@
           </span>
           <div>
             <h2 id="settings-title">设置</h2>
-            <p class="settings-head-sub">费用分摊、Cursor 账号与云同步账号</p>
+            <p class="settings-head-sub">费用分摊、Gork Build 账号与云同步账号</p>
           </div>
         </div>
         <button id="settings-close" class="btn ghost small" type="button">关闭</button>
@@ -484,7 +484,7 @@
               </span>
               <div>
                 <h3>成本参数</h3>
-                <p class="settings-note">用于账号对比与 Cursor 报表的费用分摊，保存后同步到云端和桌面端。</p>
+                <p class="settings-note">用于账号对比与 Gork Build 报表的费用分摊，保存后同步到云端和桌面端。</p>
               </div>
             </div>
             <form id="cost-form" class="settings-form cost-form">

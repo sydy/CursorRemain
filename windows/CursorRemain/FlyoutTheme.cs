@@ -37,7 +37,7 @@ readonly struct FlyoutTheme
     public Color BrandFg => Dark ? H(0x8AC2A4) : H(0x5F8D72);
     public Color BrandHole => Dark ? H(0x162A23) : H(0xE5F2EA);
 
-    // Cursor 卡片
+    // Gork Build 卡片
     public Color CursorCardBg => Dark ? H(0x111C2D) : H(0xFFFFFF);
     public Color CursorCardGlow => Dark ? H(0x4380FF, 0.13) : H(0x3B82F6, 0.06);
     public Color CursorBorder => Dark ? W(0.085) : H(0x94A3B8, 0.18);

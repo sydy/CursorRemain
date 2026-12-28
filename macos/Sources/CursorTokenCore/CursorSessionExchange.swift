@@ -40,7 +40,7 @@ public enum CursorSessionExchangeError: Error, LocalizedError, Equatable, Sendab
     }
 }
 
-/// 把浏览器/号池里的 `WorkosCursorSessionToken`（含 type=web 的 JWT）兑换成 Cursor 客户端可用的 IDE 会话。
+/// 把浏览器/号池里的 `WorkosCursorSessionToken`（含 type=web 的 JWT）兑换成 Gork Build 客户端可用的 IDE 会话。
 /// 流程与「无感换号」一致：CSRF → loginDeepCallbackControl → auth/poll。
 public enum CursorSessionExchange {
     static let csrfURL = "https://cursor.com/api/csrf-token"
@@ -128,7 +128,7 @@ public enum CursorSessionExchange {
     ) async throws -> CursorIdeSession {
         let cookieValue = sessionCookieValue(from: sessionToken)
         guard !cookieValue.isEmpty else {
-            throw CursorSessionExchangeError.invalidToken("该账号的 Token 不是有效的 Cursor 登录会话，无法兑换 IDE 登录态。")
+            throw CursorSessionExchangeError.invalidToken("该账号的 Token 不是有效的 Gork Build 登录会话，无法兑换 IDE 登录态。")
         }
         let verifier = randomVerifier()
         let challenge = challenge(for: verifier)
@@ -154,10 +154,10 @@ public enum CursorSessionExchange {
             timeout: requestTimeout
         )
         if csrfResp.status == 0 {
-            throw CursorSessionExchangeError.transient("连接 Cursor 失败：\(csrfResp.transportError)")
+            throw CursorSessionExchangeError.transient("连接 Gork Build 失败：\(csrfResp.transportError)")
         }
         if csrfResp.status == 401 || csrfResp.status == 403 {
-            throw CursorSessionExchangeError.rejected("Cursor 拒绝了这个账号的登录态（HTTP \(csrfResp.status)），请重新登录该账号。")
+            throw CursorSessionExchangeError.rejected("Gork Build 拒绝了这个账号的登录态（HTTP \(csrfResp.status)），请重新登录该账号。")
         }
         guard csrfResp.status == 200 else {
             throw CursorSessionExchangeError.transient("获取 CSRF 失败（HTTP \(csrfResp.status)）")
@@ -166,7 +166,7 @@ public enum CursorSessionExchange {
         let csrf = ((csrfPayload["token"] as? String) ?? (csrfPayload["csrfToken"] as? String) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !csrf.isEmpty else {
-            throw CursorSessionExchangeError.rejected("Cursor 没有返回 CSRF token，账号登录态可能已失效，请重新登录。")
+            throw CursorSessionExchangeError.rejected("Gork Build 没有返回 CSRF token，账号登录态可能已失效，请重新登录。")
         }
 
         // 2) loginDeepCallbackControl
@@ -192,13 +192,13 @@ public enum CursorSessionExchange {
             timeout: requestTimeout
         )
         if callbackResp.status == 0 {
-            throw CursorSessionExchangeError.transient("连接 Cursor 失败：\(callbackResp.transportError)")
+            throw CursorSessionExchangeError.transient("连接 Gork Build 失败：\(callbackResp.transportError)")
         }
         if callbackResp.status == 401 || callbackResp.status == 403 {
             if callbackResp.text.contains("FRESH_SIGN_IN_REQUIRED") {
-                throw CursorSessionExchangeError.rejected("该账号的 Cursor 网页登录态已过期，需要重新登录该账号一次才能取得 IDE 登录态。")
+                throw CursorSessionExchangeError.rejected("该账号的 Gork Build 网页登录态已过期，需要重新登录该账号一次才能取得 IDE 登录态。")
             }
-            throw CursorSessionExchangeError.rejected("Cursor 拒绝兑换 IDE 登录态（HTTP \(callbackResp.status)），请重新登录该账号。")
+            throw CursorSessionExchangeError.rejected("Gork Build 拒绝兑换 IDE 登录态（HTTP \(callbackResp.status)），请重新登录该账号。")
         }
         guard callbackResp.status == 200 || callbackResp.status == 204 else {
             throw CursorSessionExchangeError.transient("loginDeepCallbackControl 失败（HTTP \(callbackResp.status)）")
@@ -224,7 +224,7 @@ public enum CursorSessionExchange {
             let resp = await http(method: "GET", url: pollURL, headers: pollHeaders, session: session, timeout: requestTimeout)
             lastBody = resp.text
             if resp.status == 401 || resp.status == 403 {
-                throw CursorSessionExchangeError.rejected("兑换结果被 Cursor 拒绝（HTTP \(resp.status)），请重新登录该账号。")
+                throw CursorSessionExchangeError.rejected("兑换结果被 Gork Build 拒绝（HTTP \(resp.status)），请重新登录该账号。")
             }
             if resp.status == 200, !resp.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                let obj = (try? JSONSerialization.jsonObject(with: Data(resp.text.utf8))) as? [String: Any]
@@ -389,9 +389,9 @@ public enum CursorSessionExchange {
                 : (CursorAuth.looksLikeEmail(account.email) ? account.email.trimmingCharacters(in: .whitespaces) : ""))
         var authId = session.authId.trimmingCharacters(in: .whitespaces)
         if authId.isEmpty { authId = Token.jwtSubject(jwt) }
-        let name = [displayName ?? "", account.label, email, "Cursor"]
+        let name = [displayName ?? "", account.label, email, "Gork Build"]
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty } ?? "Cursor"
+            .first { !$0.isEmpty } ?? "Gork Build"
         let plan = CursorAuth.stripePlan(membershipType ?? account.membershipType)
         var snapshot: [String: String] = [
             "cursorAuth/accessToken": jwt,

@@ -589,7 +589,7 @@ sealed class AccountEditorPanel : Panel
         _name = account?.DisplayLabel ?? "";
         _link1Text = doubao ? "重新登录" : "重命名";
         _link2Text = doubao ? "删除豆包账号" : "删除账号";
-        // Cursor 账号 token 失效时单给一个强调色的「重新登录」：豆包本来就有 link1，Cursor 原来只有重命名。
+        // Gork Build 账号 token 失效时单给一个强调色的「重新登录」：豆包本来就有 link1，Cursor 原来只有重命名。
         _showRelogin = !doubao && account is { AuthFailed: true };
         _fields.Visible = !doubao;
         _note.Visible = doubao;
@@ -837,7 +837,7 @@ sealed class AccountEditorPanel : Panel
         var link1Left = _link1.IsEmpty ? Math.Max(nameX, ClientSize.Width - PadX) : _link1.Left;
         var nameW = Math.Max(S(40), link1Left - S(10) - nameX);
         // 豆包行在表格里不列账号名（它自己就是那条提示），这里要写出来；
-        // Cursor 账号的名字上一行已经显示，再写一遍是重复。
+        // Gork Build 账号的名字上一行已经显示，再写一遍是重复。
         if (_doubao)
             TextRenderer.DrawText(g, _name, AccountFonts.Name,
                 new Rectangle(nameX, y, nameW, Math.Max(S(18), capSize.Height)), text,

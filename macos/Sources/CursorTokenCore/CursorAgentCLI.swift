@@ -1,6 +1,6 @@
 import Foundation
 
-/// Cursor 官方 CLI（`cursor-agent login`）的授权桥。
+/// Gork Build 官方 CLI（`cursor-agent login`）的授权桥。
 ///
 /// 桌面客户端的登录是 PKCE + 轮询：客户端生成 uuid/verifier，把
 /// `loginDeepControl?challenge=&uuid=` 交给浏览器，自己每 2 秒轮询

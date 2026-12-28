@@ -70,7 +70,7 @@ sealed partial class TrayContext
         var allTargets = _config.Accounts
             .Select(a =>
             {
-                // Cursor 账号优先用网页会话查额度：客户端重新登录会轮换 session token，
+                // Gork Build 账号优先用网页会话查额度：客户端重新登录会轮换 session token，
                 // 网页 Cookie 还能继续用，不会因为一次重新登录就把明细打空。
                 var hasWeb = a.Provider == AccountProvider.Cursor && !string.IsNullOrWhiteSpace(a.WebToken);
                 var includeDoubaoUsage = collect && a.Provider == AccountProvider.Doubao
@@ -222,7 +222,7 @@ sealed partial class TrayContext
         else if (cfg.CursorAccounts.Count == 0)
         {
             _usage = null;
-            _error = cfg.HasAnyAccount ? "未添加 Cursor 账号" : "未配置 Token，请打开设置粘贴";
+            _error = cfg.HasAnyAccount ? "未添加 Gork Build 账号" : "未配置 Token，请打开设置粘贴";
             _updated = null;
         }
         var doubao = outcomes.FirstOrDefault(o => o.Id == cfg.ActiveDoubaoAccount?.Id);

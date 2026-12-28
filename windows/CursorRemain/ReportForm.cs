@@ -8,7 +8,7 @@ sealed class ReportForm : Form
 {
     public readonly record struct ReportState(string Token, string AccountId, UsageSnapshot? Usage, bool IsTeam, CnySpendSettings Spend, string ReportStartDate = "", string ReportEndDate = "", ReportAllocationWindow? Allocation = null, string AccountLabel = "", bool WeeklyOnly = false, double? LastRemaining = null, IReadOnlyList<ReportAccount>? Accounts = null);
 
-    /// <summary>报表账号下拉里的一项：所有 Cursor 账号都能单独看，也能合起来看。</summary>
+    /// <summary>报表账号下拉里的一项：所有 Gork Build 账号都能单独看，也能合起来看。</summary>
     public readonly record struct ReportAccount(string Id, string Label, string Token);
 
     const int DesignWidth = 1100;
@@ -691,7 +691,7 @@ sealed class ReportForm : Form
         }
     }
 
-    /// <summary>把当前账号列表灌进下拉：第一项是「全部账号」，之后每个 Cursor 账号一项。</summary>
+    /// <summary>把当前账号列表灌进下拉：第一项是「全部账号」，之后每个 Gork Build 账号一项。</summary>
     void SyncAccountState(ReportState st)
     {
         IReadOnlyList<ReportAccount> next;

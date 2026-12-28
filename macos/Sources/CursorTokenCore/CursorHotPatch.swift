@@ -74,10 +74,10 @@ try{(function(){if(globalThis.__CRA_MAIN_HOT_AUTH__)return;globalThis.__CRA_MAIN
         backupDirectory: URL? = nil
     ) -> InstallResult {
         guard let url = mainScriptURL(for: install) else {
-            return InstallResult(ok: false, changed: false, message: "找不到 Cursor 主程序脚本，无法升级热切补丁。")
+            return InstallResult(ok: false, changed: false, message: "找不到 Gork Build 主程序脚本，无法升级热切补丁。")
         }
         guard let original = try? String(contentsOf: url, encoding: .utf8), !original.isEmpty else {
-            return InstallResult(ok: false, changed: false, message: "无法读取 Cursor 主程序脚本。")
+            return InstallResult(ok: false, changed: false, message: "无法读取 Gork Build 主程序脚本。")
         }
         if original.contains(mainMarkV3) {
             return InstallResult(ok: true, changed: false, message: "热切补丁已是 v3")
@@ -95,13 +95,13 @@ try{(function(){if(globalThis.__CRA_MAIN_HOT_AUTH__)return;globalThis.__CRA_MAIN
             }
         }
         guard let updated, updated != original else {
-            return InstallResult(ok: false, changed: false, message: "当前 Cursor 版本的补丁锚点不匹配，暂不自动升级热切补丁。")
+            return InstallResult(ok: false, changed: false, message: "当前 Gork Build 版本的补丁锚点不匹配，暂不自动升级热切补丁。")
         }
         var backupPath: String?
         do {
             backupPath = try backupScript(url, directory: backupDirectory)
         } catch {
-            return InstallResult(ok: false, changed: false, message: "备份 Cursor 主程序脚本失败：\(error.localizedDescription)")
+            return InstallResult(ok: false, changed: false, message: "备份 Gork Build 主程序脚本失败：\(error.localizedDescription)")
         }
         do {
             try writeAtomically(updated, to: url)
@@ -112,7 +112,7 @@ try{(function(){if(globalThis.__CRA_MAIN_HOT_AUTH__)return;globalThis.__CRA_MAIN
             let check = runNodeCheck(node: node, script: url)
             if !check.ok {
                 try? writeAtomically(original, to: url)
-                return InstallResult(ok: false, changed: false, message: "热切补丁语法校验失败，已还原 Cursor 主程序脚本。", backupPath: backupPath)
+                return InstallResult(ok: false, changed: false, message: "热切补丁语法校验失败，已还原 Gork Build 主程序脚本。", backupPath: backupPath)
             }
         }
         return InstallResult(ok: true, changed: true, message: "已升级热切补丁到 v3（完整登录态热切）", backupPath: backupPath)

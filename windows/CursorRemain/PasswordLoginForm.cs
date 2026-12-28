@@ -38,7 +38,7 @@ sealed class PasswordLoginForm : Form
         _startUrl = AllowedLoginUrl(startUrl);
         _pollUuid = pollUuid ?? "";
         _pollVerifier = pollVerifier ?? "";
-        Text = "登录 Cursor 账号";
+        Text = "登录 Gork Build 账号";
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(800, 600);
         ClientSize = new Size(1000, 750);

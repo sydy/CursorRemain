@@ -161,7 +161,7 @@ sealed class SettingsForm : Form
     readonly Label _status = new() { AutoSize = true, Visible = false, Margin = new Padding(0, 4, 0, 4) };
     readonly HintDot _tokenInfo = UiChrome.Hint(
         "每行一个 Token。",
-        "每行一个 Token；已在 Cursor 登录时点「从 Cursor 导入」即可。");
+        "每行一个 Token；已在 Gork Build 登录时点「从 Gork Build 导入」即可。");
     readonly Button _cloudMore = ActionButton("更多");
     readonly Button _cloudOpenWeb = ActionButton("打开管理页");
     readonly Button _accountManage = ActionButton("云端管理");
@@ -192,7 +192,7 @@ sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        var cur = ActionButton("从 Cursor 导入");
+        var cur = ActionButton("从 Gork Build 导入");
         var add = ActionButton("添加");
         _kind.Items.AddRange(["长期账号", "临时账号"]);
         _mode.SelectedValueChanged += (_, _) => RefreshTrayPreview();
@@ -254,7 +254,7 @@ sealed class SettingsForm : Form
         _accountEditor.DeleteClicked += (_, _) => DeleteSelected();
         _accountEditor.ReloginClicked += (_, _) =>
         {
-            // 豆包走自己的 Cookie 登录；Cursor 账号（token 失效时才有这个入口）重新拿网页会话。
+            // 豆包走自己的 Cookie 登录；Gork Build 账号（token 失效时才有这个入口）重新拿网页会话。
             var selected = _selectedId.Length == 0 ? null : _cfg.Accounts.FirstOrDefault(a => a.Id == _selectedId);
             if (selected is { IsDoubao: true }) ReloginDoubao();
             else ReloginCursorAccount();
@@ -1193,7 +1193,7 @@ sealed class SettingsForm : Form
         if (MessageBox.Show($"确定删除「{acc.DisplayLabel}」？", "删除账号", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
         if (!_cfg.RemoveAccount(acc.Id, AccountProvider.Cursor))
         {
-            MessageBox.Show(this, "删除失败：目标不是 Cursor 账号，未做任何修改。", "删除账号");
+            MessageBox.Show(this, "删除失败：目标不是 Gork Build 账号，未做任何修改。", "删除账号");
             return;
         }
         var name = acc.DisplayLabel;
@@ -1203,13 +1203,13 @@ sealed class SettingsForm : Form
         NotifySaved();
     }
 
-    /// <summary>Cursor 账号 token 失效后的重新登录：优先把新的网页会话写回这个账号，额度与明细立刻恢复。</summary>
+    /// <summary>Gork Build 账号 token 失效后的重新登录：优先把新的网页会话写回这个账号，额度与明细立刻恢复。</summary>
     void ReloginCursorAccount()
     {
         var acc = _selectedId.Length == 0 ? null : _cfg.Accounts.FirstOrDefault(a => a.Id == _selectedId);
         if (acc is null || !acc.IsCursor)
         {
-            MessageBox.Show(this, "请先在列表里选中要重新登录的 Cursor 账号。", "重新登录");
+            MessageBox.Show(this, "请先在列表里选中要重新登录的 Gork Build 账号。", "重新登录");
             return;
         }
         LoginCursorAccount(acc.Id, acc.DisplayLabel);
@@ -1354,7 +1354,7 @@ sealed class SettingsForm : Form
         _accountEditor.SuspendLayout();
         try
         {
-            // 刷新时保留用户选中的行，避免视线和选中行被「当前 Cursor 账号」抢走。
+            // 刷新时保留用户选中的行，避免视线和选中行被「当前 Gork Build 账号」抢走。
             if (_selectedId.Length > 0 && !_cfg.Accounts.Any(a => a.Id == _selectedId))
                 _selectedId = "";
             var rows = _cfg.Accounts
@@ -1849,7 +1849,7 @@ sealed class SettingsForm : Form
     {
         if (_importing) return;
         _importing = true;
-        _pageStatus.Text = "正在写入 Cursor…";
+        _pageStatus.Text = "正在写入 Gork Build…";
         try
         {
             var result = await CursorLoginUi.Run(_cfg.ActiveAccount, this);

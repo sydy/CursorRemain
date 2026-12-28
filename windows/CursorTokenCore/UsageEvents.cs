@@ -926,7 +926,7 @@ public static partial class UsageEvents
     }
 
     /// <summary>
-    /// 明细查询用 Cursor 的账单周期。临时账号的展示到期日不作为 endDate；
+    /// 明细查询用 Gork Build 的账单周期。临时账号的展示到期日不作为 endDate；
     /// 若结束时间早于已有明细，则拉到 now，避免 startDate 大于 endDate 后一条都拉不回来。
     /// </summary>
     public static UsageEventsWindow ResolveSyncWindow(

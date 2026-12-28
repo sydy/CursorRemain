@@ -12,10 +12,10 @@ final class AppStore: ObservableObject {
     @Published var config: AppConfig
     @Published var usage: UsageSnapshot?
     @Published var errorMessage: String?
-    /// 每个 Cursor 账号最近一次的额度快照：菜单栏可以固定展示非当前账号。
+    /// 每个 Gork Build 账号最近一次的额度快照：菜单栏可以固定展示非当前账号。
     @Published private var usageByAccount: [String: UsageSnapshot] = [:]
     @Published var updatedAt: String?
-    /// 豆包账号独立的一套状态：Cursor 的 `usage` 只对应 Cursor 当前账号。
+    /// 豆包账号独立的一套状态：Gork Build 的 `usage` 只对应 Cursor 当前账号。
     @Published var doubaoUsage: UsageSnapshot?
     @Published var doubaoError: String?
     @Published var doubaoUpdatedAt: String?
@@ -26,7 +26,7 @@ final class AppStore: ObservableObject {
     @Published var flyoutVisible = false
     @Published var importStatus = ""
     @Published var accountCheckStatus = ""
-    /// 正在把 Cursor 客户端切换到哪个账号（空 = 空闲）。
+    /// 正在把 Gork Build 客户端切换到哪个账号（空 = 空闲）。
     @Published var switchingAccountId = ""
     /// 切换结果/进度提示（显示在账号列表下方）。
     @Published var accountSwitchStatus = ""
@@ -63,7 +63,7 @@ final class AppStore: ObservableObject {
     private var doubaoNextFetch: [String: Date] = [:]
     private var doubaoDetailsNextFetch: [String: Date] = [:]
     private var doubaoDetailsInFlight: Set<String> = []
-    /// 豆包使用明细按增量拉取后，5 分钟检查一次即可；不跟随 Cursor 的长重试周期等待。
+    /// 豆包使用明细按增量拉取后，5 分钟检查一次即可；不跟随 Gork Build 的长重试周期等待。
     private static let doubaoDetailsInterval: TimeInterval = 300
     /// 真实用户名只拉一次；失败后不跟着每轮额度刷新反复拉整页 HTML。
     private var doubaoNameTried: Set<String> = []
@@ -294,7 +294,7 @@ final class AppStore: ObservableObject {
         reloadHistory()
     }
 
-    /// 只切换浮窗展示的豆包账号，不动 Cursor 的当前账号。
+    /// 只切换浮窗展示的豆包账号，不动 Gork Build 的当前账号。
     func switchDoubaoAccount(_ id: String) {
         var cfg = config
         guard cfg.setActiveDoubaoAccount(id) else { return }
@@ -316,7 +316,7 @@ final class AppStore: ObservableObject {
         applyConfig(cfg, refresh: false)
     }
 
-    /// 把 Cursor 客户端真正切换到指定账号：优先无感热切（不重启、不退出登录），
+    /// 把 Gork Build 客户端真正切换到指定账号：优先无感热切（不重启、不退出登录），
     /// 不行就关闭 → 整表替换 cursorAuth/* → 重新打开 → 校验；失效则自动回滚。
     func switchCursorAccount(_ account: Account) async {
         guard !account.isDoubao, switchingAccountId.isEmpty else { return }
@@ -327,7 +327,7 @@ final class AppStore: ObservableObject {
 
         guard let install = CursorAuth.resolveTarget() else {
             accountSwitchIsError = true
-            accountSwitchStatus = "未找到 Cursor 状态库，请先至少启动并登录过一次 Cursor。"
+            accountSwitchStatus = "未找到 Gork Build 状态库，请先至少启动并登录过一次 Gork Build。"
             return
         }
         var cfg = config
@@ -351,7 +351,7 @@ final class AppStore: ObservableObject {
             if CursorAuth.isSnapshotFresh(stored) {
                 snapshot = stored
             } else {
-                accountSwitchStatus = "正在续期「\(target.displayLabel)」的 Cursor 登录态…"
+                accountSwitchStatus = "正在续期「\(target.displayLabel)」的 Gork Build 登录态…"
                 if let refreshed = await CursorSessionExchange.refreshSnapshot(stored) {
                     snapshot = refreshed
                     let refreshedEncoded = CursorAuth.encodeSnapshot(refreshed)
@@ -366,7 +366,7 @@ final class AppStore: ObservableObject {
             snapshot = resolvedCursorSnapshot(for: target)
         }
         if snapshot == nil {
-            accountSwitchStatus = "正在向 Cursor 兑换「\(target.displayLabel)」的 IDE 登录态…"
+            accountSwitchStatus = "正在向 Gork Build 兑换「\(target.displayLabel)」的 IDE 登录态…"
             let rawToken = target.token.trimmingCharacters(in: .whitespaces)
             if rawToken.isEmpty || target.tokenDecryptFailed {
                 if let refreshed = await reloginSnapshotForSwitch(account: target, cfg: &cfg) {
@@ -386,7 +386,7 @@ final class AppStore: ObservableObject {
                     snapshot = CursorSessionExchange.buildSnapshot(session: ide, account: target)
                 } catch let error as CursorSessionExchangeError {
                     if error.isAuthFailure {
-                        accountSwitchStatus = "「\(target.displayLabel)」的 Cursor 网页登录态已过期，请在弹出的登录窗口重新登录该账号（只需一次）…"
+                        accountSwitchStatus = "「\(target.displayLabel)」的 Gork Build 网页登录态已过期，请在弹出的登录窗口重新登录该账号（只需一次）…"
                         if let refreshed = await reloginSnapshotForSwitch(account: target, cfg: &cfg) {
                             snapshot = refreshed
                             target = cfg.accounts[targetIndex]
@@ -444,7 +444,7 @@ final class AppStore: ObservableObject {
         }
         accountSwitchStatus = running && modeBefore != .none
             ? "正在无感切换到「\(target.displayLabel)」…"
-            : "正在切换 Cursor 到「\(target.displayLabel)」，可能需要重新打开 Cursor…"
+            : "正在切换 Gork Build 到「\(target.displayLabel)」，可能需要重新打开 Gork Build…"
         let email = CursorAuth.snapshotEmail(snapshot)
         let signUpType = snapshot["cursorAuth/cachedSignUpType"] ?? "Auth_0"
         let outcome = await Task.detached(priority: .userInitiated) {
@@ -829,7 +829,7 @@ final class AppStore: ObservableObject {
         let generation = refreshGeneration
         let forced = refreshNow
         let targets = config.accounts.map { acc in
-            // Cursor 账号优先用网页会话查额度：客户端重新登录会轮换 session token，
+            // Gork Build 账号优先用网页会话查额度：客户端重新登录会轮换 session token，
             // 网页 Cookie 还能继续用，不会因为一次重新登录就把明细打空。
             let hasWeb = acc.isCursor && !acc.webToken.isEmpty
             let usageToken = hasWeb ? acc.webToken : acc.token
@@ -958,7 +958,7 @@ final class AppStore: ObservableObject {
             applyActiveOutcome(active, generation: generation)
         } else if cfg.cursorAccounts.isEmpty {
             usage = nil
-            errorMessage = cfg.hasAnyAccount ? "未添加 Cursor 账号" : "未配置 Token，请打开设置粘贴"
+            errorMessage = cfg.hasAnyAccount ? "未添加 Gork Build 账号" : "未配置 Token，请打开设置粘贴"
             updatedAt = nil
             reloadHistory()
         } else {
@@ -979,7 +979,7 @@ final class AppStore: ObservableObject {
         enqueueReconcile(refresh: false)
     }
 
-    /// 主采集设备后台抓取 Cursor 使用明细（每账号 30 分钟一次），写入内存缓存后随同步增量上传。
+    /// 主采集设备后台抓取 Gork Build 使用明细（每账号 30 分钟一次），写入内存缓存后随同步增量上传。
     private func syncCursorEvents(outcomes: [Outcome]) async {
         guard !cursorEventsRunning, shouldCollectDetails else { return }
         let now = Date()
@@ -1039,7 +1039,7 @@ final class AppStore: ObservableObject {
                         minTimestampMs: minTs
                     )
                 } catch {
-                    AppLog.log("Cursor 使用明细采集失败(\(jobId)): \(error.localizedDescription)")
+                    AppLog.log("Gork Build 使用明细采集失败(\(jobId)): \(error.localizedDescription)")
                 }
             }
             await task.value

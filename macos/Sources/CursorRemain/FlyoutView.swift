@@ -260,7 +260,7 @@ private struct FlyoutTheme {
     var brandFg: Color { dark ? Color(hex: 0x8AC2A4) : Color(hex: 0x5F8D72) }
     var brandHole: Color { dark ? Color(hex: 0x162A23) : Color(hex: 0xE5F2EA) }
 
-    // Cursor 卡片
+    // Gork Build 卡片
     var cursorCardBg: Color { dark ? Color(hex: 0x111C2D) : Color.white }
     var cursorCardGlow: Color { dark ? Color(hex: 0x4380FF, alpha: 0.13) : Color(hex: 0x3B82F6, alpha: 0.06) }
     var cursorBorder: Color { dark ? Color.white.opacity(0.085) : Color(hex: 0x94A3B8, alpha: 0.18) }
@@ -453,7 +453,7 @@ struct FlyoutView: View {
         return "等待更新"
     }
 
-    // MARK: - Cursor 卡片
+    // MARK: - Gork Build 卡片
 
     private func cursorCard(_ theme: FlyoutTheme) -> some View {
         let shape = RoundedRectangle(cornerRadius: FlyoutLayout.cardRadius, style: .continuous)
@@ -488,7 +488,7 @@ struct FlyoutView: View {
         HStack(spacing: 8) {
             PlatformAppIcon(kind: .cursor, dark: dark, size: 26)
 
-            Text("Cursor")
+            Text("Gork Build")
                 .font(.system(size: 16, weight: .bold))
                 .tracking(-0.3)
                 .foregroundStyle(theme.cursorHeaderTitle)

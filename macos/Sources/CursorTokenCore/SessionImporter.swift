@@ -133,7 +133,7 @@ public enum SessionImporter {
         return nil
     }
 
-    /// Cursor 的 token 是否处于加密形态（此时需要允许访问钥匙串才能导入）。
+    /// Gork Build 的 token 是否处于加密形态（此时需要允许访问钥匙串才能导入）。
     public static func hasEncryptedCursorToken(paths: [URL]? = nil) -> Bool {
         for path in paths ?? cursorStateDBPaths() {
             if let raw = readCursorRawValue(dbPath: path), CursorSafeStorage.isEncrypted(raw) {
@@ -494,10 +494,10 @@ public enum SessionImporter {
             if hasEncryptedCursorToken(paths: cursorPaths) {
                 return ImportResult(
                     ok: false,
-                    message: "Cursor 的 Token 已加密，需要允许访问钥匙串「Cursor Safe Storage」后再导入一次。"
+                    message: "Gork Build 的 Token 已加密，需要允许访问钥匙串「Cursor Safe Storage」后再导入一次。"
                 )
             }
-            return ImportResult(ok: false, message: "没有读到 Cursor 里的登录。请先在 Cursor 登录，或粘贴 Token。")
+            return ImportResult(ok: false, message: "没有读到 Gork Build 里的登录。请先在 Gork Build 登录，或粘贴 Token。")
         }
         let order = Dictionary(uniqueKeysWithValues: prefer.enumerated().map { ($1, $0) })
         candidates.sort { a, b in

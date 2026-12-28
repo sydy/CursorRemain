@@ -12,7 +12,7 @@ final class ReportStore: ObservableObject {
 
     let app: AppStore
     @Published var teamScope = false
-    /// 空 = 全部账号。报表默认把所有 Cursor 账号合起来看，也可以只挑一个。
+    /// 空 = 全部账号。报表默认把所有 Gork Build 账号合起来看，也可以只挑一个。
     @Published var accountFilter = ""
     @Published var accountChoices: [AccountChoice] = []
     /// 事件的 id → 账号名：合并模式下明细要标出这条属于哪个账号。

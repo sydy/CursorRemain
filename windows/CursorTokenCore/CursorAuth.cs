@@ -21,11 +21,11 @@ public static class CursorAuth
 {
     public const string BackupSuffix = ".tray-backup";
     public const string WebTokenMessage =
-        "浏览器 Cookie（JWT type=web）不能登录 Cursor 应用，写回去会把客户端登出。"
-        + "请先在 Cursor 里登录该账号，再点「从 Cursor 导入」，之后才能写回切换。";
-    public const string NotJwtMessage = "当前 Token 不是 Cursor 会话，无法写入客户端。请先从 Cursor 应用导入。";
+        "浏览器 Cookie（JWT type=web）不能登录 Gork Build 应用，写回去会把客户端登出。"
+        + "请先在 Gork Build 里登录该账号，再点「从 Gork Build 导入」，之后才能写回切换。";
+    public const string NotJwtMessage = "当前 Token 不是 Gork Build 会话，无法写入客户端。请先从 Gork Build 应用导入。";
     public const string ConfirmCloseMessage =
-        "会先关闭 Cursor，再把当前账号写入客户端。请先保存未提交的改动。未保存的文件不会被强制结束。";
+        "会先关闭 Gork Build，再把当前账号写入客户端。请先保存未提交的改动。未保存的文件不会被强制结束。";
 
     public static readonly string[] OwnedKeys =
     [
@@ -145,7 +145,7 @@ public static class CursorAuth
     public static CursorAuthApplyResult WriteValues(string dbPath, IReadOnlyDictionary<string, string> values, bool backup = true)
     {
         if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath))
-            return new CursorAuthApplyResult(false, "未找到 Cursor 状态库，请先至少启动并登录过一次 Cursor。");
+            return new CursorAuthApplyResult(false, "未找到 Gork Build 状态库，请先至少启动并登录过一次 Gork Build。");
         if (values.Count == 0)
             return new CursorAuthApplyResult(false, "没有可写入的登录态。");
 
@@ -155,7 +155,7 @@ public static class CursorAuth
             try { backupPath = Backup(dbPath); }
             catch (Exception ex)
             {
-                return new CursorAuthApplyResult(false, "备份 Cursor 状态库失败，已中止写入：" + ex.Message);
+                return new CursorAuthApplyResult(false, "备份 Gork Build 状态库失败，已中止写入：" + ex.Message);
             }
         }
 
@@ -200,11 +200,11 @@ public static class CursorAuth
                 written++;
             }
             tx.Commit();
-            return new CursorAuthApplyResult(true, $"已写入 Cursor（{written} 项）", backupPath, written);
+            return new CursorAuthApplyResult(true, $"已写入 Gork Build（{written} 项）", backupPath, written);
         }
         catch (Exception ex)
         {
-            return new CursorAuthApplyResult(false, "写入 Cursor 状态库失败：" + ex.Message, backupPath);
+            return new CursorAuthApplyResult(false, "写入 Gork Build 状态库失败：" + ex.Message, backupPath);
         }
     }
 
@@ -348,7 +348,7 @@ public static class CursorAuth
 
         var target = ResolveTarget(installs);
         if (target is null)
-            return new CursorAuthApplyResult(false, "未找到 Cursor 状态库，请先至少启动并登录过一次 Cursor。");
+            return new CursorAuthApplyResult(false, "未找到 Gork Build 状态库，请先至少启动并登录过一次 Gork Build。");
 
         var runningFn = isRunning ?? IsRunning;
         var closeFn = requestClose ?? RequestClose;
@@ -359,11 +359,11 @@ public static class CursorAuth
         if (runningFn(target))
         {
             if (!closeIfRunning)
-                return new CursorAuthApplyResult(false, "Cursor 正在运行。请先关闭后再写入，以免冲掉未保存的文件。", InstallName: target.Name);
+                return new CursorAuthApplyResult(false, "Gork Build 正在运行。请先关闭后再写入，以免冲掉未保存的文件。", InstallName: target.Name);
             closeFn(target);
             if (!goneFn(target))
                 return new CursorAuthApplyResult(false,
-                    "Cursor 没有退出（可能有未保存的改动）。请先手动关闭后再试，不会强制结束。",
+                    "Gork Build 没有退出（可能有未保存的改动）。请先手动关闭后再试，不会强制结束。",
                     InstallName: target.Name);
         }
 
@@ -374,9 +374,9 @@ public static class CursorAuth
         if (relaunch) started = launchFn(target);
         var msg = written.Message + " · " + target.Name;
         if (relaunch)
-            msg += started ? "，已重新打开。" : "。请手动打开 Cursor。";
+            msg += started ? "，已重新打开。" : "。请手动打开 Gork Build。";
         else
-            msg += "。请重新打开 Cursor 后生效。";
+            msg += "。请重新打开 Gork Build 后生效。";
         return written with { Message = msg, InstallName = target.Name, Relaunched = started };
     }
 

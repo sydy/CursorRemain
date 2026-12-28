@@ -551,7 +551,7 @@ def validate_assistant_envelope(envelope: dict) -> dict:
     """独立校验 cursor-real-assistant 的端到端加密信封（服务器不解密）。"""
     fmt = str(envelope.get("format") or "")
     if fmt != ASSISTANT_FORMAT:
-        raise HTTPException(status_code=400, detail="不是 Cursor 换号助手同步文件")
+        raise HTTPException(status_code=400, detail="不是 Gork Build 换号助手同步文件")
     if str(envelope.get("kdf") or "") != "pbkdf2-sha256":
         raise HTTPException(status_code=400, detail="不支持的同步文件密钥算法")
     for key in ("salt", "nonce", "ciphertext"):

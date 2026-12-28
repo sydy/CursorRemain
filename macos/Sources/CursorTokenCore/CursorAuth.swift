@@ -44,11 +44,11 @@ public struct CursorAuthApplyResult: Equatable, Sendable {
 public enum CursorAuth {
     public static let backupSuffix = ".tray-backup"
     public static let webTokenMessage =
-        "浏览器 Cookie（JWT type=web）不能登录 Cursor 应用，写回去会把客户端登出。"
-        + "请先在 Cursor 里登录该账号，再点「从 Cursor 导入」，之后才能写回切换。"
-    public static let notJwtMessage = "当前 Token 不是 Cursor 会话，无法写入客户端。请先从 Cursor 应用导入。"
+        "浏览器 Cookie（JWT type=web）不能登录 Gork Build 应用，写回去会把客户端登出。"
+        + "请先在 Gork Build 里登录该账号，再点「从 Gork Build 导入」，之后才能写回切换。"
+    public static let notJwtMessage = "当前 Token 不是 Gork Build 会话，无法写入客户端。请先从 Gork Build 应用导入。"
     public static let confirmCloseMessage =
-        "会先关闭 Cursor，再把当前账号写入客户端。请先保存未提交的改动。未保存的文件不会被强制结束。"
+        "会先关闭 Gork Build，再把当前账号写入客户端。请先保存未提交的改动。未保存的文件不会被强制结束。"
 
     public static let ownedKeys = [
         "cursorAuth/accessToken",
@@ -166,7 +166,7 @@ public enum CursorAuth {
 
     public static func writeValues(dbPath: URL, values: [String: String], backup: Bool = true) -> CursorAuthApplyResult {
         guard FileManager.default.fileExists(atPath: dbPath.path) else {
-            return CursorAuthApplyResult(ok: false, message: "未找到 Cursor 状态库，请先至少启动并登录过一次 Cursor。")
+            return CursorAuthApplyResult(ok: false, message: "未找到 Gork Build 状态库，请先至少启动并登录过一次 Gork Build。")
         }
         guard !values.isEmpty else {
             return CursorAuthApplyResult(ok: false, message: "没有可写入的登录态。")
@@ -175,18 +175,18 @@ public enum CursorAuth {
         if backup {
             do { backupPath = try Self.backup(dbPath: dbPath) }
             catch {
-                return CursorAuthApplyResult(ok: false, message: "备份 Cursor 状态库失败，已中止写入：\(error.localizedDescription)")
+                return CursorAuthApplyResult(ok: false, message: "备份 Gork Build 状态库失败，已中止写入：\(error.localizedDescription)")
             }
         }
         #if canImport(SQLite3)
         var db: OpaquePointer?
         guard sqlite3_open_v2(dbPath.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
-            return CursorAuthApplyResult(ok: false, message: "无法打开 Cursor 状态库。", backupPath: backupPath)
+            return CursorAuthApplyResult(ok: false, message: "无法打开 Gork Build 状态库。", backupPath: backupPath)
         }
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 5000)
         guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
-            return CursorAuthApplyResult(ok: false, message: "无法开始写入 Cursor 状态库。", backupPath: backupPath)
+            return CursorAuthApplyResult(ok: false, message: "无法开始写入 Gork Build 状态库。", backupPath: backupPath)
         }
         var existing = Set<String>()
         var list: OpaquePointer?
@@ -200,7 +200,7 @@ public enum CursorAuth {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO ItemTable(key, value) VALUES (?, ?)", -1, &stmt, nil) == SQLITE_OK, let stmt else {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
-            return CursorAuthApplyResult(ok: false, message: "无法准备写入 Cursor 状态库。", backupPath: backupPath)
+            return CursorAuthApplyResult(ok: false, message: "无法准备写入 Gork Build 状态库。", backupPath: backupPath)
         }
         defer { sqlite3_finalize(stmt) }
         var written = 0
@@ -219,7 +219,7 @@ public enum CursorAuth {
             guard let value = values[key], !value.isEmpty else { continue }
             if !bind(key, value) {
                 sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
-                return CursorAuthApplyResult(ok: false, message: "写入 Cursor 状态库失败。", backupPath: backupPath)
+                return CursorAuthApplyResult(ok: false, message: "写入 Gork Build 状态库失败。", backupPath: backupPath)
             }
             written += 1
         }
@@ -230,9 +230,9 @@ public enum CursorAuth {
         }
         if sqlite3_exec(db, "COMMIT", nil, nil, nil) != SQLITE_OK {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
-            return CursorAuthApplyResult(ok: false, message: "提交 Cursor 状态库失败。", backupPath: backupPath)
+            return CursorAuthApplyResult(ok: false, message: "提交 Gork Build 状态库失败。", backupPath: backupPath)
         }
-        return CursorAuthApplyResult(ok: true, message: "已写入 Cursor（\(written) 项）", backupPath: backupPath, keysWritten: written)
+        return CursorAuthApplyResult(ok: true, message: "已写入 Gork Build（\(written) 项）", backupPath: backupPath, keysWritten: written)
         #else
         return CursorAuthApplyResult(ok: false, message: "当前环境无法写入 SQLite。", backupPath: backupPath)
         #endif
@@ -338,7 +338,7 @@ public enum CursorAuth {
             return CursorAuthApplyResult(ok: false, message: built.error)
         }
         guard let target = resolveTarget(installs) else {
-            return CursorAuthApplyResult(ok: false, message: "未找到 Cursor 状态库，请先至少启动并登录过一次 Cursor。")
+            return CursorAuthApplyResult(ok: false, message: "未找到 Gork Build 状态库，请先至少启动并登录过一次 Gork Build。")
         }
         let runningFn = isRunning ?? Self.isRunning
         let closeFn = requestClose ?? Self.requestClose
@@ -348,13 +348,13 @@ public enum CursorAuth {
 
         if runningFn(target) {
             if !closeIfRunning {
-                return CursorAuthApplyResult(ok: false, message: "Cursor 正在运行。请先关闭后再写入，以免冲掉未保存的文件。", installName: target.name)
+                return CursorAuthApplyResult(ok: false, message: "Gork Build 正在运行。请先关闭后再写入，以免冲掉未保存的文件。", installName: target.name)
             }
             _ = closeFn(target)
             if !goneFn(target) {
                 return CursorAuthApplyResult(
                     ok: false,
-                    message: "Cursor 没有退出（可能有未保存的改动）。请先手动关闭后再试，不会强制结束。",
+                    message: "Gork Build 没有退出（可能有未保存的改动）。请先手动关闭后再试，不会强制结束。",
                     installName: target.name
                 )
             }
@@ -368,9 +368,9 @@ public enum CursorAuth {
         if relaunch { started = launchFn(target) }
         var msg = written.message + " · " + target.name
         if relaunch {
-            msg += started ? "，已重新打开。" : "。请手动打开 Cursor。"
+            msg += started ? "，已重新打开。" : "。请手动打开 Gork Build。"
         } else {
-            msg += "。请重新打开 Cursor 后生效。"
+            msg += "。请重新打开 Gork Build 后生效。"
         }
         written.message = msg
         written.installName = target.name
@@ -506,27 +506,27 @@ public enum CursorAuth {
         backupDirectory: URL? = nil
     ) -> CursorAuthApplyResult {
         guard FileManager.default.fileExists(atPath: dbPath.path) else {
-            return CursorAuthApplyResult(ok: false, message: "未找到 Cursor 状态库，请先至少启动并登录过一次 Cursor。")
+            return CursorAuthApplyResult(ok: false, message: "未找到 Gork Build 状态库，请先至少启动并登录过一次 Gork Build。")
         }
         guard let cleaned = cleanedSnapshot(snapshot) else {
-            return CursorAuthApplyResult(ok: false, message: "登录态快照不完整（缺少 accessToken），无法写入 Cursor。")
+            return CursorAuthApplyResult(ok: false, message: "登录态快照不完整（缺少 accessToken），无法写入 Gork Build。")
         }
         let before = captureSnapshot(dbPath: dbPath)
         var backupPath: String?
         do {
             backupPath = try writeSnapshotBackup(dbPath: dbPath, snapshot: before, directory: backupDirectory)
         } catch {
-            return CursorAuthApplyResult(ok: false, message: "备份 Cursor 登录态失败，已中止写入：\(error.localizedDescription)")
+            return CursorAuthApplyResult(ok: false, message: "备份 Gork Build 登录态失败，已中止写入：\(error.localizedDescription)")
         }
         #if canImport(SQLite3)
         var db: OpaquePointer?
         guard sqlite3_open_v2(dbPath.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
-            return CursorAuthApplyResult(ok: false, message: "无法打开 Cursor 状态库。", backupPath: backupPath)
+            return CursorAuthApplyResult(ok: false, message: "无法打开 Gork Build 状态库。", backupPath: backupPath)
         }
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 5000)
         guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
-            return CursorAuthApplyResult(ok: false, message: "无法开始写入 Cursor 状态库。", backupPath: backupPath)
+            return CursorAuthApplyResult(ok: false, message: "无法开始写入 Gork Build 状态库。", backupPath: backupPath)
         }
         guard sqlite3_exec(db, "DELETE FROM ItemTable WHERE key LIKE 'cursorAuth/%'", nil, nil, nil) == SQLITE_OK else {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
@@ -536,7 +536,7 @@ public enum CursorAuth {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO ItemTable(key, value) VALUES (?, ?)", -1, &stmt, nil) == SQLITE_OK, let stmt else {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
-            return CursorAuthApplyResult(ok: false, message: "无法准备写入 Cursor 状态库。", backupPath: backupPath)
+            return CursorAuthApplyResult(ok: false, message: "无法准备写入 Gork Build 状态库。", backupPath: backupPath)
         }
         defer { sqlite3_finalize(stmt) }
         func bind(_ key: String, _ value: String) -> Bool {
@@ -555,7 +555,7 @@ public enum CursorAuth {
             guard let value = cleaned[key] else { continue }
             if !bind(key, value) {
                 sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
-                return CursorAuthApplyResult(ok: false, message: "写入 Cursor 登录态失败。", backupPath: backupPath)
+                return CursorAuthApplyResult(ok: false, message: "写入 Gork Build 登录态失败。", backupPath: backupPath)
             }
             written += 1
         }
@@ -564,11 +564,11 @@ public enum CursorAuth {
         }
         if sqlite3_exec(db, "COMMIT", nil, nil, nil) != SQLITE_OK {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
-            return CursorAuthApplyResult(ok: false, message: "提交 Cursor 状态库失败。", backupPath: backupPath)
+            return CursorAuthApplyResult(ok: false, message: "提交 Gork Build 状态库失败。", backupPath: backupPath)
         }
         return CursorAuthApplyResult(
             ok: true,
-            message: "已写入 Cursor 登录态（\(written) 项）",
+            message: "已写入 Gork Build 登录态（\(written) 项）",
             backupPath: backupPath,
             keysWritten: written
         )

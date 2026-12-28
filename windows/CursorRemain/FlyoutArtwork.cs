@@ -5,7 +5,7 @@ namespace CursorRemain;
 
 /// <summary>
 /// 悬浮窗内置透明插画素材，来源与 macOS 端 FlyoutArtwork.swift 完全一致：
-/// 小狗吉祥物、金色流线、Cursor / 豆包 真实 App 图标。
+/// 小狗吉祥物、金色流线、Gork Build / 豆包 真实 App 图标。
 /// </summary>
 static class FlyoutArtwork
 {

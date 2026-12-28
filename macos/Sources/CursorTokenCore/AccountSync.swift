@@ -660,7 +660,7 @@ public enum AccountSync {
         var accounts: [SyncAccount] = []
         for acc in cfg.accounts {
             // 豆包账号本期不参与云同步：旧客户端不认识 provider，会把 Cookie
-            // 当成 Cursor Token 发给 cursor.com。
+            // 当成 Gork Build Token 发给 cursor.com。
             guard acc.isCursor else { continue }
             let row = snapshotAccount(acc)
             if row.id.isEmpty || row.token.isEmpty { continue }
@@ -909,7 +909,7 @@ public enum AccountSync {
     /// caller can upload the accounts the in-flight request never saw.
     @discardableResult
     public static func adoptReconciled(_ live: inout AppConfig, _ reconciled: AppConfig) -> Bool {
-        // 只比较 Cursor 账号：豆包账号不参与同步，不能被当成「同步后多出来的账号」。
+        // 只比较 Gork Build 账号：豆包账号不参与同步，不能被当成「同步后多出来的账号」。
         let reconciledIds = Set(reconciled.cursorAccounts.map(\.id))
         // 账号/设置做一次轻量合并即可；用量文件在同步阶段已经写入，没必要在主线程再读一遍
         // 十几 MB 的 JSONL 并重新跑一次完整快照。

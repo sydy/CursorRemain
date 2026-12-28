@@ -1,4 +1,4 @@
-"""明细入库查询：把 Cursor / 豆包明细拆成 SQLite 表，供 Web 明细页按条件查询。
+"""明细入库查询：把 Gork Build / 豆包明细拆成 SQLite 表，供 Web 明细页按条件查询。
 
 旧版把每个账号的完整明细塞在 sync_store_usage / sync_store_doubao_usage 的 JSON
 payload 里，Web 每次都要拉整包快照。这里在写入时同步维护两张明细表

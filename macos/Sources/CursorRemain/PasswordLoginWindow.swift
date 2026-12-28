@@ -62,7 +62,7 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
         done = false
         MenubarActivation.promoteForWindow()
         showWindow()
-        window?.title = "登录 Cursor 账号"
+        window?.title = "登录 Gork Build 账号"
         deadline = Date().addingTimeInterval(TimeInterval(CursorPasswordLogin.timeoutSeconds))
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.tick() }
@@ -79,7 +79,7 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
     func runAgentCLI(profileId: String) async -> AgentLoginOutcome {
         if continuation != nil { return .cancelled }
         guard let binary = CursorAgentCLI.binaryPath() else {
-            return .failed("没有找到 cursor-agent CLI，请先安装 Cursor 命令行工具")
+            return .failed("没有找到 cursor-agent CLI，请先安装 Gork Build 命令行工具")
         }
         cliSession?.stop()
         cliSession = nil
@@ -102,14 +102,14 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
         done = false
         MenubarActivation.promoteForWindow()
         showWindow()
-        window?.title = "登录 Cursor 账号（官方授权）"
+        window?.title = "登录 Gork Build 账号（官方授权）"
         deadline = Date().addingTimeInterval(CursorAgentCLI.defaultTimeout)
         let session = CursorAgentLoginSession(binary: binary)
         cliSession = session
         session.onChange = { [weak self] in
             Task { @MainActor in await self?.cliTick() }
         }
-        setStatus("正在向 Cursor 申请授权链接…")
+        setStatus("正在向 Gork Build 申请授权链接…")
         // 先挂上 continuation 再起进程，避免 CLI 秒退时 finish 找不到等待方而卡死窗口。
         let token = await withCheckedContinuation { cont in
             continuation = cont
@@ -133,7 +133,7 @@ final class PasswordLoginController: NSObject, WKNavigationDelegate, NSWindowDel
                 defer: false
             )
             win.minSize = NSSize(width: 800, height: 600)
-            win.title = "登录 Cursor 账号"
+            win.title = "登录 Gork Build 账号"
             win.isReleasedWhenClosed = false
             win.delegate = self
             let content = NSView(frame: win.contentView?.bounds ?? .zero)

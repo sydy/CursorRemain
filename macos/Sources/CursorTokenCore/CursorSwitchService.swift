@@ -9,7 +9,7 @@ public struct CursorSwitchOutcome: Equatable, Sendable {
     public var authFailed: Bool
     public var hotPatchNote: String
     public var backupPath: String?
-    /// 切换完成后从 Cursor 状态库实时捕获的最终登录态（含 Cursor 自己补充的字段），用于回存账号。
+    /// 切换完成后从 Gork Build 状态库实时捕获的最终登录态（含 Cursor 自己补充的字段），用于回存账号。
     public var finalSnapshot: String
 
     public init(
@@ -31,10 +31,10 @@ public struct CursorSwitchOutcome: Equatable, Sendable {
     }
 }
 
-/// 把一份 `cursorAuth/*` 快照真正切换到 Cursor 客户端：
-/// 1. Cursor 正在运行且带热切补丁（v3 全量 / v2 基础）→ 本地 /hot-auth 下发 → Cursor 自己热切 → 补齐 DB → 校验；
-/// 2. 否则（或热切失败）→ 让 Cursor 正常退出（不强杀）→ 整表替换 cursorAuth/* → 重新打开 → 校验登录态；
-/// 3. 校验发现 Cursor 清除了失效 token → 自动回滚切换前的登录态并重启。
+/// 把一份 `cursorAuth/*` 快照真正切换到 Gork Build 客户端：
+/// 1. Gork Build 正在运行且带热切补丁（v3 全量 / v2 基础）→ 本地 /hot-auth 下发 → Cursor 自己热切 → 补齐 DB → 校验；
+/// 2. 否则（或热切失败）→ 让 Gork Build 正常退出（不强杀）→ 整表替换 cursorAuth/* → 重新打开 → 校验登录态；
+/// 3. 校验发现 Gork Build 清除了失效 token → 自动回滚切换前的登录态并重启。
 public enum CursorSwitchService {
     public static func perform(
         snapshot: [String: String],
@@ -100,7 +100,7 @@ public enum CursorSwitchService {
         var hotNote = ""
         let running = runningFn(install)
 
-        // 1) 无感热切（Cursor 正在运行且带补丁）
+        // 1) 无感热切（Gork Build 正在运行且带补丁）
         if running {
             let mode = modeFn(install)
             if mode != .none {
@@ -117,7 +117,7 @@ public enum CursorSwitchService {
                                 return CursorSwitchOutcome(
                                     ok: true,
                                     mode: "hot",
-                                    message: "已无感切换到该账号（无需重启 Cursor）。",
+                                    message: "已无感切换到该账号（无需重启 Gork Build）。",
                                     hotPatchNote: mode == .full ? "热切补丁 v3（完整登录态）" : "热切补丁 v2（基础登录态，已补齐 DB）",
                                     backupPath: write.backupPath,
                                     finalSnapshot: captureFinalSnapshot()
@@ -134,7 +134,7 @@ public enum CursorSwitchService {
                             return CursorSwitchOutcome(
                                 ok: false,
                                 mode: "restored",
-                                message: "热切后 Cursor 清除了该账号的登录态（Token 可能已失效），已尝试恢复原登录态。请重新登录该账号后再试。",
+                                message: "热切后 Gork Build 清除了该账号的登录态（Token 可能已失效），已尝试恢复原登录态。请重新登录该账号后再试。",
                                 authFailed: true,
                                 hotPatchNote: hotNote
                             )
@@ -146,7 +146,7 @@ public enum CursorSwitchService {
                             hotPatchNote: hotNote
                         )
                     }
-                    hotNote = "热切补丁没有响应（Cursor 可能未加载补丁），改为重启切换"
+                    hotNote = "热切补丁没有响应（Gork Build 可能未加载补丁），改为重启切换"
                 }
             }
         }
@@ -158,7 +158,7 @@ public enum CursorSwitchService {
                 return CursorSwitchOutcome(
                     ok: false,
                     mode: "none",
-                    message: "Cursor 没有退出（可能有未保存的改动）。请先手动关闭后再试，不会强制结束。",
+                    message: "Gork Build 没有退出（可能有未保存的改动）。请先手动关闭后再试，不会强制结束。",
                     hotPatchNote: hotNote
                 )
             }
@@ -172,7 +172,7 @@ public enum CursorSwitchService {
         if waitAfterLaunch > 0 { Thread.sleep(forTimeInterval: waitAfterLaunch) }
         if verifyFn(dbPath, expectedAccountId, verifyTimeout) {
             var msg = "已切换到该账号"
-            msg += launched ? "，Cursor 已重新打开。" : "，请手动打开 Cursor。"
+            msg += launched ? "，Gork Build 已重新打开。" : "，请手动打开 Gork Build。"
             if !hotNote.isEmpty { msg += "（\(hotNote)）" }
             return CursorSwitchOutcome(
                 ok: true,
@@ -196,7 +196,7 @@ public enum CursorSwitchService {
                 return CursorSwitchOutcome(
                     ok: false,
                     mode: "restored",
-                    message: "Cursor 清除了该账号的登录态（Token 已失效），已恢复切换前的登录态。请重新登录该账号后再切换。",
+                    message: "Gork Build 清除了该账号的登录态（Token 已失效），已恢复切换前的登录态。请重新登录该账号后再切换。",
                     authFailed: true,
                     hotPatchNote: hotNote,
                     backupPath: rollback.backupPath
@@ -206,7 +206,7 @@ public enum CursorSwitchService {
         return CursorSwitchOutcome(
             ok: false,
             mode: "none",
-            message: "Cursor 清除了该账号的登录态（Token 已失效），切换未生效。请重新登录该账号后再试。",
+            message: "Gork Build 清除了该账号的登录态（Token 已失效），切换未生效。请重新登录该账号后再试。",
             authFailed: true,
             hotPatchNote: hotNote
         )

@@ -356,7 +356,7 @@ sealed partial class TrayContext : ApplicationContext
         if (_switcher.DropDown.Visible) return;
         _switcher.DropDownItems.Clear();
         if (_config.CursorAccounts.Count == 0)
-            _switcher.DropDownItems.Add(new ToolStripMenuItem("暂无 Cursor 账号") { Enabled = false });
+            _switcher.DropDownItems.Add(new ToolStripMenuItem("暂无 Gork Build 账号") { Enabled = false });
         else
         {
             foreach (var acc in _config.CursorAccounts)
@@ -516,7 +516,7 @@ sealed partial class TrayContext : ApplicationContext
             if (result.Message == "已取消") return;
             OnUi(() => _icon.ShowBalloonTip(
                 5000,
-                result.Ok ? "已写入 Cursor" : "未能写入 Cursor",
+                result.Ok ? "已写入 Gork Build" : "未能写入 Gork Build",
                 result.Message,
                 result.Ok ? ToolTipIcon.Info : ToolTipIcon.Warning));
         }

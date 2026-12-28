@@ -310,7 +310,7 @@ public sealed class AppConfig
     }
 
     /// <summary>
-    /// 把网页会话写进已有 Cursor 账号：它只用来查额度和明细，原来的 session token 继续留给客户端写回。
+    /// 把网页会话写进已有 Gork Build 账号：它只用来查额度和明细，原来的 session token 继续留给客户端写回。
     /// Token 失效的账号重新登录后走这里，不用先删账号再加回来。
     /// </summary>
     public bool SetWebToken(string accountId, string webToken)
@@ -431,7 +431,7 @@ public sealed class AppConfig
     {
         var removed = Accounts.FirstOrDefault(a => a.Id == id);
         if (removed is null) return false;
-        // 防止「删除豆包账号」误落到 Cursor 账号：调用方声明类型时必须严格匹配。
+        // 防止「删除豆包账号」误落到 Gork Build 账号：调用方声明类型时必须严格匹配。
         if (expectedProvider is not null && removed.Provider != expectedProvider) return false;
         var n = Accounts.RemoveAll(a => a.Id == id);
         if (n == 0) return false;
