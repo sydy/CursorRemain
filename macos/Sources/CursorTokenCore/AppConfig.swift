@@ -598,6 +598,8 @@ public struct AppConfig: Equatable, Sendable {
 
     /// 添加或原地更新豆包账号。Cookie 直接放 `token`，绕开 `Token.normalize`。
     /// `existingId` 用于「重新登录」：拿不到稳定用户标识时也复用原条目。
+    /// `canonicalId` 是 SSR `accountInfo.data.user_id_str` 推导出的跨设备稳定 ID；
+    /// 与旧条目 ID 不同时原地迁移旧条目，避免重新登录后变成两条重复账号。
     @discardableResult
     public mutating func upsertDoubaoAccount(
         cookie rawCookie: String,
@@ -606,14 +608,25 @@ public struct AppConfig: Equatable, Sendable {
         remaining: Double? = nil,
         error: String? = nil,
         existingId: String? = nil,
+        canonicalId: String? = nil,
         activate: Bool = true
     ) throws -> (Account, Bool) {
         let cookie = DoubaoCredentials.normalize(rawCookie)
         if cookie.isEmpty { throw CursorAPIError("豆包 Cookie 为空") }
         let requested = (existingId ?? "").trimmingCharacters(in: .whitespaces)
-        var accountId = requested.isEmpty ? DoubaoCredentials.accountId(cookie: cookie) : requested
+        let preferred = (canonicalId ?? "").trimmingCharacters(in: .whitespaces)
+        var accountId = !preferred.isEmpty ? preferred : (requested.isEmpty ? DoubaoCredentials.accountId(cookie: cookie) : requested)
         if accountId.isEmpty { accountId = DoubaoCredentials.randomAccountId() }
         if !DoubaoCredentials.isValidAccountId(accountId) { throw CursorAPIError("豆包账号标识无效") }
+        if !requested.isEmpty && requested != accountId,
+           let oldIdx = accounts.firstIndex(where: { $0.id == requested && $0.isDoubao }) {
+            if accounts.contains(where: { $0.id == accountId && $0.isDoubao }) {
+                accounts.remove(at: oldIdx)
+            } else {
+                accounts[oldIdx].id = accountId
+            }
+            if activeDoubaoAccountId == requested { activeDoubaoAccountId = accountId }
+        }
         if let idx = accounts.firstIndex(where: { $0.id == accountId && $0.isDoubao }) {
             accounts[idx].token = cookie
             accounts[idx].tokenDecryptFailed = false

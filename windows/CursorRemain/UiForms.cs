@@ -1675,7 +1675,8 @@ sealed class SettingsForm : Form
     {
         try
         {
-            var (acc, _) = _cfg.UpsertDoubaoAccount(cookie, existingId: existingId, activate: true);
+            var canonicalId = DoubaoClient.ResolveCanonicalAccountId(cookie);
+            var (acc, _) = _cfg.UpsertDoubaoAccount(cookie, existingId: existingId, canonicalId: canonicalId, activate: true);
             _cfg.SetActiveDoubaoAccount(acc.Id);
             NotifySaved();
             Persist(false);

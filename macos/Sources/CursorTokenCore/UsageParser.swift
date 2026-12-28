@@ -408,6 +408,11 @@ public enum UsageParser {
         RustCore.string("doubao_account_avatar", ["html": html])
     }
 
+    /// 豆包真实用户 ID：同一份 SSR 页面里的 `user_id_str` / `user_id`，跨设备稳定。
+    public static func doubaoAccountUserId(html: String) -> String {
+        RustCore.string("doubao_account_user_id", ["html": html])
+    }
+
     /// 豆包额度。`code` 非 0 时返回 error，不伪造 0%。
     public static func parseDoubaoQuota(_ payload: JSONValue, now: Date = Date()) -> DoubaoQuotaResult {
         let result = RustCore.call("parse_doubao_quota", ["payload": payload.raw, "now": isoNow(now)]) as? [String: Any] ?? [:]

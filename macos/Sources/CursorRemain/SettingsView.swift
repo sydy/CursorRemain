@@ -359,9 +359,13 @@ struct SettingsRootView: View {
         let profileId = existing?.id ?? DoubaoCredentials.randomAccountId()
         Task {
             let cookie = await DoubaoLoginController.shared.run(accountId: profileId)
+            guard let cookie, !cookie.isEmpty else {
+                doubaoLoginRunning = false
+                return
+            }
+            let canonicalId = await store.resolveDoubaoCanonicalId(cookie: cookie)
             doubaoLoginRunning = false
-            guard let cookie, !cookie.isEmpty else { return }
-            let message = store.saveDoubaoAccount(cookie: cookie, existingId: existing?.id)
+            let message = store.saveDoubaoAccount(cookie: cookie, existingId: existing?.id, canonicalId: canonicalId)
             store.importStatus = message.isEmpty ? "已添加豆包账号" : message
         }
     }
@@ -369,13 +373,16 @@ struct SettingsRootView: View {
     func savePastedDoubaoCookie() {
         let text = doubaoCookieText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let existing = store.config.activeDoubaoAccount
-        let message = store.saveDoubaoAccount(cookie: text, existingId: existing?.id)
-        if message.isEmpty {
-            doubaoCookieText = ""
-            store.importStatus = "已更新豆包账号 Cookie"
-        } else {
-            store.importStatus = message
+        let existingId = store.config.activeDoubaoAccount?.id
+        Task {
+            let canonicalId = await store.resolveDoubaoCanonicalId(cookie: text)
+            let message = store.saveDoubaoAccount(cookie: text, existingId: existingId, canonicalId: canonicalId)
+            if message.isEmpty {
+                doubaoCookieText = ""
+                store.importStatus = "已更新豆包账号 Cookie"
+            } else {
+                store.importStatus = message
+            }
         }
     }
 
@@ -447,12 +454,15 @@ struct SettingsRootView: View {
     func addPastedDoubaoAccount() {
         let text = doubaoCookieText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let message = store.saveDoubaoAccount(cookie: text, existingId: nil)
-        if message.isEmpty {
-            doubaoCookieText = ""
-            store.importStatus = "已添加豆包账号"
-        } else {
-            store.importStatus = message
+        Task {
+            let canonicalId = await store.resolveDoubaoCanonicalId(cookie: text)
+            let message = store.saveDoubaoAccount(cookie: text, existingId: nil, canonicalId: canonicalId)
+            if message.isEmpty {
+                doubaoCookieText = ""
+                store.importStatus = "已添加豆包账号"
+            } else {
+                store.importStatus = message
+            }
         }
     }
 

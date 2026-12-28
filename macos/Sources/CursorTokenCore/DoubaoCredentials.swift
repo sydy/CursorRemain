@@ -19,6 +19,13 @@ public enum DoubaoCredentials {
         accountId(payload: .null, cookie: cookie)
     }
 
+    /// 豆包真实用户 ID（SSR `accountInfo.data.user_id_str`）对应的跨设备稳定账号标识。
+    public static func accountId(userId raw: String) -> String {
+        let userId = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !userId.isEmpty else { return "" }
+        return RustCore.string("doubao_account_id", ["input": userId, "salt": "user"])
+    }
+
     /// 优先真实响应里的用户 id，其次 Cookie 里的用户 id。
     public static func accountId(payload: JSONValue, cookie: String) -> String {
         let result = RustCore.object("doubao_identity", ["payload": payload.raw, "cookie": cookie])

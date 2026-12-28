@@ -7,9 +7,11 @@ import Foundation
 public struct DoubaoIdentity: Equatable, Sendable {
     public var name: String
     public var avatarURL: String
-    public init(name: String = "", avatarURL: String = "") {
+    public var userId: String
+    public init(name: String = "", avatarURL: String = "", userId: String = "") {
         self.name = name
         self.avatarURL = avatarURL
+        self.userId = userId
     }
 }
 
@@ -94,7 +96,8 @@ public struct DoubaoClient: Sendable {
         guard let html = String(data: data, encoding: .utf8), !html.isEmpty else { return DoubaoIdentity() }
         return DoubaoIdentity(
             name: UsageParser.doubaoAccountName(html: html),
-            avatarURL: UsageParser.doubaoAccountAvatar(html: html)
+            avatarURL: UsageParser.doubaoAccountAvatar(html: html),
+            userId: UsageParser.doubaoAccountUserId(html: html)
         )
     }
 

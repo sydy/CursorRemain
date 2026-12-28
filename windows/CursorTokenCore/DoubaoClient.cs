@@ -22,8 +22,8 @@ public sealed class DoubaoQuotaResult
 /// Doubao quota client (option A: plain HTTP). The endpoint has no public docs:
 /// HTTP status is always 200, success is decided by the body's <c>code</c>.
 /// </summary>
-/// <summary>Identity parsed from Doubao's web SSR (both fields may be empty).</summary>
-public sealed record DoubaoIdentity(string Name, string AvatarUrl);
+/// <summary>Identity parsed from Doubao's web SSR (all fields may be empty).</summary>
+public sealed record DoubaoIdentity(string Name, string AvatarUrl, string UserId = "");
 
 public sealed class DoubaoClient
 {
@@ -232,15 +232,37 @@ public sealed class DoubaoClient
         if (status is 401 or 403) throw new CursorApiException(DoubaoCredentials.AuthMessage, 401);
         if (status >= 400) throw new CursorApiException($"HTTP {status}", status);
         var html = await resp.Content.ReadAsStringAsync(cts.Token);
-        if (html.Length == 0) return new DoubaoIdentity("", "");
+        if (html.Length == 0) return new DoubaoIdentity("", "", "");
         return new DoubaoIdentity(
             UsageParser.DoubaoAccountName(html),
-            Account.SanitizeAvatarUrl(UsageParser.DoubaoAccountAvatar(html)));
+            Account.SanitizeAvatarUrl(UsageParser.DoubaoAccountAvatar(html)),
+            UsageParser.DoubaoAccountUserId(html));
     }
 
     /// <summary>Back-compat: name only.</summary>
     public async Task<string> FetchAccountName(string rawCookie, double timeout = 20, CancellationToken ct = default) =>
         (await FetchAccountIdentity(rawCookie, timeout, ct)).Name;
+
+    /// <summary>
+    /// Resolves the stable cross-device Doubao account id from SSR user_id.
+    /// Returns null when the identity cannot be fetched or has no user id.
+    /// </summary>
+    public static string? ResolveCanonicalAccountId(string rawCookie, double timeout = 12)
+    {
+        try
+        {
+            var identity = Task.Run(() => new DoubaoClient().FetchAccountIdentity(rawCookie, timeout))
+                .GetAwaiter().GetResult();
+            var userId = (identity.UserId ?? "").Trim();
+            if (userId.Length == 0) return null;
+            var accountId = DoubaoCredentials.AccountIdFromUserId(userId);
+            return DoubaoCredentials.IsValidAccountId(accountId) ? accountId : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     /// <summary>Login probe only: any code other than 710012001 counts as logged in.</summary>
     public static async Task<bool> CookieIsLoggedIn(string cookie, double timeout = 12, CancellationToken ct = default)

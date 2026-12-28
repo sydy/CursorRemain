@@ -348,6 +348,10 @@ public static class UsageParser
     public static string DoubaoAccountAvatar(string html) =>
         RustCore.String("doubao_account_avatar", new { html = html ?? "" });
 
+    /// <summary>Doubao real user id from the same SSR page; stable across devices.</summary>
+    public static string DoubaoAccountUserId(string html) =>
+        RustCore.String("doubao_account_user_id", new { html = html ?? "" });
+
     public static string DoubaoWindowText(UsageWindow window) =>
         RustCore.String("doubao_window_text", new { window = WindowInput(window) });
 

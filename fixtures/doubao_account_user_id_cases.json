@@ -1,0 +1,22 @@
+[
+  {
+    "name": "user_id_str_preferred",
+    "html": "<script>window._ROUTER_DATA = {\"loaderData\":{\"chat_layout\":{\"chat_layout\":{\"accountInfo\":{\"data\":{\"user_id_str\":\"4088413765786299\",\"user_id\":4088413765786299}}}}}}</script>",
+    "expected": "4088413765786299"
+  },
+  {
+    "name": "numeric_user_id_fallback",
+    "html": "<script>window._ROUTER_DATA = {\"loaderData\":{\"chat_layout\":{\"chat_layout\":{\"accountInfo\":{\"data\":{\"user_id\":4088413765786299}}}}}}</script>",
+    "expected": "4088413765786299"
+  },
+  {
+    "name": "zero_user_id_ignored",
+    "html": "<script>window._ROUTER_DATA = {\"loaderData\":{\"chat_layout\":{\"chat_layout\":{\"accountInfo\":{\"data\":{\"user_id_str\":\"  \",\"user_id\":0}}}}}}</script>",
+    "expected": ""
+  },
+  {
+    "name": "no_marker",
+    "html": "<html><body>未登录的聊天页</body></html>",
+    "expected": ""
+  }
+]

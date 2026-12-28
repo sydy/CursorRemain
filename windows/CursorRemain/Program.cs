@@ -483,7 +483,8 @@ sealed partial class TrayContext : ApplicationContext
                 if (account is null) { OpenSettings(false, false); return; }
                 using var dlg = new DoubaoLoginForm(account.Id);
                 if (dlg.ShowDialog() != DialogResult.OK || dlg.Cookie.Length == 0) return;
-                _config.UpsertDoubaoAccount(dlg.Cookie, existingId: account.Id, activate: true);
+                var canonicalId = DoubaoClient.ResolveCanonicalAccountId(dlg.Cookie);
+                _config.UpsertDoubaoAccount(dlg.Cookie, existingId: account.Id, canonicalId: canonicalId, activate: true);
                 ApplyConfig(_config, refresh: true);
             }
             catch (Exception ex) { CrashLog.Write(ex); }

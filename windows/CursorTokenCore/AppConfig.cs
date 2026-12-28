@@ -328,15 +328,30 @@ public sealed class AppConfig
     /// Adds or updates a Doubao account. The Cookie goes into <c>Token</c> directly,
     /// bypassing <c>Token.Normalize</c>. <paramref name="existingId"/> lets a re-login
     /// reuse the previous entry even when no stable user id is available.
+    /// <paramref name="canonicalId"/> is the stable id derived from Doubao SSR user_id;
+    /// when it differs from a legacy entry id, that entry is re-keyed in place.
     /// </summary>
-    public (Account acc, bool created) UpsertDoubaoAccount(string rawCookie, string? label = null, string? membershipType = null, double? remaining = null, string? error = null, string? existingId = null, bool activate = true)
+    public (Account acc, bool created) UpsertDoubaoAccount(string rawCookie, string? label = null, string? membershipType = null, double? remaining = null, string? error = null, string? existingId = null, string? canonicalId = null, bool activate = true)
     {
         var cookie = DoubaoCredentials.Normalize(rawCookie);
         if (cookie.Length == 0) throw new CursorApiException("豆包 Cookie 为空");
         var requested = (existingId ?? "").Trim();
-        var accountId = requested.Length == 0 ? DoubaoCredentials.AccountId(cookie) : requested;
+        var preferred = (canonicalId ?? "").Trim();
+        var accountId = preferred.Length > 0 ? preferred : (requested.Length == 0 ? DoubaoCredentials.AccountId(cookie) : requested);
         if (accountId.Length == 0) accountId = DoubaoCredentials.RandomAccountId();
         if (!DoubaoCredentials.IsValidAccountId(accountId)) throw new CursorApiException("豆包账号标识无效");
+        if (requested.Length > 0 && requested != accountId)
+        {
+            var old = Accounts.FirstOrDefault(a => a.Id == requested && a.IsDoubao);
+            if (old is not null)
+            {
+                if (Accounts.Any(a => a.Id == accountId && a.IsDoubao))
+                    Accounts.Remove(old);
+                else
+                    old.Id = accountId;
+                if (ActiveDoubaoAccountId == requested) ActiveDoubaoAccountId = accountId;
+            }
+        }
         var existing = Accounts.FirstOrDefault(a => a.Id == accountId && a.IsDoubao);
         var created = existing is null;
         if (existing is null)

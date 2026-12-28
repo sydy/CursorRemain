@@ -61,6 +61,7 @@ fn dispatch(op: &str, input: &Value) -> Value {
         "doubao_usage_kind" => json!(doubao::usage_kind(text(input, "input"))),
         "doubao_account_name" => json!(doubao::account_name(text(input, "html"))),
         "doubao_account_avatar" => json!(doubao::account_avatar(text(input, "html"))),
+        "doubao_account_user_id" => json!(doubao::account_user_id(text(input, "html"))),
         "doubao_window_text" => json!(doubao::window_text(&input["window"])),
         "doubao_reset_text" => json!(doubao::reset_text(&input["window"], input["now"].as_str())),
         "doubao_identity" => doubao::identity(&input["payload"], text(input, "cookie")),

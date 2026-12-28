@@ -185,6 +185,27 @@ fn clean_avatar(raw: &Value) -> Option<String> {
     Some(trimmed.to_string())
 }
 
+/// 同一份 SSR 页面里的豆包真实用户 ID（`accountInfo.data.user_id_str` / `user_id`）。
+/// 它是跨设备、重新登录后都不变的账号标识来源；取不到返回空串。
+pub fn account_user_id(page: &str) -> String {
+    let Some(raw) = router_payload(page) else { return String::new() };
+    let Ok(value) = serde_json::from_str::<Value>(raw) else { return String::new() };
+    let layout = child(child(child(&value, "loaderData"), "chat_layout"), "chat_layout");
+    let info = child(child(layout, "accountInfo"), "data");
+    for key in ["user_id_str", "user_id"] {
+        let raw = get(info, key);
+        let text = match raw {
+            Value::String(s) => s.trim().to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        };
+        if !text.is_empty() && text != "0" {
+            return text;
+        }
+    }
+    String::new()
+}
+
 /// 抠出 `window._ROUTER_DATA = {...}` 这一整段 JSON，去掉行尾分号。
 fn router_payload(page: &str) -> Option<&str> {
     let marker = page.find("window._ROUTER_DATA")?;

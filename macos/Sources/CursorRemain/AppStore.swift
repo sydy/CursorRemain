@@ -1160,12 +1160,21 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// 从 `/chat` SSR 的豆包真实 user_id 解析跨设备稳定账号 ID；网络失败或取不到时返回 nil。
+    func resolveDoubaoCanonicalId(cookie: String) async -> String? {
+        guard let identity = try? await doubaoClient.fetchAccountIdentity(cookie: cookie, timeout: 12) else { return nil }
+        let userId = identity.userId.trimmingCharacters(in: .whitespaces)
+        guard !userId.isEmpty else { return nil }
+        let id = DoubaoCredentials.accountId(userId: userId)
+        return DoubaoCredentials.isValidAccountId(id) ? id : nil
+    }
+
     /// 设置页添加/重新登录豆包账号后落盘，并立即刷新浮窗状态。
     @discardableResult
-    func saveDoubaoAccount(cookie: String, existingId: String? = nil, membershipType: String? = nil) -> String {
+    func saveDoubaoAccount(cookie: String, existingId: String? = nil, membershipType: String? = nil, canonicalId: String? = nil) -> String {
         var cfg = config
         do {
-            _ = try cfg.upsertDoubaoAccount(cookie: cookie, membershipType: membershipType, existingId: existingId)
+            _ = try cfg.upsertDoubaoAccount(cookie: cookie, membershipType: membershipType, existingId: existingId, canonicalId: canonicalId)
         } catch {
             return error.localizedDescription
         }
@@ -1177,7 +1186,7 @@ final class AppStore: ObservableObject {
         if let existingId { doubaoDetailsNextFetch.removeValue(forKey: existingId) }
         doubaoDetailsNextFetch.removeAll()
         applyConfig(cfg, refresh: true)
-        refreshDoubaoIdentity(accountId: existingId ?? cfg.activeDoubaoAccountId, force: true)
+        refreshDoubaoIdentity(accountId: cfg.activeDoubaoAccountId, force: true)
         return ""
     }
 
@@ -1220,7 +1229,8 @@ final class AppStore: ObservableObject {
             defer { doubaoLoginBusy = false }
             let cookie = await DoubaoLoginController.shared.run(accountId: account.id)
             guard let cookie, !cookie.isEmpty else { return }
-            let message = saveDoubaoAccount(cookie: cookie, existingId: account.id)
+            let canonicalId = await resolveDoubaoCanonicalId(cookie: cookie)
+            let message = saveDoubaoAccount(cookie: cookie, existingId: account.id, canonicalId: canonicalId)
             if !message.isEmpty {
                 doubaoError = message
             } else {

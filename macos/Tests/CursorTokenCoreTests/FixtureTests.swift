@@ -1792,6 +1792,37 @@ final class DoubaoQuotaFixtureTests: XCTestCase {
             )
         }
     }
+
+    func testDoubaoAccountUserId() throws {
+        let root = try XCTUnwrap(try json("doubao_account_user_id_cases.json") as? [[String: Any]])
+        for cse in root {
+            XCTAssertEqual(
+                UsageParser.doubaoAccountUserId(html: text(cse["html"])),
+                text(cse["expected"]),
+                text(cse["name"])
+            )
+        }
+        XCTAssertEqual(DoubaoCredentials.accountId(userId: "4088413765786299"), "doubao_4ad45098c25b0752")
+    }
+
+    func testUpsertDoubaoAccountMigratesLegacyIdToCanonicalId() throws {
+        var cfg = AppConfig()
+        let legacy = "doubao_7761cd21c2e98bdc"
+        let canonical = "doubao_4ad45098c25b0752"
+        _ = try cfg.upsertDoubaoAccount(cookie: "sessionid=old; uid_tt=111", existingId: legacy, activate: true)
+        XCTAssertEqual(cfg.accounts.filter(\.isDoubao).map(\.id), [legacy])
+        let (acc, created) = try cfg.upsertDoubaoAccount(
+            cookie: "sessionid=new; uid_tt=222",
+            existingId: legacy,
+            canonicalId: canonical,
+            activate: true
+        )
+        XCTAssertFalse(created)
+        XCTAssertEqual(acc.id, canonical)
+        XCTAssertEqual(acc.token, "sessionid=new; uid_tt=222")
+        XCTAssertEqual(cfg.accounts.filter(\.isDoubao).map(\.id), [canonical])
+        XCTAssertEqual(cfg.activeDoubaoAccountId, canonical)
+    }
 }
 
 final class DoubaoUsageFixtureTests: XCTestCase {

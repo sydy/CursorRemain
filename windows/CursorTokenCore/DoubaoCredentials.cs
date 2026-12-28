@@ -29,6 +29,14 @@ public static class DoubaoCredentials
             : "";
     }
 
+    /// <summary>Stable cross-device account id derived from SSR accountInfo user_id.</summary>
+    public static string AccountIdFromUserId(string? rawUserId)
+    {
+        var userId = (rawUserId ?? "").Trim();
+        if (userId.Length == 0) return "";
+        return RustCore.String("doubao_account_id", new { input = userId, salt = "user" });
+    }
+
     public static string UserId(JsonBag? payload, string cookie)
     {
         var body = payload?.RawElement ?? EmptyPayload();

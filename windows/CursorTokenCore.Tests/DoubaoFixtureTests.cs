@@ -134,6 +134,38 @@ public class DoubaoFixtureTests
     }
 
     [Fact]
+    public void AccountUserIdCases()
+    {
+        foreach (var cse in Load("doubao_account_user_id_cases.json").EnumerateArray())
+        {
+            Assert.Equal(Text(cse, "expected"), UsageParser.DoubaoAccountUserId(Text(cse, "html")));
+        }
+        Assert.Equal("doubao_4ad45098c25b0752", DoubaoCredentials.AccountIdFromUserId("4088413765786299"));
+    }
+
+    [Fact]
+    public void UpsertDoubaoAccountMigratesLegacyIdToCanonicalId()
+    {
+        var cfg = new AppConfig();
+        const string legacy = "doubao_7761cd21c2e98bdc";
+        const string canonical = "doubao_4ad45098c25b0752";
+        var (first, created) = cfg.UpsertDoubaoAccount("sessionid=old; uid_tt=111", existingId: legacy, activate: true);
+        Assert.True(created);
+        Assert.Equal(legacy, first.Id);
+        var (migrated, createdAgain) = cfg.UpsertDoubaoAccount(
+            "sessionid=new; uid_tt=222",
+            existingId: legacy,
+            canonicalId: canonical,
+            activate: true);
+        Assert.False(createdAgain);
+        Assert.Equal(canonical, migrated.Id);
+        Assert.Equal("sessionid=new; uid_tt=222", migrated.Token);
+        Assert.Single(cfg.DoubaoAccounts);
+        Assert.Equal(canonical, cfg.DoubaoAccounts[0].Id);
+        Assert.Equal(canonical, cfg.ActiveDoubaoAccountId);
+    }
+
+    [Fact]
     public void RemoveAccountRequiresMatchingProvider()
     {
         var cfg = new AppConfig();
