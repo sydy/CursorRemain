@@ -565,6 +565,7 @@ public static class AccountSync
                 Label = a.DisplayLabel,
                 MembershipType = a.MembershipType,
                 LastRemaining = a.LastRemaining,
+                AvailablePoints = a.AvailablePoints,
                 UsageUpdatedAt = a.UsageUpdatedAt,
                 LastError = a.LastError,
                 HasToken = !string.IsNullOrWhiteSpace(a.Token),
@@ -601,6 +602,7 @@ public static class AccountSync
                 Label = a.DisplayLabel,
                 MembershipType = a.MembershipType,
                 LastRemaining = a.LastRemaining,
+                AvailablePoints = a.AvailablePoints,
                 UsageUpdatedAt = a.UsageUpdatedAt,
                 LastError = a.LastError,
                 HasToken = !string.IsNullOrWhiteSpace(a.Token),
@@ -612,7 +614,7 @@ public static class AccountSync
     {
         if (rows is null || rows.Count == 0) return "";
         return string.Join("|", rows.OrderBy(r => r.Id, StringComparer.Ordinal).Select(r =>
-            $"{r.Id}\n{r.Label}\n{r.MembershipType}\n{r.LastRemaining}\n{r.UsageUpdatedAt}\n{r.LastError}\n{r.HasToken}"));
+            $"{r.Id}\n{r.Label}\n{r.MembershipType}\n{r.LastRemaining}\n{r.AvailablePoints}\n{r.UsageUpdatedAt}\n{r.LastError}\n{r.HasToken}"));
     }
 
     public static string SnapshotIdentity(SyncSnapshot snap)
@@ -676,6 +678,7 @@ public static class AccountSync
             label = a.Label,
             membership_type = a.MembershipType,
             last_remaining = a.LastRemaining,
+            available_points = a.AvailablePoints,
             usage_updated_at = a.UsageUpdatedAt,
             last_error = a.LastError,
             has_token = a.HasToken,
@@ -812,8 +815,13 @@ public static class AccountSync
             if (cmp > 0 || (cmp == 0 && acc.LastRemaining is null && row.LastRemaining is not null))
             {
                 acc.LastRemaining = row.LastRemaining;
+                acc.AvailablePoints = row.AvailablePoints;
                 acc.UsageUpdatedAt = remoteAt;
                 acc.LastError = row.LastError ?? "";
+            }
+            else if (cmp == 0 && acc.AvailablePoints is null && row.AvailablePoints is not null)
+            {
+                acc.AvailablePoints = row.AvailablePoints;
             }
         }
     }
@@ -974,8 +982,9 @@ public static class AccountSync
             var packed = string.Join(",", daRows.OrderBy(r => r.Id, StringComparer.Ordinal).Select(row =>
             {
                 var remaining = row.LastRemaining is { } v ? CanonicalNumber(v) : "null";
+                var points = row.AvailablePoints is { } p ? CanonicalNumber(p) : "null";
                 var tokenFlag = row.HasToken ? "true" : "false";
-                return $"{{\"has_token\":{tokenFlag},\"id\":{Q(row.Id)},\"label\":{Q(row.Label)},\"last_error\":{Q(row.LastError)},\"last_remaining\":{remaining},\"membership_type\":{Q(row.MembershipType)},\"usage_updated_at\":{Q(row.UsageUpdatedAt)}}}";
+                return $"{{\"available_points\":{points},\"has_token\":{tokenFlag},\"id\":{Q(row.Id)},\"label\":{Q(row.Label)},\"last_error\":{Q(row.LastError)},\"last_remaining\":{remaining},\"membership_type\":{Q(row.MembershipType)},\"usage_updated_at\":{Q(row.UsageUpdatedAt)}}}";
             }));
             doubaoAccounts = $",\"doubao_accounts\":[{packed}]";
         }
@@ -1436,6 +1445,7 @@ public static class AccountSync
                     Label = Str(item, "label").Trim(),
                     MembershipType = Str(item, "membership_type").Trim(),
                     LastRemaining = item.TryGetProperty("last_remaining", out var lr) && lr.ValueKind == JsonValueKind.Number ? lr.GetDouble() : null,
+                    AvailablePoints = item.TryGetProperty("available_points", out var ap) && ap.ValueKind == JsonValueKind.Number ? ap.GetDouble() : null,
                     UsageUpdatedAt = Str(item, "usage_updated_at").Trim(),
                     LastError = Str(item, "last_error"),
                     HasToken = item.TryGetProperty("has_token", out var ht) && ht.ValueKind == JsonValueKind.True,

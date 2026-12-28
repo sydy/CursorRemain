@@ -823,3 +823,54 @@ pub fn sanitize_provider(raw: &str) -> String {
         _ => "cursor".to_string(),
     }
 }
+
+/// 把 `quota_balance/detail` 的响应解析为真实可用积分。
+/// 接口返回的 `total_remaining_amount` 通常是带千分位的字符串（如 "6,127"）。
+pub fn parse_doubao_balance(payload: &Value) -> Value {
+    let fail = |message: &str, auth: bool| json!({"ok": false, "error": message, "auth_error": auth});
+    if !payload.is_object() {
+        return fail("查询失败：接口返回格式异常", false);
+    }
+    let code = as_f64(get(payload, "code")).map(|n| n.round() as i64);
+    let auth = code == Some(LOGIN_INVALID_CODE);
+    if let Some(code) = code {
+        if code != 0 {
+            return if auth {
+                fail("登录已失效，请重新登录豆包账号", true)
+            } else {
+                fail(&format!("查询失败（code {code}）"), false)
+            };
+        }
+    } else if !has(payload, "data") {
+        return fail("查询失败：接口返回格式异常", false);
+    }
+    let data = child(payload, "data");
+    if is_empty(data) {
+        return fail("未获取到可用积分", false);
+    }
+    let points = parse_points_amount(get(data, "total_remaining_amount")).or_else(|| {
+        let rows = get(data, "summaries").as_array()?;
+        let values: Vec<f64> = rows.iter().filter_map(|row| parse_points_amount(get(row, "remaining_amount"))).collect();
+        if values.is_empty() { None } else { Some(values.iter().sum()) }
+    });
+    match points {
+        Some(points) if points.is_finite() && points >= 0.0 => json!({"ok": true, "points": round_amount(points)}),
+        _ => fail("未获取到可用积分", false),
+    }
+}
+
+fn round_amount(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
+
+fn parse_points_amount(raw: &Value) -> Option<f64> {
+    let value = match raw {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(text) => {
+            let cleaned: String = text.chars().filter(|c| !matches!(c, ',' | '，' | ' ' | '\t' | '\u{a0}')).collect();
+            cleaned.parse::<f64>().ok()?
+        }
+        _ => return None,
+    };
+    if value.is_finite() { Some(value) } else { None }
+}

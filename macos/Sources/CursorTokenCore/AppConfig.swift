@@ -150,6 +150,8 @@ public struct Account: Equatable, Sendable, Codable {
     public var tempValidDays: Int
     public var tempValidHours: Int
     public var lastRemaining: Double?
+    /// 豆包「可用额度」的真实剩余积分（quota_balance/detail 的 total_remaining_amount）。
+    public var availablePoints: Double?
     public var lastError: String
     public var updatedAt: String
     public var usageUpdatedAt: String
@@ -192,6 +194,7 @@ public struct Account: Equatable, Sendable, Codable {
         tempValidDays: Int = 0,
         tempValidHours: Int = 0,
         lastRemaining: Double? = nil,
+        availablePoints: Double? = nil,
         lastError: String = "",
         updatedAt: String = "",
         usageUpdatedAt: String = "",
@@ -229,6 +232,7 @@ public struct Account: Equatable, Sendable, Codable {
         self.tempValidDays = AccountValidity.clampDays(tempValidDays)
         self.tempValidHours = AccountValidity.clampHours(tempValidHours)
         self.lastRemaining = lastRemaining
+        self.availablePoints = availablePoints
         self.lastError = lastError
         self.updatedAt = updatedAt
         self.usageUpdatedAt = usageUpdatedAt.trimmingCharacters(in: .whitespaces)
@@ -721,6 +725,7 @@ public struct AppConfig: Equatable, Sendable {
         to accountId: String,
         membershipType: String? = nil,
         remaining: Double? = nil,
+        availablePoints: Double? = nil,
         error: String? = nil,
         updatedAt: String? = nil,
         billingCycleStart: String? = nil,
@@ -729,11 +734,13 @@ public struct AppConfig: Equatable, Sendable {
     ) {
         guard let idx = accounts.firstIndex(where: { $0.id == accountId }) else { return }
         let prevRemaining = accounts[idx].lastRemaining
+        let prevPoints = accounts[idx].availablePoints
         let prevError = accounts[idx].lastError
         let prevStart = accounts[idx].billingCycleStart
         let prevEnd = accounts[idx].billingCycleEnd
         if let membershipType { accounts[idx].membershipType = membershipType.trimmingCharacters(in: .whitespaces) }
         if let remaining { accounts[idx].lastRemaining = round2(remaining) }
+        if let availablePoints { accounts[idx].availablePoints = round2(availablePoints) }
         if let error {
             accounts[idx].lastError = error
         } else if remaining != nil {
@@ -742,16 +749,20 @@ public struct AppConfig: Equatable, Sendable {
         if let authFailed {
             accounts[idx].authFailed = authFailed
             // token 失效时清掉上次剩余百分比，避免界面上继续显示「100% 待用」。
-            if authFailed { accounts[idx].lastRemaining = nil }
+            if authFailed {
+                accounts[idx].lastRemaining = nil
+                accounts[idx].availablePoints = nil
+            }
         } else if remaining != nil {
             accounts[idx].authFailed = false
         }
         if let updatedAt { accounts[idx].updatedAt = updatedAt }
         if let billingCycleStart { accounts[idx].billingCycleStart = billingCycleStart.trimmingCharacters(in: .whitespaces) }
         if let billingCycleEnd { accounts[idx].billingCycleEnd = billingCycleEnd.trimmingCharacters(in: .whitespaces) }
-        let usageTouched = remaining != nil || error != nil || billingCycleStart != nil || billingCycleEnd != nil
+        let usageTouched = remaining != nil || availablePoints != nil || error != nil || billingCycleStart != nil || billingCycleEnd != nil
         if usageTouched && (
             accounts[idx].lastRemaining != prevRemaining
+            || accounts[idx].availablePoints != prevPoints
             || accounts[idx].lastError != prevError
             || accounts[idx].billingCycleStart != prevStart
             || accounts[idx].billingCycleEnd != prevEnd
@@ -1164,6 +1175,11 @@ public enum ConfigStore {
                 acc.lastRemaining = round2(d)
             }
         }
+        if let points = raw["available_points"] ?? raw["availablePoints"] {
+            if !(points is NSNull) {
+                if let n = doubleValue(points) { acc.availablePoints = round2(n) }
+            }
+        }
         acc.alertNotifiedLevels = parseIntList(raw["alert_notified_levels"])
         acc.authErrorNotified = boolValue(raw["auth_error_notified"])
         acc.exhaustionNotified = boolValue(raw["exhaustion_notified"])
@@ -1227,6 +1243,11 @@ public enum ConfigStore {
                 acc.lastRemaining = round2(n.doubleValue)
             } else if let s = remaining as? String, let d = Double(s) {
                 acc.lastRemaining = round2(d)
+            }
+        }
+        if let points = raw["available_points"] ?? raw["availablePoints"] {
+            if !(points is NSNull) {
+                if let n = doubleValue(points) { acc.availablePoints = round2(n) }
             }
         }
         acc.alertNotifiedLevels = parseIntList(raw["alert_notified_levels"])
@@ -1311,6 +1332,7 @@ public enum ConfigStore {
                     "low_quota_notified": acc.lowQuotaNotified,
                 ]
                 if let r = acc.lastRemaining { d["last_remaining"] = r } else { d["last_remaining"] = NSNull() }
+                if let p = acc.availablePoints { d["available_points"] = p } else { d.removeValue(forKey: "available_points") }
                 d["actual_cny"] = acc.actualCny
                 d["channel"] = acc.channel
                 d["billing_cycle_start"] = acc.billingCycleStart

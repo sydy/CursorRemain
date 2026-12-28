@@ -50,6 +50,7 @@ fn dispatch(op: &str, input: &Value) -> Value {
         "extract_jwt" => json!(token::extract_jwt(text(input, "input"))),
         "parse_usage_summary" => usage::parse_usage_summary(&input["payload"], input["now"].as_str()),
         "parse_doubao_quota" => doubao::parse_doubao_quota(&input["payload"], input["now"].as_str()),
+        "parse_doubao_balance" => doubao::parse_doubao_balance(&input["payload"]),
         "parse_doubao_usage_timeline" => doubao::parse_usage_timeline(&input["payload"], input["category"].as_i64().unwrap_or(3)),
         "merge_doubao_usage_records" => json!(doubao::merge_usage_records(
             input["existing"].as_array().map(Vec::as_slice).unwrap_or(&[]),

@@ -99,6 +99,7 @@ public sealed class SyncDoubaoAccount
     public string Label { get; set; } = "";
     public string MembershipType { get; set; } = "";
     public double? LastRemaining { get; set; }
+    public double? AvailablePoints { get; set; }
     public string UsageUpdatedAt { get; set; } = "";
     public string LastError { get; set; } = "";
     public bool HasToken { get; set; }

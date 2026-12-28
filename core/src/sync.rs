@@ -304,6 +304,7 @@ fn parse_doubao_account_row(item: &Value) -> Option<Value> {
         "label": text(item, "label"),
         "membership_type": text(item, "membership_type"),
         "last_remaining": num_opt(item, "last_remaining"),
+        "available_points": num_opt(item, "available_points"),
         "usage_updated_at": text(item, "usage_updated_at"),
         "last_error": text(item, "last_error").chars().take(240).collect::<String>(),
         "has_token": item.get("has_token").and_then(Value::as_bool).unwrap_or(false),
@@ -322,7 +323,9 @@ fn merge_doubao_accounts(local: Option<&Value>, remote: Option<&Value>) -> Optio
             let prev_at = prev["usage_updated_at"].as_str().unwrap_or("");
             let next_at = row["usage_updated_at"].as_str().unwrap_or("");
             let cmp = compare_iso(next_at, prev_at);
-            let row_is_newer = cmp > 0 || (cmp == 0 && prev["last_remaining"].is_null() && !row["last_remaining"].is_null());
+            let row_is_newer = cmp > 0
+                || (cmp == 0 && prev["last_remaining"].is_null() && !row["last_remaining"].is_null())
+                || (cmp == 0 && prev["available_points"].is_null() && !row["available_points"].is_null());
             let (usage_row, other) = if row_is_newer { (&row, &prev) } else { (&prev, &row) };
             let pick_text = |key: &str| {
                 let primary = usage_row[key].as_str().unwrap_or("");
@@ -334,6 +337,7 @@ fn merge_doubao_accounts(local: Option<&Value>, remote: Option<&Value>) -> Optio
                 "label": pick_text("label"),
                 "membership_type": pick_text("membership_type"),
                 "last_remaining": usage_row["last_remaining"].clone(),
+                "available_points": usage_row["available_points"].clone(),
                 "usage_updated_at": usage_row["usage_updated_at"].clone(),
                 "last_error": usage_row["last_error"].clone(),
                 "has_token": has_token,

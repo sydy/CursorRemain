@@ -28,6 +28,9 @@ public sealed record DoubaoIdentity(string Name, string AvatarUrl);
 public sealed class DoubaoClient
 {
     public const string QuotaUrl = "https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/";
+    /// <summary>Real remaining points (「可用额度」 page). Must keep <c>?aid=497858</c>, otherwise data is null.</summary>
+    public const string BalanceUrl = "https://www.doubao.com/alice/commerce/sale/subscription/quota_balance/detail/?aid=497858";
+    public const string BalanceReferer = "https://www.doubao.com/member/quota-balance-detail";
     public const string UsageTimelineUrl = "https://www.doubao.com/alice/commerce/usage/timeline/?aid=497858";
     public const string UsageAid = "497858";
     public const int UsagePageSize = 50;
@@ -51,6 +54,23 @@ public sealed class DoubaoClient
         var result = UsageParser.ParseDoubaoQuota(payload);
         if (result.Snapshot is not null) return result.Snapshot;
         throw new CursorApiException(result.Error ?? "查询失败：接口返回格式异常", result.AuthError ? 401 : null);
+    }
+
+    /// <summary>Fetch real remaining points from Doubao's quota_balance/detail endpoint (not estimated).</summary>
+    public async Task<double> FetchAvailablePoints(string rawCookie, double timeout = 20, CancellationToken ct = default)
+    {
+        var cookie = DoubaoCredentials.Normalize(rawCookie);
+        if (cookie.Length == 0) throw new CursorApiException("未配置豆包 Cookie", 401);
+        var payload = await RequestBalance(cookie, timeout, ct);
+        var parsed = RustCore.Call("parse_doubao_balance", new { payload = payload.RawElement });
+        if (parsed.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True
+            && parsed.TryGetProperty("points", out var pts) && pts.ValueKind == JsonValueKind.Number)
+            return pts.GetDouble();
+        var error = parsed.TryGetProperty("error", out var ee) && ee.ValueKind == JsonValueKind.String
+            ? (ee.GetString() ?? "查询可用积分失败")
+            : "查询可用积分失败";
+        var auth = parsed.TryGetProperty("auth_error", out var ae) && ae.ValueKind == JsonValueKind.True;
+        throw new CursorApiException(error, auth ? 401 : null);
     }
 
     /// <summary>抓取「豆包使用明细」并合并到云端内存缓存。分别拉取订阅(3)与活动赠送(7)两类额度来源。</summary>
@@ -237,19 +257,25 @@ public sealed class DoubaoClient
         }
     }
 
-    internal async Task<JsonBag> RequestQuota(string cookie, double timeout, CancellationToken ct)
+    internal Task<JsonBag> RequestQuota(string cookie, double timeout, CancellationToken ct) =>
+        RequestJsonPost(QuotaUrl, "https://www.doubao.com/chat/", "Mozilla/5.0 CursorRemain/1.0", cookie, timeout, ct);
+
+    internal Task<JsonBag> RequestBalance(string cookie, double timeout, CancellationToken ct) =>
+        RequestJsonPost(BalanceUrl, BalanceReferer, BrowserUserAgent, cookie, timeout, ct);
+
+    internal async Task<JsonBag> RequestJsonPost(string url, string referer, string userAgent, string cookie, double timeout, CancellationToken ct)
     {
         CursorApiException? last = null;
         for (var attempt = 0; attempt < 3; attempt++)
         {
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, QuotaUrl);
+                using var req = new HttpRequestMessage(HttpMethod.Post, url);
                 req.Content = new StringContent(Body, Encoding.UTF8, "application/json");
                 req.Headers.TryAddWithoutValidation("Accept", "application/json");
                 req.Headers.TryAddWithoutValidation("Origin", "https://www.doubao.com");
-                req.Headers.TryAddWithoutValidation("Referer", "https://www.doubao.com/chat/");
-                req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 CursorRemain/1.0");
+                req.Headers.TryAddWithoutValidation("Referer", referer);
+                req.Headers.TryAddWithoutValidation("User-Agent", userAgent);
                 req.Headers.TryAddWithoutValidation("Cookie", cookie);
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(TimeSpan.FromSeconds(timeout));

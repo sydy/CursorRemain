@@ -40,7 +40,7 @@ sealed partial class TrayContext
     /// <summary>FallbackToken: 首选凭证 401 时的备用凭证（网页会话失效就退回 session token，反之亦然）。</summary>
     sealed record RefreshTarget(string Id, string Token, string Provider, bool TokenDecryptFailed, string FallbackToken = "", bool IncludeDoubaoUsage = false, string Label = "");
     sealed record RefreshOutcome(string Id, string Provider, UsageSnapshot? Snap, string? Error, bool AuthError, string Stamp,
-        bool DoubaoUsageAttempted = false, bool DoubaoUsageOk = false);
+        bool DoubaoUsageAttempted = false, bool DoubaoUsageOk = false, double? AvailablePoints = null);
 
     /// <summary>Doubao refreshes the quota about every 5 minutes; manual refresh ignores this.</summary>
     static readonly TimeSpan DoubaoMinInterval = TimeSpan.FromMinutes(5);
@@ -152,7 +152,7 @@ sealed partial class TrayContext
                     {
                         if (o.Snap is { } doubaoSnap)
                         {
-                            live.ApplySnapshot(o.Id, doubaoSnap.MembershipType, doubaoSnap.RemainingPercent, "", o.Stamp);
+                            live.ApplySnapshot(o.Id, doubaoSnap.MembershipType, doubaoSnap.RemainingPercent, "", o.Stamp, availablePoints: o.AvailablePoints);
                             acc.AuthErrorNotified = false;
                             // No billing cycle for Doubao, so exhaustion-risk alerts stay off this release.
                             foreach (var n in AlertLogic.Evaluate(live, acc, doubaoSnap, exhaustionRisk: false))
@@ -304,6 +304,19 @@ sealed partial class TrayContext
             {
                 var snap = await _doubaoClient.FetchQuota(acc.Token, 20);
                 if (ShouldCollectDetails) RecordHistorySnapshot(snap, acc.Id);
+                double? availablePoints = null;
+                try
+                {
+                    availablePoints = await _doubaoClient.FetchAvailablePoints(acc.Token, 20);
+                }
+                catch (CursorApiException err)
+                {
+                    CrashLog.Write(new Exception($"豆包可用积分获取失败（{acc.Id}）：{err.Message}"));
+                }
+                catch (Exception ex)
+                {
+                    CrashLog.Write(new Exception($"豆包可用积分获取失败（{acc.Id}）：{ex.Message}"));
+                }
                 var detailsAttempted = false;
                 var detailsOk = false;
                 if (acc.IncludeDoubaoUsage)
@@ -321,7 +334,7 @@ sealed partial class TrayContext
                         CrashLog.Write(ex);
                     }
                 }
-                return new RefreshOutcome(acc.Id, acc.Provider, snap, null, false, stamp, detailsAttempted, detailsOk);
+                return new RefreshOutcome(acc.Id, acc.Provider, snap, null, false, stamp, detailsAttempted, detailsOk, availablePoints);
             }
             catch (CursorApiException err)
             {

@@ -3231,9 +3231,8 @@
         }
       }
       let quotaSourceText = "";
-      if (acc.last_remaining !== null && acc.last_remaining !== undefined && Number.isFinite(Number(acc.last_remaining))) {
-        const estRemainingPoints = Math.max(0, Math.round(R.DOUBAO_TOKEN_ESTIMATE.planPoints * Number(acc.last_remaining) / 100));
-        quotaSourceText = `按 9,000 积分套餐估算剩余约 ${estRemainingPoints.toLocaleString("en-US")} 积分`;
+      if (acc.available_points !== null && acc.available_points !== undefined && acc.available_points !== "" && Number.isFinite(Number(acc.available_points))) {
+        quotaSourceText = `可用额度 ${R.formatPoints(Number(acc.available_points))} 积分`;
       }
       return quotaCardHtml(acc, {
         active: false,
@@ -3245,7 +3244,7 @@
       });
     }).join("");
     if (el.doubaoQuotaNote) {
-      el.doubaoQuotaNote.textContent = "豆包积分余量按桌面端最近一次刷新的百分比同步；剩余积分按 9,000 积分套餐参考估算，Token 估算口径见「豆包使用明细」页。";
+      el.doubaoQuotaNote.textContent = "豆包可用积分来自豆包「可用额度」真实数据，由桌面端刷新后同步；Token 估算口径见「豆包使用明细」页。";
       el.doubaoQuotaNote.classList.remove("hidden");
     }
   }
@@ -3561,7 +3560,7 @@
     return `≈ Token 为按模型额度消耗倍率反推的参考估算，不是真实 Token 用量：1x 基准 = ${baseRate} Token/积分（对应 ${coeff} AFP/万 Token），各模型按菜单倍率折算（如 DeepSeek V4.1 Flash 0.01x ≈ 400,000 Token/积分、Kimi K3.1 Pro 高速 1.44x ≈ 2,778 Token/积分）；仅对话计入，取优惠前原价积分（含免费/折扣抵扣），图片、视频及未匹配倍率的模型不计入。`;
   }
 
-  /* 豆包剩余积分：按桌面端最近一次同步的额度余量百分比 × 9,000 积分套餐估算（与额度总览口径一致） */
+  /* 豆包剩余积分：直接展示桌面端从豆包「可用额度」同步的真实可用积分（available_points），不做估算 */
   function doubaoRemainingSummary() {
     const quotaAccounts = state.snap && Array.isArray(state.snap.doubao_accounts)
       ? state.snap.doubao_accounts.filter((acc) => acc && acc.id)
@@ -3576,7 +3575,6 @@
       const linked = quotaAccounts.filter((acc) => usageIds.has(String(acc.id)));
       if (linked.length) scope = linked;
     }
-    const planPoints = Number(R.DOUBAO_TOKEN_ESTIMATE.planPoints) || 0;
     let points = 0;
     let counted = 0;
     let errorCount = 0;
@@ -3584,35 +3582,38 @@
     for (const acc of scope) {
       const hasError = Boolean(String(acc.last_error || "").trim());
       if (hasError) errorCount += 1;
-      const raw = acc.last_remaining;
-      const pct = Number(raw);
-      if (raw === null || raw === undefined || raw === "" || !Number.isFinite(pct)) continue;
-      const clamped = Math.min(100, Math.max(0, pct));
-      const est = Math.max(0, Math.round(planPoints * clamped / 100));
-      points += est;
+      const raw = acc.available_points;
+      const val = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
+      if (!Number.isFinite(val) || val < 0) continue;
+      points += val;
       counted += 1;
       const ms = R.parseIsoMs(acc.usage_updated_at) || 0;
-      details.push({ label: String(acc.label || ""), pct: clamped, est, hasError, ms });
+      details.push({ label: String(acc.label || ""), points: val, hasError, ms });
     }
-    return { scopeCount: scope.length, counted, errorCount, points, planPoints, details };
+    return { scopeCount: scope.length, counted, errorCount, points: Math.round(points * 100) / 100, details };
   }
 
   function doubaoRemainingKpiCell() {
     const summary = doubaoRemainingSummary();
+    const sourceTip = "来自豆包「可用额度」接口的真实可用积分，不做估算";
     if (!summary.counted) {
-      const sub = summary.errorCount > 0 ? "额度刷新异常，请在桌面端重新登录豆包" : "暂未同步豆包额度";
-      return ["剩余积分", "—", sub];
+      let sub = "暂未同步豆包额度";
+      if (summary.errorCount > 0) sub = "额度刷新异常，请在桌面端重新登录豆包";
+      else if (summary.scopeCount > 0) sub = "请在桌面端更新并刷新豆包额度";
+      return ["剩余积分", "—", sub, sourceTip];
     }
     const parts = [];
     if (summary.counted > 1) parts.push(`${summary.counted} 个账号合计`);
-    parts.push(`按 ${R.formatPoints(summary.planPoints)} 积分套餐估算`);
+    parts.push("豆包可用额度");
     if (summary.errorCount > 0) parts.push(`${summary.errorCount} 个账号刷新异常`);
+    const missing = summary.scopeCount - summary.counted - summary.errorCount;
+    if (missing > 0) parts.push(`${missing} 个账号未同步`);
     const detailLines = summary.details.map((item) => {
       const name = item.label ? `${item.label} ` : "";
       const time = item.ms ? `，${R.formatTime(item.ms)} 更新` : "";
-      return `${name}余量 ${item.pct}% ≈ ${R.formatPoints(item.est)} 积分${time}${item.hasError ? "（额度刷新异常）" : ""}`;
+      return `${name}可用 ${R.formatPoints(item.points)} 积分${time}${item.hasError ? "（额度刷新异常）" : ""}`;
     });
-    detailLines.push(`按最近一次额度余量百分比 × ${R.formatPoints(summary.planPoints)} 积分套餐估算，仅供参考`);
+    detailLines.push(sourceTip);
     return ["剩余积分", R.formatPoints(summary.points), parts.join(" · "), detailLines.join("；")];
   }
 

@@ -15,6 +15,9 @@ public struct DoubaoIdentity: Equatable, Sendable {
 
 public struct DoubaoClient: Sendable {
     public static let quotaURL = "https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/"
+    /// 真实可用积分（「可用额度」页）。必须带 `?aid=497858`，否则 data 为 null。
+    public static let balanceURL = "https://www.doubao.com/alice/commerce/sale/subscription/quota_balance/detail/?aid=497858"
+    public static let balanceReferer = "https://www.doubao.com/member/quota-balance-detail"
     public static let usageTimelineURL = "https://www.doubao.com/alice/commerce/usage/timeline/"
     public static let usageAid = "497858"
     public static let usagePageSize = 50
@@ -40,6 +43,22 @@ public struct DoubaoClient: Sendable {
             result.error ?? "查询失败：接口返回格式异常",
             statusCode: result.authError ? 401 : nil
         )
+    }
+
+    /// 拉取豆包「可用额度」的真实剩余积分（不是按百分比估算）。
+    public func fetchAvailablePoints(cookie rawCookie: String, timeout: TimeInterval? = nil) async throws -> Double {
+        let cookie = DoubaoCredentials.normalize(rawCookie)
+        if cookie.isEmpty { throw CursorAPIError("未配置豆包 Cookie", statusCode: 401) }
+        let payload = try await requestJSON(
+            urlString: Self.balanceURL,
+            referer: Self.balanceReferer,
+            userAgent: Self.browserUserAgent,
+            cookie: cookie,
+            timeout: timeout ?? self.timeout
+        )
+        let result = UsageParser.parseDoubaoBalance(payload)
+        if let points = result.points { return points }
+        throw CursorAPIError(result.error ?? "查询可用积分失败", statusCode: result.authError ? 401 : nil)
     }
 
     /// 取账号真实用户名 + 头像：`/chat` 页面的 SSR 数据里带着账号昵称和头像。
@@ -93,7 +112,17 @@ public struct DoubaoClient: Sendable {
     }
 
     func requestQuota(cookie: String, timeout: TimeInterval) async throws -> JSONValue {
-        guard let url = URL(string: Self.quotaURL) else {
+        try await requestJSON(
+            urlString: Self.quotaURL,
+            referer: "https://www.doubao.com/chat/",
+            userAgent: "Mozilla/5.0 CursorRemain/1.0",
+            cookie: cookie,
+            timeout: timeout
+        )
+    }
+
+    func requestJSON(urlString: String, referer: String, userAgent: String, cookie: String, timeout: TimeInterval) async throws -> JSONValue {
+        guard let url = URL(string: urlString) else {
             throw CursorAPIError("接口地址无效")
         }
         var request = URLRequest(url: url, timeoutInterval: timeout)
@@ -101,8 +130,8 @@ public struct DoubaoClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("https://www.doubao.com", forHTTPHeaderField: "Origin")
-        request.setValue("https://www.doubao.com/chat/", forHTTPHeaderField: "Referer")
-        request.setValue("Mozilla/5.0 CursorRemain/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(referer, forHTTPHeaderField: "Referer")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         request.httpBody = try JSONSerialization.data(withJSONObject: Self.requestBody)
 

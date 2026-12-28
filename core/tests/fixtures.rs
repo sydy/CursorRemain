@@ -961,3 +961,60 @@ fn doubao_usage_snapshot_merge_keeps_records_from_both_sides() {
     assert_eq!(records[0]["id"].as_str(), Some("r2"));
     assert_eq!(records[1]["id"].as_str(), Some("r1"));
 }
+
+#[test]
+fn doubao_balance_parses_real_remaining_points() {
+    let payload = serde_json::json!({
+        "code": 0,
+        "data": {
+            "total_remaining_amount": "6,127",
+            "summaries": [{"category": 3, "title": "赠送", "remaining_amount": "6,127"}],
+            "groups": []
+        }
+    });
+    let got = cursor_core::doubao::parse_doubao_balance(&payload);
+    assert_eq!(got["ok"].as_bool(), Some(true), "{got}");
+    assert_eq!(got["points"].as_f64(), Some(6127.0), "{got}");
+
+    let summary_only = serde_json::json!({
+        "code": 0,
+        "data": {"summaries": [
+            {"remaining_amount": "1,200"},
+            {"remaining_amount": "300.5"}
+        ]}
+    });
+    let got = cursor_core::doubao::parse_doubao_balance(&summary_only);
+    assert_eq!(got["ok"].as_bool(), Some(true), "{got}");
+    assert_eq!(got["points"].as_f64(), Some(1500.5), "{got}");
+
+    let null_data = serde_json::json!({"code": 0, "data": null});
+    let got = cursor_core::doubao::parse_doubao_balance(&null_data);
+    assert_eq!(got["ok"].as_bool(), Some(false), "{got}");
+    assert_eq!(got["auth_error"].as_bool(), Some(false), "{got}");
+
+    let expired = serde_json::json!({"code": 710012001, "data": null});
+    let got = cursor_core::doubao::parse_doubao_balance(&expired);
+    assert_eq!(got["ok"].as_bool(), Some(false), "{got}");
+    assert_eq!(got["auth_error"].as_bool(), Some(true), "{got}");
+}
+
+#[test]
+fn doubao_accounts_snapshot_merge_keeps_available_points() {
+    let local = serde_json::json!({
+        "doubao_accounts": [{
+            "id": "doubao_1", "label": "蜗牛", "last_remaining": 91,
+            "available_points": 6127, "usage_updated_at": "2026-12-28T01:00:00.000Z",
+            "last_error": "", "has_token": true
+        }]
+    });
+    let remote = serde_json::json!({
+        "doubao_accounts": [{
+            "id": "doubao_1", "label": "蜗牛", "last_remaining": 91,
+            "usage_updated_at": "2026-12-28T00:00:00.000Z",
+            "last_error": "", "has_token": true
+        }]
+    });
+    let merged = cursor_core::sync::merge_snapshots(&local, &remote);
+    let rows = merged["doubao_accounts"].as_array().unwrap();
+    assert_eq!(rows[0]["available_points"].as_f64(), Some(6127.0), "{merged}");
+}

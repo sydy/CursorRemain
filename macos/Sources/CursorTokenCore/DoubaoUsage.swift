@@ -104,6 +104,7 @@ public struct SyncDoubaoAccount: Equatable, Sendable {
     public var label: String
     public var membershipType: String
     public var lastRemaining: Double?
+    public var availablePoints: Double?
     public var usageUpdatedAt: String
     public var lastError: String
     public var hasToken: Bool
@@ -113,6 +114,7 @@ public struct SyncDoubaoAccount: Equatable, Sendable {
         label: String = "",
         membershipType: String = "",
         lastRemaining: Double? = nil,
+        availablePoints: Double? = nil,
         usageUpdatedAt: String = "",
         lastError: String = "",
         hasToken: Bool = false
@@ -121,6 +123,7 @@ public struct SyncDoubaoAccount: Equatable, Sendable {
         self.label = label
         self.membershipType = membershipType
         self.lastRemaining = lastRemaining
+        self.availablePoints = availablePoints
         self.usageUpdatedAt = usageUpdatedAt
         self.lastError = lastError
         self.hasToken = hasToken

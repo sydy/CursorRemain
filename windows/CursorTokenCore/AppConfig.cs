@@ -32,6 +32,8 @@ public sealed class Account
     public int TempValidDays { get; set; }
     public int TempValidHours { get; set; }
     public double? LastRemaining { get; set; }
+    /// <summary>Doubao real remaining points from quota_balance/detail (total_remaining_amount).</summary>
+    public double? AvailablePoints { get; set; }
     public string LastError { get; set; } = "";
     public string UpdatedAt { get; set; } = "";
     public string UsageUpdatedAt { get; set; } = "";
@@ -471,31 +473,38 @@ public sealed class AppConfig
         return skip;
     }
 
-    public void ApplySnapshot(string accountId, string? membershipType = null, double? remaining = null, string? error = null, string? updatedAt = null, string? billingCycleStart = null, string? billingCycleEnd = null, bool? authFailed = null)
+    public void ApplySnapshot(string accountId, string? membershipType = null, double? remaining = null, string? error = null, string? updatedAt = null, string? billingCycleStart = null, string? billingCycleEnd = null, bool? authFailed = null, double? availablePoints = null)
     {
         var acc = Accounts.FirstOrDefault(a => a.Id == accountId);
         if (acc is null) return;
         var prevRemaining = acc.LastRemaining;
+        var prevPoints = acc.AvailablePoints;
         var prevError = acc.LastError ?? "";
         var prevStart = acc.BillingCycleStart ?? "";
         var prevEnd = acc.BillingCycleEnd ?? "";
         if (membershipType is not null) acc.MembershipType = membershipType.Trim();
         if (remaining is not null) acc.LastRemaining = Numbers.Round2(remaining.Value);
+        if (availablePoints is not null) acc.AvailablePoints = Numbers.Round2(availablePoints.Value);
         if (error is not null) acc.LastError = error;
         else if (remaining is not null) acc.LastError = "";
         if (authFailed is not null)
         {
             acc.AuthFailed = authFailed.Value;
             // 失效时清掉上次剩余百分比，别在界面上留个假的 100%。
-            if (authFailed.Value) acc.LastRemaining = null;
+            if (authFailed.Value)
+            {
+                acc.LastRemaining = null;
+                acc.AvailablePoints = null;
+            }
         }
         else if (remaining is not null) acc.AuthFailed = false;
         if (updatedAt is not null) acc.UpdatedAt = updatedAt;
         if (billingCycleStart is not null) acc.BillingCycleStart = billingCycleStart.Trim();
         if (billingCycleEnd is not null) acc.BillingCycleEnd = billingCycleEnd.Trim();
-        var usageTouched = remaining is not null || error is not null || billingCycleStart is not null || billingCycleEnd is not null;
+        var usageTouched = remaining is not null || availablePoints is not null || error is not null || billingCycleStart is not null || billingCycleEnd is not null;
         if (usageTouched && (
             acc.LastRemaining != prevRemaining
+            || acc.AvailablePoints != prevPoints
             || (acc.LastError ?? "") != prevError
             || (acc.BillingCycleStart ?? "") != prevStart
             || (acc.BillingCycleEnd ?? "") != prevEnd
@@ -1043,6 +1052,8 @@ public static class ConfigStore
         acc.LabelUpdatedAt = Str(raw, "label_updated_at").Trim();
         if (raw.TryGetProperty("last_remaining", out var lr) && lr.ValueKind is JsonValueKind.Number)
             acc.LastRemaining = Numbers.Round2(lr.GetDouble());
+        if (raw.TryGetProperty("available_points", out var ap) && ap.ValueKind is JsonValueKind.Number)
+            acc.AvailablePoints = Numbers.Round2(ap.GetDouble());
         acc.AlertNotifiedLevels = ParseIntList(raw.TryGetProperty("alert_notified_levels", out var an) ? an : default);
         acc.AuthErrorNotified = Bool(raw, "auth_error_notified", false);
         acc.ExhaustionNotified = Bool(raw, "exhaustion_notified", false);
@@ -1098,6 +1109,8 @@ public static class ConfigStore
         acc.UsageUpdatedAt = Str(raw, "usage_updated_at").Trim();
         if (raw.TryGetProperty("last_remaining", out var lr) && lr.ValueKind is JsonValueKind.Number)
             acc.LastRemaining = Numbers.Round2(lr.GetDouble());
+        if (raw.TryGetProperty("available_points", out var ap) && ap.ValueKind is JsonValueKind.Number)
+            acc.AvailablePoints = Numbers.Round2(ap.GetDouble());
         acc.AlertNotifiedLevels = ParseIntList(raw.TryGetProperty("alert_notified_levels", out var an) ? an : default);
         acc.AuthErrorNotified = Bool(raw, "auth_error_notified", false);
         acc.ExhaustionNotified = Bool(raw, "exhaustion_notified", false);
@@ -1161,6 +1174,7 @@ public static class ConfigStore
             ["temp_valid_days"] = a.TempValidDays,
             ["temp_valid_hours"] = a.TempValidHours,
             ["last_remaining"] = a.LastRemaining,
+            ["available_points"] = a.AvailablePoints,
             ["last_error"] = a.LastError,
             ["updated_at"] = a.UpdatedAt,
             ["usage_updated_at"] = a.UsageUpdatedAt,

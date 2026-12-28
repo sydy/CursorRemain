@@ -98,6 +98,17 @@ public struct DoubaoQuotaResult {
     }
 }
 
+public struct DoubaoBalanceResult {
+    public var points: Double?
+    public var error: String?
+    public var authError: Bool
+    public init(points: Double? = nil, error: String? = nil, authError: Bool = false) {
+        self.points = points
+        self.error = error
+        self.authError = authError
+    }
+}
+
 public struct ModelTokenUsage: Equatable, Sendable {    public var name: String
     public var tokens: Int
     public var cents: Double
@@ -406,6 +417,19 @@ public enum UsageParser {
         var snap = snapshotFromRust(result)
         snap.raw = payload
         return DoubaoQuotaResult(snapshot: snap, error: nil, authError: false)
+    }
+
+    /// 豆包「可用额度」的真实剩余积分。
+    public static func parseDoubaoBalance(_ payload: JSONValue) -> DoubaoBalanceResult {
+        let result = RustCore.call("parse_doubao_balance", ["payload": payload.raw]) as? [String: Any] ?? [:]
+        if (result["ok"] as? Bool) == true, let n = result["points"] as? NSNumber {
+            return DoubaoBalanceResult(points: n.doubleValue, error: nil, authError: false)
+        }
+        return DoubaoBalanceResult(
+            points: nil,
+            error: result["error"] as? String ?? "查询可用积分失败",
+            authError: result["auth_error"] as? Bool ?? false
+        )
     }
 
     public static func doubaoWindowText(_ window: UsageWindow) -> String {

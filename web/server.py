@@ -57,6 +57,7 @@ DOUBAO_QUOTA_FIELDS = (
     "label",
     "membership_type",
     "last_remaining",
+    "available_points",
     "usage_updated_at",
     "last_error",
 )
