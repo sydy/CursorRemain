@@ -99,7 +99,7 @@ public struct SyncDoubaoUsage: Equatable, Sendable {
 }
 
 /// 豆包「可用额度」页里一笔未到期的积分来源（如活动赠送、会员额度）。
-public struct DoubaoQuotaDetail: Equatable, Sendable {
+public struct DoubaoQuotaDetail: Equatable, Sendable, Codable {
     public var category: Int
     public var group: String
     public var name: String
