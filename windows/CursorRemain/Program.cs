@@ -696,11 +696,22 @@ sealed partial class TrayContext : ApplicationContext
                 _settings?.SetUpdateStatus(status);
                 if (!manual && status.Contains("发现新版本", StringComparison.Ordinal))
                     _icon.ShowBalloonTip(5000, "自动更新", status, ToolTipIcon.Info);
-                else if (manual && status.StartsWith("检查更新失败", StringComparison.Ordinal))
-                    _icon.ShowBalloonTip(5000, "检查更新", status, ToolTipIcon.Warning);
-                else if (manual && status.Contains("已是最新", StringComparison.Ordinal))
-                    // 从托盘菜单点「检查更新…」时设置窗通常没开，没有这句就完全没有反馈。
-                    _icon.ShowBalloonTip(4000, "检查更新", "已是最新版本", ToolTipIcon.Info);
+                else if (manual && _settings is not { IsDisposed: false, Visible: true }
+                    && !status.Contains("即将重启", StringComparison.Ordinal)
+                    && !status.Equals("已取消更新", StringComparison.Ordinal))
+                {
+                    // 托盘菜单点「检查更新…」时设置窗通常没开；Windows 11 经常不显示气泡通知，
+                    // 必须弹模态对话框，用户才知道检查已经完成（以及当前版本/失败原因）。
+                    var text = status.Contains("已是最新", StringComparison.Ordinal)
+                        ? $"{status}\n当前版本：{AppUpdate.DisplayVersion()}"
+                        : status;
+                    var warning = status.StartsWith("检查更新失败", StringComparison.Ordinal)
+                        || status.Contains("上次更新没有替换成功", StringComparison.Ordinal)
+                        || status.Contains("不一致", StringComparison.Ordinal)
+                        || status.Contains("无法启动安装", StringComparison.Ordinal);
+                    MessageBox.Show(_sync, text, "检查更新", MessageBoxButtons.OK,
+                        warning ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+                }
             });
             return status;
         }
