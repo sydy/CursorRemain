@@ -48,6 +48,10 @@ public sealed class Account
     /// <summary>True when the on-disk <c>enc:v1:</c> blob could not be decrypted. <see cref="Token"/> is empty; <see cref="StoredToken"/> keeps the blob so a save cannot clobber it.</summary>
     public bool TokenDecryptFailed { get; set; }
     public string StoredToken { get; set; } = "";
+    /// <summary>最近一次从 Gork Build 抓到的完整 <c>cursorAuth/*</c> 登录态快照（JSON，本地落盘时用 TokenProtector 加密，不参与云同步）。</summary>
+    public string AuthSnapshot { get; set; } = "";
+    public bool AuthSnapshotDecryptFailed { get; set; }
+    public string StoredAuthSnapshot { get; set; } = "";
     /// <summary>网页会话（cursor.com Cookie 里的 WorkosCursorSessionToken），查额度/明细用，和写回客户端的 <see cref="Token"/> 分开存。</summary>
     public string WebToken { get; set; } = "";
     /// <summary>最近一次刷新被判 401。界面要显式提示，而不是继续显示上次的百分比。</summary>
@@ -251,7 +255,16 @@ public sealed class AppConfig
             Accounts.Add(existing);
         }
         var identityChanged = created || existing.Token != token;
+        if (!created && existing.Token != token)
+        {
+            // 新登录态换了 Token，旧快照可能已失效；由导入/切换流程重新抓取快照。
+            existing.AuthSnapshot = "";
+            existing.AuthSnapshotDecryptFailed = false;
+            existing.StoredAuthSnapshot = "";
+        }
         existing.Token = token;
+        existing.TokenDecryptFailed = false;
+        existing.StoredToken = "";
         if (email is not null)
         {
             var newEmail = CursorPasswordLogin.SanitizeEmail(email);
@@ -717,6 +730,13 @@ public static class ConfigStore
         }, write: true);
     }
 
+    /// <summary>深拷贝配置，供后台切换流程修改后再落盘，避免直接改到 UI 正在读的对象。</summary>
+    public static AppConfig Clone(AppConfig cfg)
+    {
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(ToDict(cfg)));
+        return Normalize(doc.RootElement);
+    }
+
     /// <summary>
     /// Reload from disk, apply <paramref name="mutate"/>, and save under the same lock
     /// so a long-running refresh cannot clobber settings saved in the meantime.
@@ -1044,6 +1064,21 @@ public static class ConfigStore
         }
         acc.Label = Str(raw, "label").Trim();
         acc.Email = CursorPasswordLogin.SanitizeEmail(Str(raw, "email"));
+        var storedSnapshot = Str(raw, "auth_snapshot");
+        if (storedSnapshot.Length == 0) storedSnapshot = Str(raw, "authSnapshot");
+        if (storedSnapshot.Length > 0)
+        {
+            if (TokenProtector.TryUnprotect(storedSnapshot, out var snapshotRaw))
+            {
+                var decoded = CursorAuth.DecodeSnapshot(snapshotRaw);
+                if (decoded is not null) acc.AuthSnapshot = CursorAuth.EncodeSnapshot(decoded);
+            }
+            else
+            {
+                acc.AuthSnapshotDecryptFailed = true;
+                acc.StoredAuthSnapshot = storedSnapshot;
+            }
+        }
         var storedWeb = Str(raw, "web_token");
         if (storedWeb.Length == 0) storedWeb = Str(raw, "webToken");
         if (storedWeb.Length > 0 && TokenProtector.TryUnprotect(storedWeb, out var webRaw))
@@ -1194,6 +1229,7 @@ public static class ConfigStore
             ["email"] = a.Email,
             ["password"] = TokenProtector.DiskToken(a.Password, a.StoredPassword, a.PasswordDecryptFailed),
             ["token"] = TokenProtector.DiskToken(a.Token, a.StoredToken, a.TokenDecryptFailed),
+            ["auth_snapshot"] = TokenProtector.DiskToken(a.AuthSnapshot, a.StoredAuthSnapshot, a.AuthSnapshotDecryptFailed && string.IsNullOrEmpty(a.AuthSnapshot)),
             ["membership_type"] = a.MembershipType,
             ["account_kind"] = AccountValidity.SanitizeKind(a.AccountKind),
             ["temp_start_at"] = a.TempStartAt ?? "",

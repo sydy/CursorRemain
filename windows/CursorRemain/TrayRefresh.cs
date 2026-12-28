@@ -67,6 +67,20 @@ sealed partial class TrayContext
         var generation = Interlocked.Increment(ref _refreshGeneration);
         var forced = _refreshNow;
         var collect = ShouldCollectDetails;
+        // 刷新前先抓一次 Gork Build 实时登录态，把最新快照（含续期后的 token）回写到对应账号。
+        Dictionary<string, string>? liveSnapshot = null;
+        string? liveDb = null;
+        try
+        {
+            var install = CursorAuth.ResolveTarget();
+            if (install is not null)
+            {
+                liveDb = install.StateDb;
+                var captured = CursorAuth.CaptureSnapshot(install.StateDb);
+                if (CursorAuth.CleanSnapshot(captured) is not null) liveSnapshot = captured;
+            }
+        }
+        catch (Exception ex) { CrashLog.Write(ex); }
         var allTargets = _config.Accounts
             .Select(a =>
             {
@@ -144,6 +158,8 @@ sealed partial class TrayContext
         {
             cfg = ConfigStore.Update(live =>
             {
+                if (liveSnapshot is not null)
+                    CursorAuth.SyncSnapshotToConfig(live, liveSnapshot, liveDb);
                 foreach (var o in outcomes)
                 {
                     var acc = live.Accounts.FirstOrDefault(a => a.Id == o.Id);

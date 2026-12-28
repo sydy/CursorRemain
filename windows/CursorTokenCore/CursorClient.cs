@@ -170,8 +170,8 @@ public sealed class CursorClient
     }
 }
 
-public sealed record CookieCandidate(string Browser, string Profile, string TokenValue, long LastUpdate);
-public sealed record ImportResult(bool Ok, string Token = "", string Browser = "", string Profile = "", double? RemainingPercent = null, string MembershipType = "", string Message = "");
+public sealed record CookieCandidate(string Browser, string Profile, string TokenValue, long LastUpdate, string AuthSnapshot = "");
+public sealed record ImportResult(bool Ok, string Token = "", string Browser = "", string Profile = "", double? RemainingPercent = null, string MembershipType = "", string Message = "", string AuthSnapshot = "", string Email = "");
 
 public static class SessionImporter
 {
@@ -205,16 +205,25 @@ public static class SessionImporter
         {
             var variants = Token.Variants(c.TokenValue);
             if (variants.Count == 0) variants = [c.TokenValue];
-            if (variants.All(skip.Contains)) continue;
+            // 「从 Gork Build 导入」是显式刷新当前客户端的登录态，即使账号已存在也要重新校验并带回快照。
+            var allowKnown = c.Browser == "cursor-app";
+            if (!allowKnown && variants.All(skip.Contains)) continue;
             foreach (var variant in variants)
             {
-                if (skip.Contains(variant)) continue;
+                if (!allowKnown && skip.Contains(variant)) continue;
                 tried++;
                 try
                 {
                     var snap = await client.FetchUsageSummary(variant, 12, ct);
+                    var snapshotEmail = "";
+                    if (!string.IsNullOrEmpty(c.AuthSnapshot))
+                    {
+                        var decoded = CursorAuth.DecodeSnapshot(c.AuthSnapshot);
+                        snapshotEmail = CursorAuth.SnapshotEmail(decoded);
+                    }
                     return new ImportResult(true, variant, c.Browser, c.Profile, snap.RemainingPercent, snap.MembershipType,
-                        $"已从 {c.Browser} ({c.Profile}) 导入并校验成功：剩余 {snap.RemainingPercent:0.0}% · {snap.MembershipType}");
+                        $"已从 {c.Browser} ({c.Profile}) 导入并校验成功：剩余 {snap.RemainingPercent:0.0}% · {snap.MembershipType}",
+                        c.AuthSnapshot, snapshotEmail);
                 }
                 catch (CursorApiException err)
                 {
@@ -249,7 +258,9 @@ public static class SessionImporter
                 try { token = Token.Normalize(jwt); } catch { continue; }
                 if (token.Length < 20) continue;
                 var mtime = File.Exists(path) ? new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds() * 1000 : 0;
-                yield return new CookieCandidate("cursor-app", Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(path))) ?? "Cursor"), token, mtime);
+                var snapshot = CursorAuth.CaptureSnapshot(path);
+                var encoded = CursorAuth.EncodeSnapshot(snapshot);
+                yield return new CookieCandidate("cursor-app", Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(path))) ?? "Cursor"), token, mtime, encoded);
             }
         }
         if (allow is null || allow.Any(x => x.StartsWith("firefox")))
@@ -276,7 +287,10 @@ public static class SessionImporter
                 cmd.Parameters.Clear();
                 cmd.Parameters.AddWithValue("$k", key);
                 var v = cmd.ExecuteScalar()?.ToString();
-                if (!string.IsNullOrWhiteSpace(v)) return v.Trim();
+                if (string.IsNullOrWhiteSpace(v)) continue;
+                if (!CursorSafeStorage.TryPlaintext(v.Trim(), dbPath, out var plain) || string.IsNullOrWhiteSpace(plain))
+                    continue;
+                return plain.Trim();
             }
         }
         catch { }

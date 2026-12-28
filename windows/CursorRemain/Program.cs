@@ -247,6 +247,7 @@ sealed partial class TrayContext : ApplicationContext
     bool _reconcileAgain;
     bool _refreshNow;
     long _refreshGeneration;
+    int _switchInProgress;
     (int? Remaining, bool Error, string Mode, int Size)? _iconKey;
     string _lastCloudNotify = "";
     string _appliedColor = "";
@@ -378,14 +379,134 @@ sealed partial class TrayContext : ApplicationContext
 
     void SwitchAccount(string accountId)
     {
-        if (!_config.SetActiveAccount(accountId)) return;
-        // 展示账号跟着走时（没手动指定托盘账号），换当前账号就等于换展示账号，
-        // 立刻用它的缓存额度铺一遍，别让圆环停在旧账号的数字上。
-        var acc = _config.DisplayAccount;
-        _usage = acc?.LastRemaining is { } r ? new UsageSnapshot { RemainingPercent = r, MembershipType = acc.MembershipType } : null;
-        _error = null;
-        _updated = acc?.UsageUpdatedAt;
-        ApplyConfig(_config, refresh: true);
+        var owner = _settings is { IsDisposed: false, Visible: true } s ? (IWin32Window)s : null;
+        _ = SwitchCursorAccountAsync(accountId, owner);
+    }
+
+    /// <summary>
+    /// 真实切换 Gork Build 登录态：关闭或避开运行中的客户端，整表写入目标账号快照，校验失败回滚；
+    /// 只有成功后才把余量计里的「当前账号」切过去。
+    /// </summary>
+    async Task<CursorAccountSwitchResult> SwitchCursorAccountAsync(string accountId, IWin32Window? owner = null)
+    {
+        if (Interlocked.CompareExchange(ref _switchInProgress, 1, 0) != 0)
+            return new CursorAccountSwitchResult(false, "正在切换 Gork Build 账号，请稍候。");
+        try
+        {
+            var cfg = ConfigStore.Clone(_config);
+            var target = cfg.CursorAccounts.FirstOrDefault(a => a.Id == accountId);
+            if (target is null) return new CursorAccountSwitchResult(false, "账号不存在或已被删除。");
+            var install = CursorAuth.ResolveTarget();
+            if (install is null)
+            {
+                const string missing = "未找到 Gork Build 状态库，请先至少启动并登录过一次 Gork Build。";
+                ShowSwitchBalloon(false, "未能切换 Gork Build", missing, owner);
+                return new CursorAccountSwitchResult(false, missing);
+            }
+            if (CursorAuth.IsRunning(install))
+            {
+                var answer = owner is null
+                    ? MessageBox.Show(CursorAuth.ConfirmCloseMessage, "切换 Gork Build 账号", MessageBoxButtons.OKCancel, MessageBoxIcon.Question)
+                    : MessageBox.Show(owner, CursorAuth.ConfirmCloseMessage, "切换 Gork Build 账号", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+                if (answer != DialogResult.OK)
+                    return new CursorAccountSwitchResult(false, "已取消", cfg, Cancelled: true);
+            }
+
+            var outcome = await Task.Run(async () => await CursorSwitchService.SwitchAsync(
+                target,
+                cfg,
+                closeIfRunning: true,
+                relaunch: true,
+                installs: [install],
+                persist: saved =>
+                {
+                    var src = saved.CursorAccounts.FirstOrDefault(a => a.Id == accountId);
+                    if (src is null) return;
+                    ConfigStore.Update(live =>
+                    {
+                        // 切换前抓到的当前账号快照、以及目标账号兑换出的新快照都在这次保存里落盘。
+                        foreach (var src in saved.CursorAccounts)
+                        {
+                            var dst = live.CursorAccounts.FirstOrDefault(a => a.Id == src.Id);
+                            if (dst is null) continue;
+                            dst.AuthSnapshot = src.AuthSnapshot;
+                            dst.AuthSnapshotDecryptFailed = src.AuthSnapshotDecryptFailed;
+                            dst.StoredAuthSnapshot = src.StoredAuthSnapshot;
+                            dst.Token = src.Token;
+                            dst.TokenDecryptFailed = src.TokenDecryptFailed;
+                            dst.StoredToken = src.StoredToken;
+                            dst.WebToken = src.WebToken;
+                            if (src.Id == accountId)
+                            {
+                                dst.Email = src.Email;
+                                dst.AuthFailed = src.AuthFailed;
+                                dst.LastError = src.LastError;
+                            }
+                        }
+                        live.SyncLegacyFields();
+                    });
+                }));
+
+            var updated = ConfigStore.Update(live =>
+            {
+                if (!string.IsNullOrEmpty(outcome.PreviousSnapshot))
+                {
+                    var previous = CursorAuth.DecodeSnapshot(outcome.PreviousSnapshot);
+                    if (previous is not null) CursorAuth.SyncSnapshotToConfig(live, previous, install.StateDb);
+                }
+                if (outcome.Ok)
+                {
+                    if (!string.IsNullOrEmpty(outcome.FinalSnapshot))
+                    {
+                        var final = CursorAuth.DecodeSnapshot(outcome.FinalSnapshot);
+                        if (final is not null) CursorAuth.SyncSnapshotToConfig(live, final, install.StateDb);
+                    }
+                    var dst = live.CursorAccounts.FirstOrDefault(a => a.Id == accountId);
+                    if (dst is not null)
+                    {
+                        if (live.ActiveAccountId != accountId) AccountSync.TouchActiveAccount(live);
+                        live.ActiveAccountId = accountId;
+                        live.SessionActiveAccountId = accountId;
+                        live.SyncLegacyFields();
+                    }
+                }
+            });
+
+            OnUi(() =>
+            {
+                _config = updated;
+                if (outcome.Ok)
+                {
+                    var display = updated.DisplayAccount;
+                    _usage = display?.LastRemaining is { } remaining
+                        ? new UsageSnapshot { RemainingPercent = remaining, MembershipType = display.MembershipType }
+                        : null;
+                    _error = null;
+                    _updated = display?.UsageUpdatedAt;
+                }
+                ApplyConfig(updated, refresh: outcome.Ok, reconcile: false);
+            });
+            ShowSwitchBalloon(outcome.Ok, outcome.Ok ? "已切换到 Gork Build" : "未能切换 Gork Build", outcome.Message, owner);
+            return new CursorAccountSwitchResult(outcome.Ok, outcome.Message, updated, outcome.Cancelled);
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            var message = "切换失败：" + ex.Message;
+            ShowSwitchBalloon(false, "未能切换 Gork Build", message, owner);
+            return new CursorAccountSwitchResult(false, message);
+        }
+        finally { Interlocked.Exchange(ref _switchInProgress, 0); }
+    }
+
+    void ShowSwitchBalloon(bool ok, string title, string message, IWin32Window? owner)
+    {
+        if (owner is not null) return;
+        OnUi(() =>
+        {
+            try { _icon.ShowBalloonTip(ok ? 3500 : 5000, title, message, ok ? ToolTipIcon.Info : ToolTipIcon.Warning); }
+            catch { }
+        });
     }
 
     void RequestRefresh()
@@ -508,21 +629,6 @@ sealed partial class TrayContext : ApplicationContext
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
 
-    async void LoginToCursor()
-    {
-        try
-        {
-            var result = await CursorLoginUi.Run(_config.ActiveAccount, _settings is { IsDisposed: false } s ? s : null);
-            if (result.Message == "已取消") return;
-            OnUi(() => _icon.ShowBalloonTip(
-                5000,
-                result.Ok ? "已写入 Gork Build" : "未能写入 Gork Build",
-                result.Message,
-                result.Ok ? ToolTipIcon.Info : ToolTipIcon.Warning));
-        }
-        catch (Exception ex) { CrashLog.Write(ex); }
-    }
-
     public void OpenSettings(bool focusToken, bool startImport)
     {
         OnUi(() =>
@@ -547,7 +653,7 @@ sealed partial class TrayContext : ApplicationContext
                     {
                         try { _icon.ShowBalloonTip(4000, title, body, ToolTipIcon.Info); } catch { }
                     });
-                }, DoubaoNextFetchAt, () => CollectorStatusText);
+                }, DoubaoNextFetchAt, () => CollectorStatusText, (accountId, owner) => SwitchCursorAccountAsync(accountId, owner));
                 _settings.FormClosed += (_, _) => _settings = null;
                 _settings.Show();
                 if (focusToken) _settings.FocusToken();

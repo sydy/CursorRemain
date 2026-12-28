@@ -173,14 +173,16 @@ sealed class SettingsForm : Form
     readonly Action _requestRefresh;
 
     readonly Action<string, string> _testNotify;
+    readonly Func<string, IWin32Window?, Task<CursorAccountSwitchResult>>? _switchAccount;
 
     bool _importing;
     bool _loading;
     bool _fitting;
+    bool _switchingRow;
 
-    public SettingsForm(AppConfig cfg, Action<AppConfig, bool> onSaved, Func<string?, Task<ImportResult>> import, bool startImport, Func<bool, Task<string>> checkUpdate, Action requestRefresh, Action<string, string> testNotify, Func<DateTimeOffset?>? doubaoNextFetch = null, Func<string>? collectorStatusText = null)
+    public SettingsForm(AppConfig cfg, Action<AppConfig, bool> onSaved, Func<string?, Task<ImportResult>> import, bool startImport, Func<bool, Task<string>> checkUpdate, Action requestRefresh, Action<string, string> testNotify, Func<DateTimeOffset?>? doubaoNextFetch = null, Func<string>? collectorStatusText = null, Func<string, IWin32Window?, Task<CursorAccountSwitchResult>>? switchAccount = null)
     {
-        _cfg = cfg; _onSaved = onSaved; _import = import; _checkUpdateAction = checkUpdate; _requestRefresh = requestRefresh; _testNotify = testNotify; _doubaoNextFetch = doubaoNextFetch; _collectorStatusText = collectorStatusText;
+        _cfg = cfg; _onSaved = onSaved; _import = import; _checkUpdateAction = checkUpdate; _requestRefresh = requestRefresh; _testNotify = testNotify; _doubaoNextFetch = doubaoNextFetch; _collectorStatusText = collectorStatusText; _switchAccount = switchAccount;
         SuspendLayout();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
@@ -1141,7 +1143,10 @@ sealed class SettingsForm : Form
         {
             _selectedId = acc.Id;
             _expanded = true;
-            ActivateAccount(acc);
+            if (acc.IsCursor && acc.Id != _cfg.ActiveAccountId && _switchAccount is not null)
+                _ = SwitchCursorFromRow(acc);
+            else
+                ActivateAccount(acc);
         }
         else
         {
@@ -1151,7 +1156,36 @@ sealed class SettingsForm : Form
         if (_expanded) ScrollEditorIntoView();
     }
 
-    /// <summary>行点击 = 选中并切换「当前账号」，和原来的表格选中行为一致。</summary>
+    /// <summary>账号行点击 = 真实切换 Gork Build 登录态；只有切换成功才更新余量计当前账号。</summary>
+    async Task SwitchCursorFromRow(Account acc)
+    {
+        if (_switchAccount is null || _switchingRow || _importing) return;
+        _switchingRow = true;
+        try
+        {
+            _pageStatus.Text = $"正在切换 Gork Build 到「{acc.DisplayLabel}」…";
+            var result = await _switchAccount(acc.Id, this);
+            if (IsDisposed) return;
+            if (result.Config is not null)
+            {
+                _cfg = result.Config;
+                LoadFrom(_cfg);
+            }
+            else
+            {
+                FillAccountRows();
+            }
+            if (!IsDisposed && !string.IsNullOrEmpty(result.Message))
+                _pageStatus.Text = result.Message;
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed) _pageStatus.Text = "切换失败：" + ex.Message;
+        }
+        finally { _switchingRow = false; }
+    }
+
+    /// <summary>行点击 = 选中并切换「当前账号」，和原来的表格选中行为一致；豆包仍只切换展示账号。</summary>
     void ActivateAccount(Account acc)
     {
         if (acc.IsDoubao)
@@ -1845,19 +1879,6 @@ sealed class SettingsForm : Form
         return Task.CompletedTask;
     }
 
-    async Task LoginToCursor()
-    {
-        if (_importing) return;
-        _importing = true;
-        _pageStatus.Text = "正在写入 Gork Build…";
-        try
-        {
-            var result = await CursorLoginUi.Run(_cfg.ActiveAccount, this);
-            if (!IsDisposed) _pageStatus.Text = result.Message;
-        }
-        finally { _importing = false; }
-    }
-
     async Task DoImport(string? prefer)
     {
         if (_importing) return;
@@ -1876,12 +1897,24 @@ sealed class SettingsForm : Form
     void ApplyImport(ImportResult result)
     {
         _status.Text = result.Message;
-        _cfg.UpsertAccount(
+        var (acc, _) = _cfg.UpsertAccount(
             result.Token,
             membershipType: result.MembershipType,
             remaining: result.RemainingPercent,
             webToken: Token.JwtType(result.Token) == "web" ? result.Token : null,
             activate: true);
+        if (!string.IsNullOrEmpty(result.AuthSnapshot))
+        {
+            var snapshot = CursorAuth.DecodeSnapshot(result.AuthSnapshot);
+            if (snapshot is not null)
+            {
+                acc.AuthSnapshot = CursorAuth.EncodeSnapshot(snapshot);
+                acc.AuthSnapshotDecryptFailed = false;
+                acc.StoredAuthSnapshot = "";
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(result.Email) && string.IsNullOrWhiteSpace(acc.Email))
+            acc.Email = result.Email;
         _token.Text = "";
         Persist(false);
     }
