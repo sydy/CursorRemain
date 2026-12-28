@@ -979,6 +979,12 @@ def build_account_compare(items, now_ms) -> dict:
         window_plan = daily * days
         if uses_actual:
             window_plan = min(window_plan, actual)
+        remaining_raw = _js_num(acc.get("last_remaining"))
+        quota_remaining = quota_used = actual_cost = None
+        if remaining_raw is not None:
+            quota_remaining = round(min(100.0, max(0.0, remaining_raw)), 2)
+            quota_used = round(100.0 - quota_remaining, 2)
+            actual_cost = round(max(0.0, plan) * quota_used / 100.0, 4)
         pool = [ev for ev in events if cost_pool(ev.get("kind"), uses_actual)]
         included_sum = sum(cost_cents(ev) for ev in pool)
         cats = {
@@ -1017,6 +1023,9 @@ def build_account_compare(items, now_ms) -> dict:
             "plan_cny": plan,
             "daily_holding_cny": daily,
             "window_plan_cny": window_plan,
+            "quota_remaining_percent": quota_remaining,
+            "quota_used_percent": quota_used,
+            "actual_cost_cny": actual_cost,
             "on_demand_cny": on_demand_cny,
             "total_cny": total_cny,
             "event_count": len(events),
@@ -1040,12 +1049,14 @@ def build_account_compare(items, now_ms) -> dict:
                 sum(row[name]["tokens"] for row in bucket),
                 sum(row[name]["cny"] for row in bucket),
             )
+        actual_values = [row["actual_cost_cny"] for row in bucket if row["actual_cost_cny"] is not None]
         groups.append({
             "channel": channel,
             "channel_label": channel_label(channel),
             "rows": bucket,
             "daily_holding_cny": sum(row["daily_holding_cny"] for row in bucket),
             "total_cny": sum(row["total_cny"] for row in bucket),
+            "actual_cost_cny": round(sum(actual_values), 4) if actual_values else None,
             "event_count": sum(row["event_count"] for row in bucket),
             "total_tokens": sum(row["total_tokens"] for row in bucket),
             "first_party": sum_cat("first_party"),

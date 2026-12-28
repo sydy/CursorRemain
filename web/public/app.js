@@ -2927,6 +2927,23 @@
     return R.formatCny(Number(value));
   }
 
+  function comparePercentText(value) {
+    if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+    const pct = Math.round(Number(value) * 10) / 10;
+    return `${Number.isInteger(pct) ? pct.toFixed(0) : pct.toFixed(1)}%`;
+  }
+
+  function compareActualCostCell(row, isGroup) {
+    const raw = row ? row.actual_cost_cny : null;
+    const hasValue = raw !== null && raw !== undefined && Number.isFinite(Number(raw));
+    if (!hasValue) return '<td class="num compare-actual-cell">—</td>';
+    const hasUsed = !isGroup && row.quota_used_percent !== null && row.quota_used_percent !== undefined && Number.isFinite(Number(row.quota_used_percent));
+    const pctText = hasUsed ? comparePercentText(row.quota_used_percent) : "";
+    const progress = hasUsed ? ` <span class="compare-usage-pct">${escapeHtml(pctText)}</span>` : "";
+    const title = isGroup ? "按各账号实际费用汇总" : `折合月费 ${compareMoneyText(row.plan_cny)} × 已用额度进度 ${pctText}`;
+    return `<td class="num compare-actual-cell" title="${escapeHtml(title)}">${escapeHtml(compareMoneyText(raw))}${progress}</td>`;
+  }
+
   function compareTokensText(value) {
     return R.formatTokenCount(Number(value) || 0);
   }
@@ -3011,7 +3028,7 @@
       return;
     }
     const mixed = R.compareWindowsMixed(report.rows);
-    const baseHint = "仅统计「仅自己」明细；日均持有按 30 天持有折算，窗口实付按当前计费周期、临时有效期或近 30 天计算。";
+    const baseHint = "仅统计「仅自己」明细；日均持有按 30 天持有折算，窗口实付按当前计费周期、临时有效期或近 30 天计算；实际费用按折合月费 × 已用额度进度折算。";
     const mobileHint = window.matchMedia && window.matchMedia("(max-width: 760px)").matches ? " 小屏可左右滑动查看全部列。" : "";
     if (el.compareHint) el.compareHint.textContent = (mixed ? "注意：各账号窗口不同，¥/百万 Token 与 ¥/次 仅作同口径参考。" : "") + baseHint + mobileHint;
     const best = R.compareBestPerMillion(report.rows);
@@ -3023,7 +3040,7 @@
     const head =
       "<thead><tr>" +
         "<th>账号</th><th>渠道</th><th>套餐</th><th>窗口</th>" +
-        '<th class="num">日均持有</th><th class="num">窗口实付</th><th class="num">请求</th><th class="num">Token</th>' +
+        '<th class="num">日均持有</th><th class="num">窗口实付</th><th class="num" title="折合月费 × 已用额度进度（100% - 当前剩余额度）">实际费用</th><th class="num">请求</th><th class="num">Token</th>' +
         '<th class="num">¥/百万Token</th><th class="num">¥/次</th>' +
       "</tr></thead>";
     const body = [];
@@ -3034,6 +3051,7 @@
           `<td>${escapeHtml(group.channel_label)}</td><td></td><td></td>` +
           `<td class="num">${escapeHtml(compareMoneyText(group.daily_holding_cny))}</td>` +
           `<td class="num">${escapeHtml(compareMoneyText(group.total_cny))}</td>` +
+          compareActualCostCell(group, true) +
           `<td class="num">${escapeHtml(compareCountText(group.event_count))}</td>` +
           `<td class="num">${escapeHtml(compareTokensText(group.total_tokens))}</td>` +
           `<td class="num">${group.total_tokens > 0 ? escapeHtml(compareMoneyText(group.total_cny / (group.total_tokens / 1000000))) : "—"}</td>` +
@@ -3052,6 +3070,7 @@
             `<td>${escapeHtml(row.window_label)}（${escapeHtml(compareDaysText(row.window_days))}）</td>` +
             `<td class="num">${escapeHtml(compareMoneyText(row.daily_holding_cny))}</td>` +
             `<td class="num">${escapeHtml(compareMoneyText(row.total_cny))}</td>` +
+            compareActualCostCell(row, false) +
             `<td class="num">${escapeHtml(compareCountText(row.event_count))}</td>` +
             `<td class="num">${escapeHtml(compareTokensText(row.total_tokens))}</td>` +
             compareUnitCell(Number(row.total_tokens) > 0 ? row.cny_per_million : null, best) +
@@ -3065,6 +3084,7 @@
             '<tr class="compare-cat-row">' +
               `<td>└ ${escapeHtml(label)}</td><td></td><td></td><td></td><td></td>` +
               `<td class="num">${escapeHtml(compareMoneyText(cat.cny))}</td>` +
+              `<td></td>` +
               `<td class="num">${escapeHtml(compareCountText(cat.count))}</td>` +
               `<td class="num">${escapeHtml(compareTokensText(cat.tokens))}</td>` +
               compareUnitCell(cat.cny_per_million, bestCat[key]) +

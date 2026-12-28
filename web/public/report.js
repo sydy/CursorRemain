@@ -928,6 +928,11 @@
       const daily = plan > 0 ? plan / HOLDING_DAYS : 0;
       let windowPlan = daily * days;
       if (usesActual) windowPlan = Math.min(windowPlan, actual);
+      const remainingRaw = acc.last_remaining;
+      const hasRemaining = remainingRaw !== null && remainingRaw !== undefined && Number.isFinite(Number(remainingRaw));
+      const quotaRemaining = hasRemaining ? Math.round(Math.min(100, Math.max(0, Number(remainingRaw))) * 100) / 100 : null;
+      const quotaUsed = hasRemaining ? Math.round((100 - quotaRemaining) * 100) / 100 : null;
+      const actualCost = hasRemaining ? Math.round(Math.max(0, plan) * quotaUsed * 100) / 10000 : null;
       const pool = events.filter((ev) => costPool(ev.kind, usesActual));
       const includedSum = pool.reduce((sum, ev) => sum + costCents(ev), 0);
       const cats = {
@@ -966,6 +971,9 @@
         plan_cny: plan,
         daily_holding_cny: daily,
         window_plan_cny: windowPlan,
+        quota_remaining_percent: quotaRemaining,
+        quota_used_percent: quotaUsed,
+        actual_cost_cny: actualCost,
         on_demand_cny: onDemandCny,
         total_cny: totalCny,
         event_count: events.length,
@@ -988,12 +996,14 @@
         bucket.reduce((sum, row) => sum + row[name].tokens, 0),
         bucket.reduce((sum, row) => sum + row[name].cny, 0)
       );
+      const actualValues = bucket.map((row) => row.actual_cost_cny).filter((value) => value !== null && value !== undefined && Number.isFinite(Number(value)));
       groups.push({
         channel,
         channel_label: channelLabel(channel),
         rows: bucket,
         daily_holding_cny: bucket.reduce((sum, row) => sum + row.daily_holding_cny, 0),
         total_cny: bucket.reduce((sum, row) => sum + row.total_cny, 0),
+        actual_cost_cny: actualValues.length ? Math.round(actualValues.reduce((sum, value) => sum + Number(value), 0) * 10000) / 10000 : null,
         event_count: bucket.reduce((sum, row) => sum + row.event_count, 0),
         total_tokens: bucket.reduce((sum, row) => sum + row.total_tokens, 0),
         first_party: sumCat("first_party"),
@@ -1023,7 +1033,7 @@
     return sources.size > 1;
   }
 
-  const COMPARE_CSV_HEADER = "账号,渠道,套餐,窗口,窗口天数,日均持有,窗口实付,请求,Token,¥/百万Token,¥/次,First-party次数,First-party Token,First-party实付,First-party ¥/百万,First-party ¥/次,API次数,API Token,API实付,API ¥/百万,API ¥/次,Grok Bot次数,Grok Bot Token,Grok Bot实付,Grok Bot ¥/百万,Grok Bot ¥/次";
+  const COMPARE_CSV_HEADER = "账号,渠道,套餐,窗口,窗口天数,日均持有,窗口实付,实际费用,请求,Token,¥/百万Token,¥/次,First-party次数,First-party Token,First-party实付,First-party ¥/百万,First-party ¥/次,API次数,API Token,API实付,API ¥/百万,API ¥/次,Grok Bot次数,Grok Bot Token,Grok Bot实付,Grok Bot ¥/百万,Grok Bot ¥/次";
 
   function optionalMoney4(row, key) {
     const value = row ? row[key] : null;
@@ -1052,6 +1062,7 @@
       days,
       Number(row.daily_holding_cny || 0).toFixed(4),
       Number(row.total_cny || 0).toFixed(4),
+      optionalMoney4(row, "actual_cost_cny"),
       String(Number(row.event_count) || 0),
       String(Number(row.total_tokens) || 0),
       isGroup ? "" : (Number.isFinite(Number(row.cny_per_million)) ? Number(row.cny_per_million).toFixed(4) : ""),
