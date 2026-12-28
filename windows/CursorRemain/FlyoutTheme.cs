@@ -3,7 +3,8 @@ using System.Drawing;
 namespace CursorRemain;
 
 /// <summary>
-/// 3A「余量看板」悬浮窗配色，逐项对齐 macOS FlyoutTheme。
+/// 「云白极简」悬浮窗配色（方案 A）：纯白磁面卡、细描边、轻阴影，
+/// 深浅色使用同一套低饱和、克制的表面语言。
 /// </summary>
 readonly struct FlyoutTheme
 {
@@ -21,126 +22,117 @@ readonly struct FlyoutTheme
     static readonly Color Clear = Color.FromArgb(0, 255, 255, 255);
 
     // 面板
-    public Color PanelBase => Dark ? H(0x101722) : H(0xF2F6FB);
-    public Color PanelTop => Dark ? H(0x101827, 0.56) : H(0xF5F8FD, 0.60);
-    public Color PanelBottom => Dark ? H(0x080D15, 0.64) : H(0xE8EEF7, 0.50);
-    public Color PanelOuterBorder => Dark ? W(0.16) : H(0x9FB4D1, 0.42);
-    public Color PanelSpecularRim => W(Dark ? 0.34 : 0.96);
-    public Color PanelRefractionRim => Dark ? H(0x8BB2EA, 0.38) : H(0xBFD3EE, 0.68);
-    public Color PanelBottomReflection => W(Dark ? 0.07 : 0.30);
-    public Color PanelEdgeLight => W(Dark ? 0.07 : 0.34);
-    public Color PanelGlassSheen => W(Dark ? 0.14 : 0.46);
-    public Color PanelGlassStreak => W(Dark ? 0.20 : 0.54);
-    public Color HeaderDivider => Dark ? W(0.07) : H(0x1E293B, 0.06);
-    public Color SparkleGold => Dark ? H(0xE6CC96, 0.80) : H(0xD9B678, 0.75);
-    public Color SparkleBlue => Dark ? H(0x9EC0F0, 0.60) : H(0x8DAEDB, 0.55);
-    public Color PanelTopHighlight => W(Dark ? 0.20 : 0.94);
-    public Color PanelGlowBlue => H(0xC6DDF8, Dark ? 0.20 : 0.40);
-    public Color PanelGlowGold => H(0xF7E2C4, Dark ? 0.14 : 0.28);
-    public Color PanelGlowMint => H(0xD2E7D8, Dark ? 0.08 : 0.20);
+    public Color PanelBase => Dark ? H(0x0B121D) : H(0xF7FAFE);
+    public Color PanelGlowBlue => Dark ? H(0x437DFF, 0.16) : H(0x5C96FF, 0.115);
+    public Color PanelGlowGold => Dark ? H(0xF5AA46, 0.085) : H(0xF5C074, 0.085);
+    public Color PanelOuterBorder => Dark ? W(0.085) : W(0.96);
 
     // 头部
-    public Color HeaderTitle => Dark ? H(0xF4F7FC) : H(0x101827);
-    public Color HeaderSubtitle => Dark ? H(0x99A6B9) : H(0x7B8799);
-    public Color HeaderClock => Dark ? H(0x94A1B5) : H(0x7B8799);
-    public Color BrandTop => Dark ? H(0x7FA98E) : H(0x6F8F76);
-    public Color BrandBottom => Dark ? H(0xB2D0B7) : H(0xA6C0A8);
-    public Color BrandCenter => Dark ? H(0x5C8B72) : H(0x587A63);
+    public Color HeaderTitle => Dark ? H(0xF2F6FC) : H(0x0F172A);
+    public Color HeaderSubtitle => Dark ? H(0x8595AD) : H(0x7B8BA0);
+    public Color HeaderClock => Dark ? H(0x9AABC2) : H(0x64748B);
+    public Color HeaderClockBg => Dark ? W(0.055) : H(0xFFFFFF, 0.78);
+    public Color HeaderClockBorder => Dark ? W(0.075) : H(0x94A3B8, 0.16);
+    public Color BrandBg => Dark ? H(0x162A23) : H(0xE5F2EA);
+    public Color BrandFg => Dark ? H(0x8AC2A4) : H(0x5F8D72);
+    public Color BrandHole => Dark ? H(0x162A23) : H(0xE5F2EA);
 
-    // 通用
-    public Color PrimaryText => Dark ? H(0xF2F5FA) : H(0x141C2B);
-    public Color SecondaryText => Dark ? H(0xA5B2C5) : H(0x6F7C90);
-    public Color TertiaryText => Dark ? H(0x7D8BA0) : H(0x98A4B5);
+    // Cursor 卡片
+    public Color CursorCardBg => Dark ? H(0x111C2D) : H(0xFFFFFF);
+    public Color CursorCardGlow => Dark ? H(0x4380FF, 0.13) : H(0x3B82F6, 0.06);
+    public Color CursorBorder => Dark ? W(0.085) : H(0x94A3B8, 0.18);
+    public Color CursorCardShadow => Dark ? H(0x000000, 0.24) : H(0x254480, 0.11);
+    public Color CursorHeaderTitle => Dark ? H(0xF3F7FF) : H(0x0F172A);
+    public Color CursorNumber => Dark ? H(0xF4F8FF) : H(0x0F172A);
+    public Color CursorLabel => Dark ? H(0x8FA3BF) : H(0x74849A);
+    public Color CursorAccent => Dark ? H(0xA8C6FF) : H(0x2B5CC5);
+    public Color CursorPillBg => Dark ? H(0x6EA0FF, 0.13) : H(0xEEF4FF);
+    public Color CursorPillBorder => Dark ? H(0x6EA0FF, 0.10) : Clear;
+    public Color CursorPillText => Dark ? H(0xA8C6FF) : H(0x2B5CC5);
+    public Color CursorIconButtonBg => Dark ? W(0.055) : H(0xF3F6FB);
+    public Color CursorIconButtonBorder => Dark ? W(0.065) : Clear;
+    public Color CursorIconButtonFg => Dark ? H(0x9BB0CC) : H(0x5B6B82);
+    public Color CursorTrack => Dark ? W(0.085) : H(0xEDF1F7);
+    public Color CursorMetricBg => Dark ? W(0.045) : H(0xF7F9FC);
+    public Color CursorMetricBorder => Dark ? W(0.055) : H(0x94A3B8, 0.07);
+    public Color CursorMetricTitle => Dark ? H(0x9EB0C8) : H(0x62738A);
+    public Color CursorMetricValue => Dark ? H(0xE8F1FF) : H(0x1D4ED8);
+    public Color CursorMetricSub => Dark ? H(0x7386A0) : H(0x95A3B6);
+    public Color CursorFactBg => Dark ? W(0.04) : H(0xF7F9FC);
+    public Color CursorFactBorder => Dark ? W(0.05) : Clear;
+    public Color CursorFactIconColor => Dark ? H(0x8BA3C6) : H(0x64748B);
+    public Color CursorFactLabel => Dark ? H(0x8799B2) : H(0x7C8BA1);
+    public Color CursorFactText => Dark ? H(0xDCE8F8) : H(0x1E293B);
+    public Color CursorTrendIconBg => Dark ? H(0x5EEAD4, 0.12) : H(0xE8F8EF);
+    public Color CursorTrendIconFg => Dark ? H(0x5EEAD4) : H(0x14996A);
+    public Color CursorTrendTitle => Dark ? H(0xEAF2FF) : H(0x0F172A);
+    public Color CursorErrorBg => Dark ? H(0xF87171, 0.075) : H(0xFFF7F5);
+    public Color CursorErrorBorder => Dark ? H(0xF87171, 0.16) : H(0xFCE4DC);
+    public Color CursorErrorText => Dark ? H(0xFCA9A3) : H(0xB42318);
 
-    // Cursor
-    public Color CursorNumber => Dark ? H(0xEAF2FF) : H(0x10244C);
-    public Color CursorLabel => Dark ? H(0x98AECF) : H(0x6C80A1);
-    public Color CursorErrorText => Dark ? H(0xB8C7DC) : H(0x4A6088);
-    public Color CursorHeaderTitle => Dark ? H(0xF1F6FF) : H(0x15233D);
-    public Color CursorAccent => Dark ? H(0x8AB4FF) : H(0x2B5CC5);
-    public Color CursorBorder => Dark ? H(0x3A577F, 0.94) : H(0xA9BFDF, 0.94);
-    public Color CursorTop => Dark ? H(0x17243A, 0.66) : H(0xE8F1FD, 0.70);
-    public Color CursorBottom => Dark ? H(0x0F1929, 0.72) : H(0xDCE7F7, 0.58);
-    public Color CursorSheen => W(Dark ? 0.10 : 0.50);
-    public Color CursorGlow => H(0x9EC0F0, Dark ? 0.24 : 0.46);
-    public Color CursorTopHighlight => W(Dark ? 0.24 : 0.88);
-    public Color CursorSpecularRim => W(Dark ? 0.30 : 0.95);
-    public Color CursorRefractionRim => Dark ? H(0x7CA6E8, 0.34) : H(0x9DBBE6, 0.62);
-    public Color CursorBottomShade => H(0x315887, Dark ? 0.18 : 0.08);
-    public Color CursorCardShadow => H(0x2E4F82, Dark ? 0.30 : 0.13);
-    public Color CursorPillBg => H(0xDCE6F6, Dark ? 0.16 : 0.86);
-    public Color CursorPillBorder => H(0xB4C7E3, Dark ? 0.30 : 0.80);
-    public Color CursorPillText => Dark ? H(0xA9C8FF) : H(0x2C57B4);
-    public Color CursorIconButtonBg => W(Dark ? 0.08 : 0.58);
-    public Color CursorIconButtonBorder => H(0xBFCFE5, Dark ? 0.30 : 0.82);
-    public Color CursorMetricTitle => Dark ? H(0xBED0EB) : H(0x274A86);
-    public Color CursorMetricValue => Dark ? H(0x95BCFF) : H(0x2459BE);
-    public Color CursorMetricSub => Dark ? H(0x8196B6) : H(0x7487A2);
-    public Color CursorMetricBg => Dark ? W(0.07) : H(0xEBF2FC, 0.44);
-    public Color CursorMetricTop => W(Dark ? 0.10 : 0.54);
-    public Color CursorMetricBorder => Dark ? H(0x5A7DAC, 0.42) : H(0xB9CDE8, 0.88);
-    public Color CursorTileShadow => H(0x34568A, Dark ? 0.0 : 0.05);
-    public Color CursorTrack => Dark ? W(0.10) : H(0xCBD8EA, 0.60);
-    public Color CursorFactBg => Dark ? W(0.065) : H(0xEDF3FC, 0.44);
-    public Color CursorFactTop => W(Dark ? 0.09 : 0.50);
-    public Color CursorFactBorder => Dark ? H(0x5A7CAA, 0.38) : H(0xBED0E9, 0.82);
-    public Color CursorFactText => Dark ? H(0xDCE8FB) : H(0x1B345F);
-    public Color CursorFactIconBg => Dark ? H(0x223B61) : H(0xE4EDFA);
-    public Color CursorFactIconColor => Dark ? H(0x9CC0FF) : H(0x2D60C6);
-    public Color CursorTrendTitle => Dark ? H(0xE4EEFF) : H(0x1E3A6B);
-    public Color CursorTrendIconBg => H(0x3E9B6B, Dark ? 0.22 : 0.12);
-    public Color TrendLine => Dark ? H(0x57C793) : H(0x3D956B);
-    public Color TrendAxis => Dark ? H(0x8191A8) : H(0x8B98AC);
+    // 趋势图
+    public Color TrendLine => Dark ? H(0x5EEAD4) : H(0x10B981);
+    public Color TrendAxis => Dark ? H(0x71829A) : H(0x94A3B8);
     public Color TrendGrid => Dark ? W(0.085) : H(0x16233B, 0.075);
-    public Color TrendDotCore => Dark ? H(0x142033) : W(1);
-    public Color PillNeutralBg => Dark ? W(0.08) : H(0xE9EEF5);
-    public Color PillNeutralText => Dark ? H(0xA9B7CA) : H(0x66758A);
-    public Color PillGoodBg => Dark ? H(0x1C3D30) : H(0xDCF2E5);
-    public Color PillGoodText => Dark ? H(0x73DCA9) : H(0x2A7E55);
-    public Color PillBadBg => Dark ? H(0x412321) : H(0xFBE5E2);
-    public Color PillBadText => Dark ? H(0xFF9488) : H(0xB33F35);
-    public Color CursorErrorBg => Dark ? H(0x2A2226, 0.55) : H(0xFFF3F1, 0.72);
-    public Color CursorErrorBorder => Dark ? H(0x6B4048, 0.5) : H(0xF3C9C2, 0.8);
+    public Color TrendDotCore => Dark ? H(0x111C2D) : H(0xFFFFFF);
+    public Color ChartTrack => Dark ? W(0.075) : H(0xEEF2F7);
+    public Color ChartFillTop => Dark ? H(0x5EEAD4) : H(0x34D399);
+    public Color ChartFillBottom => Dark ? H(0x2EBF9A) : H(0x10B981);
+    public Color ChartVal => Dark ? H(0x7588A2) : H(0x94A3B8);
+    public Color ChartValToday => Dark ? H(0x5EEAD4) : H(0x0F9F6E);
+    public Color ChartDate => Dark ? H(0x71829A) : H(0x98A5B6);
+    public Color ChartDateToday => Dark ? H(0xF3F7FF) : H(0x0F172A);
+    public Color ToggleBg => Dark ? W(0.07) : H(0xEEF2F7);
+    public Color ToggleBorder => Clear;
+    public Color ToggleFg => Dark ? H(0x71839D) : H(0x94A3B8);
+    public Color ToggleOnBg => Dark ? H(0x25344B) : H(0xFFFFFF);
+    public Color ToggleOnFg => Dark ? H(0xECF4FF) : H(0x1E293B);
+    public Color ToggleShadow => Dark ? H(0x000000, 0.25) : H(0x0F172A, 0.12);
+    public Color PillNeutralBg => Dark ? W(0.07) : H(0xEEF2F7);
+    public Color PillNeutralText => Dark ? H(0x9EB0C8) : H(0x66758A);
+    public Color PillNeutralDot => Dark ? H(0x8FA3BF) : H(0x8D9AAF);
+    public Color PillGoodBg => Dark ? H(0x34D399, 0.13) : H(0xE8F8EF);
+    public Color PillGoodText => Dark ? H(0x6EE7B7) : H(0x0F8F62);
+    public Color PillGoodDot => Dark ? H(0x34D399) : H(0x10B981);
+    public Color PillBadBg => Dark ? H(0xF87171, 0.12) : H(0xFFF0F1);
+    public Color PillBadText => Dark ? H(0xFFA09A) : H(0xBE123C);
+    public Color PillBadDot => Dark ? H(0xFF7A7A) : H(0xE11D48);
 
-    // 豆包
-    public Color DoubaoNumber => Dark ? H(0xFFE2B4) : H(0x6E3D0D);
-    public Color DoubaoLabel => Dark ? H(0xC9A678) : H(0xA27B4C);
-    public Color DoubaoTitle => Dark ? H(0xFFE6BE) : H(0x4B2B09);
-    public Color DoubaoAccent => Dark ? H(0xF3BE6E) : H(0xA25F14);
-    public Color DoubaoBorder => Dark ? H(0x6A5030, 0.92) : H(0xDCC196, 0.94);
-    public Color DoubaoTop => Dark ? H(0x2A2115, 0.66) : H(0xFCF3E4, 0.72);
-    public Color DoubaoBottom => Dark ? H(0x19130C, 0.72) : H(0xEFDFC5, 0.58);
-    public Color DoubaoSheen => W(Dark ? 0.08 : 0.50);
-    public Color DoubaoGlow => H(0xF0CB96, Dark ? 0.24 : 0.42);
-    public Color DoubaoTopHighlight => W(Dark ? 0.22 : 0.86);
-    public Color DoubaoSpecularRim => W(Dark ? 0.26 : 0.92);
-    public Color DoubaoRefractionRim => Dark ? H(0xE2B878, 0.32) : H(0xE6C28B, 0.60);
-    public Color DoubaoBottomShade => H(0xA87834, Dark ? 0.16 : 0.07);
-    public Color DoubaoCardShadow => H(0x8E6938, Dark ? 0.26 : 0.12);
-    public Color DoubaoPillBg => H(0xF0E1C8, Dark ? 0.26 : 0.82);
-    public Color DoubaoPillBorder => H(0xDFC8A1, Dark ? 0.42 : 0.88);
-    public Color DoubaoPillText => Dark ? H(0xF2C582) : H(0x84511C);
+    // 豆包卡片
+    public Color DoubaoCardBg => Dark ? H(0x1A1B24) : H(0xFFFFFF);
+    public Color DoubaoCardGlow => Dark ? H(0xF5B45A, 0.11) : H(0xFBBF24, 0.09);
+    public Color DoubaoBorder => Dark ? W(0.08) : H(0xB48C5A, 0.16);
+    public Color DoubaoCardShadow => Dark ? H(0x000000, 0.28) : H(0x785628, 0.10);
+    public float DoubaoSwirlOpacity => Dark ? 0.16f : 0.10f;
+    public Color DoubaoTitle => Dark ? H(0xF3F7FF) : H(0x0F172A);
+    public Color DoubaoNumber => Dark ? H(0xFFE2B4) : H(0x8F4F12);
+    public Color DoubaoLabel => Dark ? H(0xC9A678) : H(0xA17A50);
+    public Color DoubaoAccent => Dark ? H(0xF2C27D) : H(0xB45309);
     public Color DoubaoAccount => Dark ? H(0xB99D77) : H(0xA2835C);
-    public Color DoubaoDetailBg => Dark ? W(0.065) : H(0xFDF7EC, 0.46);
-    public Color DoubaoDetailTop => W(Dark ? 0.09 : 0.46);
-    public Color DoubaoDetailBorder => Dark ? H(0x96764A, 0.55) : H(0xDFC8A2, 0.88);
-    public Color DoubaoDetailShadow => H(0xA67C3D, Dark ? 0.0 : 0.045);
-    public Color DoubaoDetailLabel => Dark ? H(0xF1DAB8) : H(0x6D4B26);
-    public Color DoubaoDetailCaption => Dark ? H(0xA88F6E) : H(0xAE9370);
-    public Color DoubaoDetailValue => Dark ? H(0xFFD38F) : H(0x8B4E0F);
-    public Color DoubaoDetailSub => Dark ? H(0xC4A77F) : H(0x8E6D44);
-    public Color DoubaoBarTrack => Dark ? W(0.10) : H(0xEADBC2, 0.66);
-    public Color DoubaoErrorBg => H(0xB94135, Dark ? 0.18 : 0.075);
-    public Color DoubaoErrorBorder => H(0xC95A4D, Dark ? 0.35 : 0.22);
-    public Color DoubaoErrorText => Dark ? H(0xFFA095) : H(0xB94135);
+    public Color DoubaoPillBg => Dark ? H(0xF5B45A, 0.13) : H(0xFFF4E4);
+    public Color DoubaoPillBorder => Dark ? H(0xF5B45A, 0.10) : Clear;
+    public Color DoubaoPillText => Dark ? H(0xF2C27D) : H(0xB45309);
+    public Color DoubaoReloginBg => Dark ? H(0xF5B45A, 0.12) : H(0xFFF7EB);
+    public Color DoubaoReloginBorder => Dark ? H(0xF5B45A, 0.26) : H(0xD97706, 0.22);
+    public Color DoubaoReloginText => Dark ? H(0xFFD396) : H(0xB45309);
+    public Color DoubaoDetailBg => Dark ? W(0.045) : H(0xFFF8EE);
+    public Color DoubaoDetailBorder => Dark ? W(0.06) : H(0xD9A45B, 0.18);
+    public Color DoubaoDetailLabel => Dark ? H(0xF1DAB8) : H(0x5F4526);
+    public Color DoubaoDetailCaption => Dark ? H(0xA88F6E) : H(0xA18461);
+    public Color DoubaoDetailValue => Dark ? H(0xFFD38F) : H(0xB45309);
+    public Color DoubaoDetailSub => Dark ? H(0xC4A77F) : H(0x9A7A54);
+    public Color DoubaoBarTrack => Dark ? W(0.10) : H(0xF4EADF);
+    public Color DoubaoErrorBg => Dark ? H(0xF87171, 0.085) : H(0xFFF7F5);
+    public Color DoubaoErrorBorder => Dark ? H(0xF87171, 0.18) : H(0xFCE4DC);
+    public Color DoubaoErrorText => Dark ? H(0xFCA9A3) : H(0xB42318);
+    public Color DoubaoErrorIcon => Dark ? H(0xFF8B84) : H(0xE5484D);
 
     // 底部按钮
-    public Color ToolbarBg => W(Dark ? 0.08 : 0.42);
-    public Color ToolbarTop => W(Dark ? 0.14 : 0.60);
-    public Color ToolbarBorder => Dark ? W(0.16) : H(0xFFFFFF, 0.84);
-    public Color ToolbarShadow => H(0x30466A, Dark ? 0.16 : 0.10);
-    public Color ToolbarText => Dark ? H(0xCBD4E1) : H(0x36465C);
-    public Color ToolbarIcon => Dark ? H(0xA9B6C9) : H(0x4A5C75);
+    public Color ToolbarBg => Dark ? W(0.055) : H(0xFFFFFF, 0.80);
+    public Color ToolbarBorder => Dark ? W(0.07) : H(0x94A3B8, 0.14);
+    public Color ToolbarHoverBg => Dark ? W(0.09) : W(1.0);
+    public Color ToolbarText => Dark ? H(0xC2D0E2) : H(0x3D4C61);
+    public Color ToolbarIcon => Dark ? H(0x8FA3BE) : H(0x64748B);
 
     public static Color ClearColor => Clear;
 }

@@ -12,34 +12,36 @@ namespace CursorRemain;
 /// </summary>
 sealed class FlyoutForm : Form
 {
-    // 与 macOS FlyoutLayout 保持一致的 1x 设计尺寸。
+    // 「云白极简」1x 设计尺寸，与 macOS FlyoutLayout 保持一致。
     const float W = 420f;
-    const float Pad = 14f;
-    const float CornerRadius = 24f;
-    const float HeaderH = 34f;
-    const float HeaderGap = 9f;
+    const float Pad = 16f;
+    const float CornerRadius = 26f;
+    const float HeaderH = 36f;
+    const float HeaderGap = 10f;
     const float CardGap = 10f;
-    const float CardRadius = 18f;
-    const float CardPad = 13f;
-    const float CardHeaderH = 29f;
-    const float CardHeaderGap = 8f;
-    const float CardSectionGap = 8f;
-    const float CursorHeroH = 68f;
-    const float CursorFactsH = 34f;
-    const float CursorTrendH = 84f;
+    const float CardRadius = 20f;
+    const float CardPad = 14f;
+    const float CardHeaderH = 28f;
+    const float CardHeaderGap = 10f;
+    const float DoubaoHeaderGap = 8f;
+    const float CardSectionGap = 10f;
+    const float CursorTrendGap = 12f;
+    const float CursorHeroH = 62f;
+    const float CursorFactsH = 36f;
+    const float CursorTrendH = 95f;
     const float CursorErrorH = 44f;
     const float DoubaoDetailRowH = 20f;
     const float DoubaoDetailGap = 4f;
     const float DoubaoDetailPad = 5f;
     const float DoubaoBodyMinH = 82f;
     const float DoubaoErrorH = 44f;
-    const float ToolbarH = 34f;
-    const float ToolbarGap = 6f;
-    const float ToolbarIconPx = 13.2f;
-    const float ToolbarLabelPx = 11.2f;
-    const float ToolbarContentGap = 4.5f;
-    static readonly Color[] CursorBarColors = [Color.FromArgb(0x2F, 0x63, 0xF2), Color.FromArgb(0x32, 0xA8, 0xD6), Color.FromArgb(0x55, 0xCD, 0xB4)];
-    static readonly Color[] DoubaoBarColors = [Color.FromArgb(0xE2, 0xBE, 0x7D), Color.FromArgb(0xC2, 0x90, 0x4C)];
+    const float ToolbarH = 36f;
+    const float ToolbarGap = 8f;
+    const float ToolbarIconPx = 13f;
+    const float ToolbarLabelPx = 11f;
+    const float ToolbarContentGap = 5f;
+    static readonly Color[] CursorBarColors = [Color.FromArgb(0x60, 0xA5, 0xFA), Color.FromArgb(0x22, 0xD3, 0xEE)];
+    static readonly Color[] DoubaoBarColors = [Color.FromArgb(0xF2, 0xC4, 0x7D), Color.FromArgb(0xD7, 0x9B, 0x52)];
 
     readonly record struct HitTarget(string Id, Rectangle Rect);
 
@@ -240,7 +242,7 @@ sealed class FlyoutForm : Form
     float CursorCardHeight()
     {
         if (!CursorReady) return CardPad * 2 + CardHeaderH + CardHeaderGap + CursorErrorH;
-        var inner = CardHeaderH + CardHeaderGap + CursorHeroH + CardSectionGap + CursorTrendH;
+        var inner = CardHeaderH + CardHeaderGap + CursorHeroH + CursorTrendGap + CursorTrendH;
         var facts = CursorReady ? BuildCursorFacts() : [];
         if (facts.Count > 0) inner += CardSectionGap + CursorFactsH;
         return CardPad * 2 + inner;
@@ -257,7 +259,7 @@ sealed class FlyoutForm : Form
     float DoubaoCardHeight()
     {
         var body = DoubaoBodyHeight(_doubaoWindows.Length);
-        return CardPad * 2 + CardHeaderH + CardHeaderGap + body;
+        return CardPad * 2 + CardHeaderH + DoubaoHeaderGap + body;
     }
 
     float ComputeHeight()
@@ -550,29 +552,10 @@ sealed class FlyoutForm : Form
         var state = g.Save();
         using (var clip = RoundRect(SR(full), S(CornerRadius))) g.SetClip(clip, CombineMode.Intersect);
         using (var baseBrush = new SolidBrush(th.PanelBase)) g.FillRectangle(baseBrush, SR(full));
-        var rect = SR(full);
-        using (var bg = new LinearGradientBrush(rect, th.PanelTop, th.PanelBottom, LinearGradientMode.Vertical) { WrapMode = WrapMode.TileFlipXY })
-            g.FillRectangle(bg, rect);
-
-        RadialGlow(g, 70, 44, 165, 126, th.PanelGlowBlue, FlyoutTheme.ClearColor);
-        RadialGlow(g, 404, 80, 150, 112, th.PanelGlowGold, FlyoutTheme.ClearColor);
-        RadialGlow(g, 250, full.Height * 0.55f, 190, 130, th.PanelGlowMint, FlyoutTheme.ClearColor);
-
-        DrawRotatedStreak(g, 180, 90, 290, 150, -16, 70,
-            [Color.FromArgb(0, 255, 255, 255), th.PanelGlassSheen, Color.FromArgb(0, 255, 255, 255)], [0f, 0.48f, 1f]);
-        DrawRotatedStreak(g, 300, 270, 360, 18, -22, 9,
-            [Color.FromArgb(0, 255, 255, 255), th.PanelGlassStreak, Color.FromArgb(0, 255, 255, 255)], [0f, 0.5f, 1f]);
-        using (var topLight = new LinearGradientBrush(rect, th.PanelTopHighlight, Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
-        {
-            var lightRect = new RectangleF(0, 0, S(W), S(76) + 1);
-            using var lightPath = RoundRect(lightRect, S(CornerRadius));
-            g.FillPath(topLight, lightPath);
-        }
+        RadialGlow(g, 54, 42, 250, 150, th.PanelGlowBlue, FlyoutTheme.ClearColor);
+        RadialGlow(g, full.Right - 16, full.Bottom - 84, 236, 158, th.PanelGlowGold, FlyoutTheme.ClearColor);
         g.Restore(state);
-
         StrokeRoundInside(g, full, CornerRadius, th.PanelOuterBorder, 1f);
-        StrokeRoundInside(g, new RectangleF(1.2f, 1.2f, W - 2.4f, full.Height - 2.4f), CornerRadius - 1.2f, th.PanelSpecularRim, 0.7f);
-        StrokeRoundInside(g, new RectangleF(2.2f, 2.2f, W - 4.4f, full.Height - 4.4f), CornerRadius - 2.2f, th.PanelRefractionRim, 0.7f);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -611,97 +594,70 @@ sealed class FlyoutForm : Form
 
     void DrawHeader(Graphics g, FlyoutTheme th, RectangleF rect)
     {
-        var mark = new RectangleF(rect.X, rect.Y + 5, 22, 22);
+        var hx = rect.X + 2f;
+        var hw = rect.Width - 4f;
+        var mark = new RectangleF(hx, rect.Y + (rect.Height - 26) / 2f, 26, 26);
         DrawBrandMark(g, th, mark);
-        var titleX = rect.X + 30;
-        DrawText(g, "余量看板", 18f, FontStyle.Bold, th.HeaderTitle, new RectangleF(titleX, rect.Y - 1, 160, 22), StringAlignment.Near, StringAlignment.Center);
-        DrawText(g, "多平台额度总览", 10f, FontStyle.Regular, th.HeaderSubtitle, new RectangleF(titleX + 1, rect.Y + 19, 160, 12), StringAlignment.Near, StringAlignment.Center);
+        var titleX = hx + 26 + 9;
+        DrawText(g, "余量看板", 16.6f, FontStyle.Bold, th.HeaderTitle, new RectangleF(titleX, rect.Y - 1.5f, 200, 22), StringAlignment.Near, StringAlignment.Center);
+        DrawText(g, "多平台额度总览", 9.9f, FontStyle.Regular, th.HeaderSubtitle, new RectangleF(titleX + 0.5f, rect.Y + 20.5f, 200, 12), StringAlignment.Near, StringAlignment.Center);
 
         var clock = ShortClock(_updated);
         var updatedText = clock.Length > 0 ? $"{clock} 更新" : "等待更新";
-        var tw = TextWidth(g, updatedText, 9.8f, FontStyle.Regular);
-        var textRect = new RectangleF(rect.Right - tw - 1, rect.Y + 10, tw + 2, 15);
-        DrawText(g, updatedText, 9.8f, FontStyle.Regular, th.HeaderClock, textRect, StringAlignment.Far, StringAlignment.Center);
-        var iconX = textRect.X - 15;
-        DrawClockIcon(g, th, new RectangleF(iconX, rect.Y + 11.5f, 11, 11));
-
-        using var pen = new Pen(th.HeaderDivider, Math.Max(1f, S(0.7f)));
-        g.DrawLine(pen, S(rect.X), S(rect.Bottom - 0.35f), S(rect.Right), S(rect.Bottom - 0.35f));
+        var tw = TextWidth(g, updatedText, 10.2f, FontStyle.Regular);
+        var pillW = 9 + 12 + 5 + tw + 9;
+        var pill = new RectangleF(hx + hw - pillW, rect.Y + (rect.Height - 26) / 2f, pillW, 26);
+        FillRound(g, pill, 13, th.HeaderClockBg);
+        if (th.HeaderClockBorder.A > 0) StrokeRoundInside(g, pill, 13, th.HeaderClockBorder, 0.8f);
+        DrawClockIcon(g, th, new RectangleF(pill.X + 9, pill.Y + (26 - 12) / 2f, 12, 12));
+        DrawText(g, updatedText, 10.2f, FontStyle.Regular, th.HeaderClock,
+            new RectangleF(pill.X + 9 + 12 + 5, pill.Y, tw + 2, 26), StringAlignment.Near, StringAlignment.Center, ellipsis: false);
     }
 
     void DrawBrandMark(Graphics g, FlyoutTheme th, RectangleF rect)
     {
+        FillRound(g, new RectangleF(rect.X, rect.Y + 1.2f, rect.Width, rect.Height), 9, Color.FromArgb(th.Dark ? 16 : 10, 47, 94, 68));
+        FillRound(g, rect, 9, th.BrandBg);
         var cx = rect.X + rect.Width / 2f;
         var cy = rect.Y + rect.Height / 2f;
+        var u = rect.Width / 26f;
+        var dist = 4.45f * u;
+        var petalR = 2.35f * u;
+        using var brush = new SolidBrush(th.BrandFg);
         for (var i = 0; i < 6; i++)
         {
-            var state = g.Save();
-            g.TranslateTransform(S(cx), S(cy));
-            g.RotateTransform(30 + i * 60);
-            var r = new RectangleF(-S(3.4f), -S(4.7f + 6.4f), S(6.8f), S(12.8f));
-            using var path = RoundRect(r, S(3.4f));
-            using var brush = new LinearGradientBrush(r, th.BrandTop, th.BrandBottom, LinearGradientMode.Vertical) { WrapMode = WrapMode.TileFlipXY };
-            g.FillPath(brush, path);
-            g.Restore(state);
+            var angle = (-90 + i * 60) * MathF.PI / 180f;
+            var px = cx + dist * MathF.Cos(angle);
+            var py = cy + dist * MathF.Sin(angle);
+            g.FillEllipse(brush, S(px - petalR), S(py - petalR), S(petalR * 2), S(petalR * 2));
         }
-        using var center = new SolidBrush(th.BrandCenter);
-        g.FillEllipse(center, S(cx - 2.1f), S(cy - 2.1f), S(4.2f), S(4.2f));
-        using var centerDot = new SolidBrush(th.PanelBase);
-        g.FillEllipse(centerDot, S(cx - 0.8f), S(cy - 0.8f), S(1.6f), S(1.6f));
+        var holeR = 2.1f * u;
+        using var hole = new SolidBrush(th.BrandHole);
+        g.FillEllipse(hole, S(cx - holeR), S(cy - holeR), S(holeR * 2), S(holeR * 2));
     }
 
     void DrawClockIcon(Graphics g, FlyoutTheme th, RectangleF rect)
     {
         var cx = rect.X + rect.Width / 2f;
         var cy = rect.Y + rect.Height / 2f;
-        using var pen = new Pen(th.HeaderClock, Math.Max(1f, S(1.1f))) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        g.DrawEllipse(pen, S(cx - 4.6f), S(cy - 4.6f), S(9.2f), S(9.2f));
-        g.DrawLine(pen, SP(cx, cy - 2.7f), SP(cx, cy));
-        g.DrawLine(pen, SP(cx, cy), SP(cx + 2.1f, cy + 1.2f));
+        var color = WithAlpha(th.HeaderClock, 0.82);
+        using var pen = new Pen(color, Math.Max(1f, S(1.1f))) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        g.DrawEllipse(pen, S(cx - 4.8f), S(cy - 4.8f), S(9.6f), S(9.6f));
+        g.DrawLine(pen, SP(cx, cy - 2.8f), SP(cx, cy));
+        g.DrawLine(pen, SP(cx, cy), SP(cx + 2.2f, cy + 1.3f));
     }
 
     // ---------- Cursor 卡片 ----------
 
     void DrawCursorCard(Graphics g, FlyoutTheme th, RectangleF rect)
     {
-        DrawSoftShadow(g, rect, CardRadius, th.CursorCardShadow, 8f, 4f);
+        DrawSoftShadow(g, rect, CardRadius, th.CursorCardShadow, 7f, 3f);
         var state = g.Save();
         using (var clip = RoundRect(SR(rect), S(CardRadius))) g.SetClip(clip, CombineMode.Intersect);
-        var r = SR(rect);
-        using (var bg = new LinearGradientBrush(r, th.CursorTop, th.CursorBottom, LinearGradientMode.ForwardDiagonal) { WrapMode = WrapMode.TileFlipXY })
-            g.FillRectangle(bg, r);
-
-        RadialGlow(g, rect.X + rect.Width * 0.90f, rect.Y + rect.Height * 0.05f, rect.Width * 0.68f, rect.Width * 0.68f, th.CursorGlow, FlyoutTheme.ClearColor);
-        var topWash = th.Dark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(110, 255, 255, 255);
-        RadialGlow(g, rect.X + rect.Width * 0.10f, rect.Y + rect.Height * 0.02f, rect.Width * 0.56f, rect.Width * 0.56f, topWash, FlyoutTheme.ClearColor);
-
-        DrawRotatedStreak(g, rect.X + rect.Width * 0.26f, rect.Y + rect.Height * 0.12f, rect.Width * 0.50f, 26, -14, 13,
-            [Color.FromArgb(0, 255, 255, 255), th.CursorSheen, Color.FromArgb(0, 255, 255, 255)], [0f, 0.5f, 1f]);
-
-        // 底部镜像反映与冷色渐隐
-        var reflection = new LinearGradientBrush(r, Color.FromArgb(0, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical);
-        var mirror = th.Dark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(68, 255, 255, 255);
-        reflection.InterpolationColors = new ColorBlend
-        {
-            Colors = [Color.FromArgb(0, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), mirror, Color.FromArgb(0, 255, 255, 255)],
-            Positions = [0f, 0.64f, 0.80f, 1f],
-        };
-        g.FillRectangle(reflection, r);
-        reflection.Dispose();
-
-        var shade = new LinearGradientBrush(r, Color.FromArgb(0, th.CursorBottomShade), th.CursorBottomShade, LinearGradientMode.Vertical);
-        shade.InterpolationColors = new ColorBlend
-        {
-            Colors = [Color.FromArgb(0, th.CursorBottomShade), Color.FromArgb(0, th.CursorBottomShade), Color.FromArgb(th.CursorBottomShade.A, th.CursorBottomShade), Color.FromArgb((int)(th.CursorBottomShade.A * 0.55), th.CursorBottomShade)],
-            Positions = [0f, 0.66f, 0.90f, 1f],
-        };
-        g.FillRectangle(shade, r);
-        shade.Dispose();
+        using (var bg = new SolidBrush(th.CursorCardBg)) g.FillRectangle(bg, SR(rect));
+        RadialGlow(g, rect.X, rect.Y, 250, 150, th.CursorCardGlow, FlyoutTheme.ClearColor);
         g.Restore(state);
-
-        StrokeRoundInside(g, rect, CardRadius, th.CursorBorder, 1.15f);
-        StrokeRoundInside(g, new RectangleF(rect.X + 1.2f, rect.Y + 1.2f, rect.Width - 2.4f, rect.Height - 2.4f), CardRadius - 1.2f, th.CursorSpecularRim, 0.7f);
-        StrokeRoundInside(g, new RectangleF(rect.X + 2.3f, rect.Y + 2.3f, rect.Width - 4.6f, rect.Height - 4.6f), CardRadius - 2.3f, th.CursorRefractionRim, 0.6f);
+        StrokeRoundInside(g, rect, CardRadius, th.CursorBorder, 1f);
 
         var x = rect.X + CardPad;
         var w = rect.Width - CardPad * 2;
@@ -719,7 +675,7 @@ sealed class FlyoutForm : Form
                 DrawCursorFacts(g, th, new RectangleF(x, y, w, CursorFactsH), facts);
                 y += CursorFactsH;
             }
-            y += CardSectionGap;
+            y += CursorTrendGap;
             DrawCursorTrend(g, th, new RectangleF(x, y, w, CursorTrendH), usage);
         }
         else
@@ -730,10 +686,10 @@ sealed class FlyoutForm : Form
 
     void DrawCursorHeader(Graphics g, FlyoutTheme th, RectangleF rect)
     {
-        var iconRect = new RectangleF(rect.X, rect.Y + 1.5f, 26, 26);
+        var iconRect = new RectangleF(rect.X, rect.Y + (rect.Height - 26) / 2f, 26, 26);
         FlyoutArtwork.Draw(g, FlyoutArtwork.CursorAppIcon, SR(iconRect));
         var titleX = rect.X + 26 + 8;
-        DrawText(g, "Cursor", 17f, FontStyle.Bold, th.CursorHeaderTitle, new RectangleF(titleX, rect.Y, 70, rect.Height), StringAlignment.Near, StringAlignment.Center);
+        DrawText(g, "Cursor", 16f, FontStyle.Bold, th.CursorHeaderTitle, new RectangleF(titleX, rect.Y, 70, rect.Height), StringAlignment.Near, StringAlignment.Center);
 
         var rawPlan = _usage?.MembershipType;
         if (string.IsNullOrWhiteSpace(rawPlan)) rawPlan = _accountMembership;
@@ -746,25 +702,25 @@ sealed class FlyoutForm : Form
             && !accountLabel.Equals(rawPlan?.Trim(), StringComparison.OrdinalIgnoreCase))
             parts.Add(accountLabel);
         var pillText = string.Join(" · ", parts);
-        var pillX = titleX + TextWidth(g, "Cursor", 17f, FontStyle.Bold) + 8;
+        var pillX = titleX + TextWidth(g, "Cursor", 16f, FontStyle.Bold) + 8;
         if (!string.IsNullOrWhiteSpace(pillText))
         {
-            var maxW = Math.Max(0, rect.Right - (CursorReady ? 23 : 0) - 8 - pillX);
+            var maxW = Math.Max(0, rect.Right - (CursorReady ? 26 : 0) - 8 - pillX);
             if (maxW > 22)
             {
-                var pillW = Math.Min(maxW, TextWidth(g, pillText, 10.5f, FontStyle.Bold) + 18);
-                var pill = new RectangleF(pillX, rect.Y + (rect.Height - 21) / 2f, pillW, 21);
-                FillRound(g, pill, 10.5f, th.CursorPillBg);
-                StrokeRoundInside(g, pill, 10.5f, th.CursorPillBorder, 0.8f);
-                DrawText(g, pillText, 10.5f, FontStyle.Bold, th.CursorPillText, new RectangleF(pill.X + 8, pill.Y, pill.Width - 16, pill.Height), StringAlignment.Center, StringAlignment.Center);
+                var pillW = Math.Min(maxW, TextWidth(g, pillText, 10f, FontStyle.Bold) + 16);
+                var pill = new RectangleF(pillX, rect.Y + (rect.Height - 22) / 2f, pillW, 22);
+                FillRound(g, pill, 11f, th.CursorPillBg);
+                if (th.CursorPillBorder.A > 0) StrokeRoundInside(g, pill, 11f, th.CursorPillBorder, 0.8f);
+                DrawText(g, pillText, 10f, FontStyle.Bold, th.CursorPillText, new RectangleF(pill.X + 8, pill.Y, pill.Width - 16, pill.Height), StringAlignment.Center, StringAlignment.Center, ellipsis: true);
             }
         }
 
         if (!CursorReady) return;
-        var btn = new RectangleF(rect.Right - 23, rect.Y + (rect.Height - 23) / 2f, 23, 23);
-        FillRound(g, btn, 11.5f, th.CursorIconButtonBg);
-        StrokeRoundInside(g, btn, 11.5f, th.CursorIconButtonBorder, 0.8f);
-        DrawArrowUpRight(g, th.CursorAccent, btn);
+        var btn = new RectangleF(rect.Right - 26, rect.Y + (rect.Height - 26) / 2f, 26, 26);
+        FillRound(g, btn, 13f, th.CursorIconButtonBg);
+        if (th.CursorIconButtonBorder.A > 0) StrokeRoundInside(g, btn, 13f, th.CursorIconButtonBorder, 0.8f);
+        DrawArrowUpRight(g, th.CursorIconButtonFg, btn);
         AddHit("web", new RectangleF(btn.X - 4, btn.Y - 4, btn.Width + 8, btn.Height + 8));
     }
 
@@ -780,85 +736,67 @@ sealed class FlyoutForm : Form
 
     void DrawCursorHero(Graphics g, FlyoutTheme th, RectangleF rect, UsageSnapshot usage)
     {
-        const float leftW = 124f;
+        const float leftW = 122f;
         var left = new RectangleF(rect.X, rect.Y, leftW, rect.Height);
         if (usage.IsUnlimited)
         {
-            DrawText(g, "不限量", 24f, FontStyle.Bold, th.CursorNumber, new RectangleF(left.X, left.Y, leftW, 39), StringAlignment.Near, StringAlignment.Center);
+            DrawText(g, "不限量", 24f, FontStyle.Bold, th.CursorNumber, new RectangleF(left.X, left.Y - 1, leftW, 38), StringAlignment.Near, StringAlignment.Center);
         }
         else
         {
             var big = BigNumber(usage.RemainingPercent);
-            var bigW = TextWidth(g, big, 36f, FontStyle.Bold);
-            DrawText(g, big, 36f, FontStyle.Bold, th.CursorNumber, new RectangleF(left.X, left.Y, leftW, 39), StringAlignment.Near, StringAlignment.Center);
-            DrawText(g, "%", 16f, FontStyle.Bold, th.CursorLabel, new RectangleF(left.X + bigW + 1.5f, left.Y + 7, 30, 30), StringAlignment.Near, StringAlignment.Center);
+            var bigW = TextWidth(g, big, 38f, FontStyle.Bold);
+            DrawText(g, big, 38f, FontStyle.Bold, th.CursorNumber, new RectangleF(left.X, left.Y - 1, leftW, 38), StringAlignment.Near, StringAlignment.Center);
+            DrawText(g, "%", 16.5f, FontStyle.Bold, th.CursorLabel, new RectangleF(left.X + bigW + 1.5f, left.Y + 6, 30, 28), StringAlignment.Near, StringAlignment.Center);
         }
         var caption = usage.IsXSubscription ? "本周剩余" : "本期剩余";
-        DrawText(g, caption, 11.3f, FontStyle.Regular, th.CursorLabel, new RectangleF(left.X, left.Y + 37.5f, leftW, 14), StringAlignment.Near, StringAlignment.Center);
+        DrawText(g, caption, 10.7f, FontStyle.Regular, th.CursorLabel, new RectangleF(left.X, left.Y + 36, leftW, 13), StringAlignment.Near, StringAlignment.Center);
         var fraction = usage.IsUnlimited ? 1 : usage.RemainingPercent / 100.0;
-        DrawBar(g, new RectangleF(left.X, left.Y + 56.5f, leftW, 7), fraction, CursorBarColors, th.CursorTrack, 7f);
+        DrawBar(g, new RectangleF(left.X, left.Y + 56, 110f, 6), fraction, CursorBarColors, th.CursorTrack, 3f);
 
         var metrics = new List<(string Title, double Used, Color Color, string Glyph)>();
         if (!usage.IsXSubscription)
         {
             if (usage.AutoPercentUsed is { } auto)
-                metrics.Add(("First-party", auto, Color.FromArgb(0x3F, 0x74, 0xD9), "cube"));
+                metrics.Add(("First-party", auto, Color.FromArgb(0x3B, 0x82, 0xF6), "cube"));
             if (usage.ApiPercentUsed is { } api)
-                metrics.Add(("API", api, Color.FromArgb(0x4A, 0x90, 0xC8), "cloud"));
+                metrics.Add(("API", api, Color.FromArgb(0x0E, 0xA5, 0xE9), "cloud"));
             if (usage.GrokBotPercentUsed is { } grok)
-                metrics.Add(("Grok Bot", grok, Color.FromArgb(0x6B, 0x73, 0xD2), "sparkles"));
+                metrics.Add(("Grok Bot", grok, Color.FromArgb(0x63, 0x66, 0xF1), "sparkles"));
         }
         if (metrics.Count == 0) return;
 
         var rightX = rect.X + leftW + 8;
         var rightW = rect.Right - rightX;
         if (rightW <= 20) return;
-        var gap = 5f;
+        var gap = 6f;
         var tileW = (rightW - gap * (metrics.Count - 1)) / metrics.Count;
-        var tileH = 56f;
-        var tileY = rect.Y + (rect.Height - tileH) / 2f;
         for (var i = 0; i < metrics.Count; i++)
         {
-            var tile = new RectangleF(rightX + i * (tileW + gap), tileY, tileW, tileH);
+            var tile = new RectangleF(rightX + i * (tileW + gap), rect.Y, tileW, rect.Height);
             DrawMetricTile(g, th, tile, metrics[i].Title, metrics[i].Used, metrics[i].Color, metrics[i].Glyph, metrics.Count);
         }
     }
 
     void DrawMetricTile(Graphics g, FlyoutTheme th, RectangleF rect, string title, double usedPercent, Color accent, string glyph, int count)
     {
-        var state = g.Save();
-        using (var clip = RoundRect(SR(rect), S(11))) g.SetClip(clip, CombineMode.Intersect);
-        var r = SR(rect);
-        using (var bg = new LinearGradientBrush(r, th.CursorMetricTop, th.CursorMetricBg, LinearGradientMode.ForwardDiagonal) { WrapMode = WrapMode.TileFlipXY })
-            g.FillRectangle(bg, r);
-        g.Restore(state);
-        var insetRect = new RectangleF(rect.X + 0.6f, rect.Y + 0.6f, rect.Width - 1.2f, rect.Height - 1.2f);
-        using (var highlightPath = RoundRect(SR(insetRect), S(11 - 0.6f)))
-        {
-            using var highlightBrush = new LinearGradientBrush(SR(insetRect),
-                Color.FromArgb(th.Dark ? 41 : 199, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.ForwardDiagonal);
-            using var highlightPen = new Pen(highlightBrush, Math.Max(1f, S(0.8f)));
-            g.DrawPath(highlightPen, highlightPath);
-        }
-        StrokeRoundInside(g, rect, 11, th.CursorMetricBorder, 0.8f);
+        FillRound(g, rect, 12f, th.CursorMetricBg);
+        if (th.CursorMetricBorder.A > 0) StrokeRoundInside(g, rect, 12f, th.CursorMetricBorder, 0.8f);
         var compact = count >= 3;
-        var padH = compact ? 5.5f : 8f;
-        var badge = 13.5f;
-        var top = rect.Y + 5.5f;
-        var badgeRect = new RectangleF(rect.X + padH, top, badge, badge);
-        FillRound(g, badgeRect, badge / 2f, Color.FromArgb(26, accent));
-        using (var border = new Pen(Color.FromArgb(34, accent), Math.Max(1f, S(0.7f))))
-            g.DrawEllipse(border, SR(badgeRect));
-        DrawMetricGlyph(g, glyph, new RectangleF(badgeRect.X + 3, badgeRect.Y + 3, badge - 6, badge - 6), accent);
-        var titlePx = compact ? 9.1f : 10.5f;
+        var padH = compact ? 6f : 8f;
+        var top = rect.Y + 6.5f;
+        var iconSize = compact ? 10f : 11f;
+        var iconRect = new RectangleF(rect.X + padH, top + (11.5f - iconSize) / 2f, iconSize, iconSize);
+        DrawMetricGlyph(g, glyph, iconRect, accent);
+        var titlePx = compact ? 8.6f : 10.3f;
         DrawText(g, title, titlePx, FontStyle.Bold, th.CursorMetricTitle,
-            new RectangleF(badgeRect.Right + 3, top - 0.5f, rect.Right - padH - badgeRect.Right - 3, 14), StringAlignment.Near, StringAlignment.Center, ellipsis: true);
-        var valuePx = compact ? 17.5f : 20f;
+            new RectangleF(iconRect.Right + 3, top - 1, rect.Right - padH - iconRect.Right - 3, 13), StringAlignment.Near, StringAlignment.Center, ellipsis: true);
+        var valuePx = compact ? 16f : 19f;
         DrawText(g, Percent(usedPercent, false), valuePx, FontStyle.Bold, th.CursorMetricValue,
-            new RectangleF(rect.X + padH, top + 14.5f, rect.Width - padH * 2, 23), StringAlignment.Near, StringAlignment.Center);
-        var subPx = compact ? 8.6f : 9.2f;
+            new RectangleF(rect.X + padH, top + 13.5f, rect.Width - padH * 2, 18), StringAlignment.Near, StringAlignment.Center);
+        var subPx = compact ? 8.4f : 9.1f;
         DrawText(g, "已使用", subPx, FontStyle.Regular, th.CursorMetricSub,
-            new RectangleF(rect.X + padH, top + 37.5f, rect.Width - padH * 2, 12), StringAlignment.Near, StringAlignment.Center);
+            new RectangleF(rect.X + padH, top + 34f, rect.Width - padH * 2, 11), StringAlignment.Near, StringAlignment.Center);
     }
 
     void DrawMetricGlyph(Graphics g, string glyph, RectangleF rect, Color color)
@@ -942,25 +880,32 @@ sealed class FlyoutForm : Form
     {
         var n = Math.Min(2, facts.Count);
         if (n == 0) return;
-        var gap = 7f;
+        var gap = 8f;
         var tileW = n == 2 ? (rect.Width - gap) / 2f : rect.Width;
         for (var i = 0; i < n; i++)
         {
             var tile = new RectangleF(rect.X + i * (tileW + gap), rect.Y, tileW, rect.Height);
-            var state = g.Save();
-            using (var clip = RoundRect(SR(tile), S(10))) g.SetClip(clip, CombineMode.Intersect);
-            var r = SR(tile);
-            using (var bg = new LinearGradientBrush(r, th.CursorFactTop, th.CursorFactBg, LinearGradientMode.Vertical) { WrapMode = WrapMode.TileFlipXY })
-                g.FillRectangle(bg, r);
-            g.Restore(state);
-            StrokeRoundInside(g, tile, 10, th.CursorFactBorder, 0.8f);
-
-            var circle = new RectangleF(tile.X + 8, tile.Y + (tile.Height - 21) / 2f, 21, 21);
-            FillRound(g, circle, 10.5f, th.CursorFactIconBg);
-            DrawFactIcon(g, th, facts[i].Icon, new RectangleF(circle.X + 5, circle.Y + 5, 11, 11));
-            DrawText(g, facts[i].Text, 12.8f, FontStyle.Bold, th.CursorFactText,
-                new RectangleF(circle.Right + 6, tile.Y, tile.Right - circle.Right - 14, tile.Height), StringAlignment.Near, StringAlignment.Center);
+            FillRound(g, tile, 11f, th.CursorFactBg);
+            if (th.CursorFactBorder.A > 0) StrokeRoundInside(g, tile, 11f, th.CursorFactBorder, 0.8f);
+            var iconRect = new RectangleF(tile.X + 9, tile.Y + (tile.Height - 13) / 2f, 13, 13);
+            DrawFactIcon(g, th, facts[i].Icon, iconRect);
+            DrawFactText(g, th, facts[i].Text, new RectangleF(iconRect.Right + 6, tile.Y, tile.Right - iconRect.Right - 6 - 8, tile.Height));
         }
+    }
+
+    void DrawFactText(Graphics g, FlyoutTheme th, string text, RectangleF rect)
+    {
+        var split = text.IndexOf(' ');
+        if (split <= 0)
+        {
+            DrawText(g, text, 10.9f, FontStyle.Bold, th.CursorFactText, rect, StringAlignment.Near, StringAlignment.Center, ellipsis: true);
+            return;
+        }
+        var label = text[..split];
+        var value = text[(split + 1)..];
+        var labelW = TextWidth(g, label, 10.5f, FontStyle.Regular);
+        DrawText(g, label, 10.5f, FontStyle.Regular, th.CursorFactLabel, new RectangleF(rect.X, rect.Y, labelW + 1, rect.Height), StringAlignment.Near, StringAlignment.Center, ellipsis: false);
+        DrawText(g, value, 10.9f, FontStyle.Bold, th.CursorFactText, new RectangleF(rect.X + labelW + 4, rect.Y, Math.Max(0, rect.Right - rect.X - labelW - 4), rect.Height), StringAlignment.Near, StringAlignment.Center, ellipsis: true);
     }
 
     void DrawFactIcon(Graphics g, FlyoutTheme th, string icon, RectangleF rect)
@@ -979,17 +924,16 @@ sealed class FlyoutForm : Form
         }
         else if (icon == "number")
         {
-            using var font = IconFont(11f);
-            if (font is not null)
-            {
-                using var brush = new SolidBrush(color);
-                using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-                g.DrawString("\uE8D4", font, brush, SR(new RectangleF(rect.X - 2, rect.Y - 1, rect.Width + 4, rect.Height + 2)), sf);
-            }
-            else
-            {
-                DrawText(g, "#", 9.5f, FontStyle.Bold, color, rect, StringAlignment.Center, StringAlignment.Center);
-            }
+            var cx = rect.X + rect.Width / 2f;
+            var cy = rect.Y + rect.Height / 2f;
+            var r = Math.Min(rect.Width, rect.Height) * 0.46f;
+            g.DrawEllipse(pen, S(cx - r), S(cy - r), S(r * 2), S(r * 2));
+            var s = r * 0.56f;
+            g.DrawLine(pen, SP(cx - s, cy - s * 0.95f), SP(cx, cy - s * 0.05f));
+            g.DrawLine(pen, SP(cx + s, cy - s * 0.95f), SP(cx, cy - s * 0.05f));
+            g.DrawLine(pen, SP(cx, cy - s * 0.05f), SP(cx, cy + s));
+            g.DrawLine(pen, SP(cx - s * 0.8f, cy + s * 0.15f), SP(cx + s * 0.8f, cy + s * 0.15f));
+            g.DrawLine(pen, SP(cx - s * 0.8f, cy + s * 0.58f), SP(cx + s * 0.8f, cy + s * 0.58f));
         }
         else
         {
@@ -1003,13 +947,13 @@ sealed class FlyoutForm : Form
 
     void DrawCursorErrorBody(Graphics g, FlyoutTheme th, RectangleF rect)
     {
-        FillRound(g, rect, 13, th.CursorErrorBg);
-        StrokeRoundInside(g, rect, 13, th.CursorErrorBorder, 0.8f);
+        FillRound(g, rect, 12, th.CursorErrorBg);
+        if (th.CursorErrorBorder.A > 0) StrokeRoundInside(g, rect, 12, th.CursorErrorBorder, 0.8f);
         var text = StatusText.FormatFlyoutError(_error);
-        DrawText(g, text, 11.5f, FontStyle.Regular, th.CursorErrorText,
+        DrawText(g, text, 11.4f, FontStyle.Regular, th.CursorErrorText,
             new RectangleF(rect.X + 12, rect.Y + 5, rect.Width - 24, 17), StringAlignment.Near, StringAlignment.Center);
         var link = UsageParser.DashboardLinkLabel(_usage);
-        DrawText(g, link, 11.3f, FontStyle.Bold, th.CursorAccent,
+        DrawText(g, link, 11.2f, FontStyle.Bold, th.CursorAccent,
             new RectangleF(rect.X + 12, rect.Y + 21, rect.Width - 24, 17), StringAlignment.Near, StringAlignment.Center);
         AddHit("web", new RectangleF(rect.X + 8, rect.Y + 2, rect.Width - 16, rect.Height - 4));
     }
@@ -1018,16 +962,14 @@ sealed class FlyoutForm : Form
 
     void DrawCursorTrend(Graphics g, FlyoutTheme th, RectangleF rect, UsageSnapshot usage)
     {
-        var headerH = 20f;
-        var iconRect = new RectangleF(rect.X, rect.Y + 1, 18, 18);
-        FillRound(g, iconRect, 5.5f, th.CursorTrendIconBg);
-        using (var border = new Pen(Color.FromArgb(30, th.TrendLine), Math.Max(1f, S(0.7f))))
-            g.DrawEllipse(border, SR(iconRect));
-        DrawTrendStyleGlyph(g, th, new RectangleF(iconRect.X + 4, iconRect.Y + 4, 10, 10), _trendStyle == "line", th.TrendLine);
-        DrawText(g, "近 7 天消耗", 12.2f, FontStyle.Bold, th.CursorTrendTitle,
-            new RectangleF(rect.X + 23, rect.Y, 120, headerH), StringAlignment.Near, StringAlignment.Center);
+        const float headerH = 24f;
+        var iconRect = new RectangleF(rect.X, rect.Y + 1, 22, 22);
+        FillRound(g, iconRect, 7f, th.CursorTrendIconBg);
+        DrawTrendStyleGlyph(g, th, new RectangleF(iconRect.X + 5, iconRect.Y + 5, 12, 12), _trendStyle == "line", th.CursorTrendIconFg);
+        DrawText(g, "近 7 天消耗", 12.5f, FontStyle.Bold, th.CursorTrendTitle,
+            new RectangleF(rect.X + 29, rect.Y, 120, headerH), StringAlignment.Near, StringAlignment.Center);
 
-        var switchRect = new RectangleF(rect.Right - 45, rect.Y, 45, headerH);
+        var switchRect = new RectangleF(rect.Right - 46, rect.Y, 46, headerH);
         DrawTrendSwitch(g, th, switchRect);
 
         var estimate = StatusText.FormatEstimateCaption(usage);
@@ -1036,25 +978,25 @@ sealed class FlyoutForm : Form
             var style = EstimateStyle(estimate);
             var (bg, fg, dot) = style switch
             {
-                "good" => (th.PillGoodBg, th.PillGoodText, th.PillGoodText),
-                "bad" => (th.PillBadBg, th.PillBadText, th.PillBadText),
-                _ => (th.PillNeutralBg, th.PillNeutralText, th.PillNeutralText),
+                "good" => (th.PillGoodBg, th.PillGoodText, th.PillGoodDot),
+                "bad" => (th.PillBadBg, th.PillBadText, th.PillBadDot),
+                _ => (th.PillNeutralBg, th.PillNeutralText, th.PillNeutralDot),
             };
-            var titleRight = rect.X + 23 + TextWidth(g, "近 7 天消耗", 12.2f, FontStyle.Bold);
-            var avail = switchRect.X - 5 - titleRight - 8;
+            var titleRight = rect.X + 29 + TextWidth(g, "近 7 天消耗", 12.5f, FontStyle.Bold);
+            var avail = switchRect.X - 8 - titleRight - 8;
             if (avail > 30)
             {
-                var tw = TextWidth(g, estimate, 9.6f, FontStyle.Bold);
+                var tw = TextWidth(g, estimate, 9.9f, FontStyle.Bold);
                 var pillW = Math.Min(avail, tw + 24);
-                var pill = new RectangleF(switchRect.X - 5 - pillW, rect.Y + 1, pillW, 18);
-                FillRound(g, pill, 9, bg);
+                var pill = new RectangleF(switchRect.X - 8 - pillW, rect.Y + (headerH - 22) / 2f, pillW, 22);
+                FillRound(g, pill, 11f, bg);
                 using var dotBrush = new SolidBrush(dot);
-                g.FillEllipse(dotBrush, S(pill.X + 7), S(pill.Y + 7), S(4), S(4));
-                DrawText(g, estimate, 9.6f, FontStyle.Bold, fg, new RectangleF(pill.X + 15, pill.Y, pill.Width - 20, pill.Height), StringAlignment.Near, StringAlignment.Center);
+                g.FillEllipse(dotBrush, S(pill.X + 8), S(pill.Y + (22 - 5) / 2f), S(5), S(5));
+                DrawText(g, estimate, 9.9f, FontStyle.Bold, fg, new RectangleF(pill.X + 16, pill.Y, pill.Width - 22, pill.Height), StringAlignment.Near, StringAlignment.Center, ellipsis: true);
             }
         }
 
-        var chart = new RectangleF(rect.X, rect.Y + 22, rect.Width, rect.Height - 22);
+        var chart = new RectangleF(rect.X, rect.Y + 28, rect.Width, rect.Height - 28);
         if (_trendStyle == "line") DrawTrendLineChart(g, th, chart, usage);
         else DrawTrendBarChart(g, th, chart);
     }
@@ -1068,17 +1010,18 @@ sealed class FlyoutForm : Form
 
     void DrawTrendSwitch(Graphics g, FlyoutTheme th, RectangleF rect)
     {
-        FillRound(g, rect, 7, Color.FromArgb(th.Dark ? 32 : 22, th.TrendLine));
-        StrokeRoundInside(g, rect, 7, th.TrendLine.A == 0 ? th.TrendGrid : Color.FromArgb(th.Dark ? 46 : 36, th.TrendLine), 0.7f);
-        var bars = new RectangleF(rect.X + 2, rect.Y + 2, 20, 16);
-        var line = new RectangleF(rect.X + 23, rect.Y + 2, 20, 16);
-        var activeBg = th.Dark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(220, 255, 255, 255);
-        if (_trendStyle == "bars") FillRound(g, bars, 5, activeBg);
-        else FillRound(g, line, 5, activeBg);
-        DrawTrendStyleGlyph(g, th, new RectangleF(bars.X + 4.5f, bars.Y + 3.5f, 11, 9), false, _trendStyle == "bars" ? th.TrendLine : Color.FromArgb(170, th.TrendAxis));
-        DrawTrendStyleGlyph(g, th, new RectangleF(line.X + 4.5f, line.Y + 3.5f, 11, 9), true, _trendStyle == "line" ? th.TrendLine : Color.FromArgb(170, th.TrendAxis));
-        AddHit("trend-bars", bars);
-        AddHit("trend-line", line);
+        FillRound(g, rect, rect.Height / 2f, th.ToggleBg);
+        if (th.ToggleBorder.A > 0) StrokeRoundInside(g, rect, rect.Height / 2f, th.ToggleBorder, 0.7f);
+        var segW = (rect.Width - 4 - 2) / 2f;
+        var bars = new RectangleF(rect.X + 2, rect.Y + 2, segW, rect.Height - 4);
+        var line = new RectangleF(bars.Right + 2, rect.Y + 2, segW, rect.Height - 4);
+        var active = _trendStyle == "line" ? line : bars;
+        FillRound(g, new RectangleF(active.X, active.Y + 1, active.Width, active.Height), active.Height / 2f, th.ToggleShadow);
+        FillRound(g, active, active.Height / 2f, th.ToggleOnBg);
+        DrawTrendStyleGlyph(g, th, new RectangleF(bars.X + (bars.Width - 12) / 2f, bars.Y + (bars.Height - 10) / 2f, 12, 10), false, _trendStyle == "bars" ? th.ToggleOnFg : th.ToggleFg);
+        DrawTrendStyleGlyph(g, th, new RectangleF(line.X + (line.Width - 12) / 2f, line.Y + (line.Height - 10) / 2f, 12, 10), true, _trendStyle == "line" ? th.ToggleOnFg : th.ToggleFg);
+        AddHit("trend-bars", new RectangleF(rect.X, rect.Y, rect.Width / 2f, rect.Height));
+        AddHit("trend-line", new RectangleF(rect.X + rect.Width / 2f, rect.Y, rect.Width / 2f, rect.Height));
     }
 
     void DrawTrendStyleGlyph(Graphics g, FlyoutTheme th, RectangleF rect, bool line, Color color)
@@ -1156,7 +1099,7 @@ sealed class FlyoutForm : Form
         var text = hasData ? "近 7 天暂无消耗" : "刷新几次后显示每日消耗";
         var tw = TextWidth(g, text, 10f, FontStyle.Bold);
         var pillW = Math.Min(rect.Width - 20, tw + 16);
-        var centerY = rect.Y + topSectionHeight / 2f + 4;
+        var centerY = rect.Y + topSectionHeight / 2f;
         var pill = new RectangleF(rect.X + (rect.Width - pillW) / 2f, centerY - 11, pillW, 22);
         FillRound(g, pill, 11, WithAlpha(th.CursorFactBg, th.CursorFactBg.A / 255.0 * 0.9));
         DrawText(g, text, 10f, FontStyle.Bold, th.TrendAxis, new RectangleF(pill.X + 4, pill.Y, pill.Width - 8, pill.Height), StringAlignment.Center, StringAlignment.Center);
@@ -1165,15 +1108,14 @@ sealed class FlyoutForm : Form
     void DrawTrendDayLabels(Graphics g, FlyoutTheme th, RectangleF rect, List<TrendBar> bars)
     {
         var colW = rect.Width / 7f;
-        var labelY = rect.Y + 50f;
-        var todayColor = WithAlpha(th.CursorTrendTitle, 0.82);
+        const float labelY = 55f;
         for (var i = 0; i < bars.Count; i++)
         {
             var b = bars[i];
             var cx = rect.X + (i + 0.5f) * colW;
-            DrawText(g, b.Label, 9f, b.IsToday ? FontStyle.Bold : FontStyle.Regular,
-                b.IsToday ? todayColor : th.TrendAxis,
-                new RectangleF(cx - colW / 2f, labelY, colW, 12), StringAlignment.Center, StringAlignment.Center);
+            DrawText(g, b.Label, 9.3f, b.IsToday ? FontStyle.Bold : FontStyle.Regular,
+                b.IsToday ? th.ChartDateToday : th.ChartDate,
+                new RectangleF(cx - colW / 2f, rect.Y + labelY, colW, 12), StringAlignment.Center, StringAlignment.Center);
         }
     }
 
@@ -1183,35 +1125,32 @@ sealed class FlyoutForm : Form
         var hasData = _history.Count >= 2;
         var maxUsed = bars.Count > 0 ? bars.Max(b => b.Used) : 0;
         var hasUsage = hasData && maxUsed > 0.05;
-        const float sectionH = 47.5f;
-        const float barH = 36f;
-        const float barW = 17f;
+        const float sectionH = 50f;
+        const float barH = 34f;
+        const float barW = 14f;
         var colW = rect.Width / 7f;
-        var labelY = rect.Y;
-        var barY = rect.Y + 11.5f;
+        const float labelH = 12f;
+        var barY = rect.Y + labelH + 4f;
         var barBottom = barY + barH;
-        var trackColor = WithAlpha(th.TrendLine, th.Dark ? 0.11 : 0.09);
         for (var i = 0; i < bars.Count; i++)
         {
             var b = bars[i];
             var cx = rect.X + (i + 0.5f) * colW;
             if (hasUsage)
             {
-                DrawText(g, BarValueText(b.Used), 8.2f, FontStyle.Bold,
-                    b.IsToday ? th.TrendLine : th.TrendAxis,
-                    new RectangleF(cx - colW / 2f, labelY, colW, 10), StringAlignment.Center, StringAlignment.Center);
+                DrawText(g, BarValueText(b.Used), 9f, b.IsToday ? FontStyle.Bold : FontStyle.Regular,
+                    b.IsToday ? th.ChartValToday : th.ChartVal,
+                    new RectangleF(cx - colW / 2f, rect.Y, colW, labelH), StringAlignment.Center, StringAlignment.Center, ellipsis: false);
             }
             var track = new RectangleF(cx - barW / 2f, barY, barW, barH);
-            FillRound(g, track, barW / 2f, trackColor);
+            FillRound(g, track, barW / 2f, th.ChartTrack);
             if (hasUsage && b.Used > 0.02)
             {
                 var h = Math.Max(4f, (float)(barH * Math.Clamp(b.Used / maxUsed, 0, 1)));
                 var fill = new RectangleF(cx - barW / 2f, barBottom - h, barW, h);
                 var r = SR(fill);
                 using var path = RoundRect(r, Math.Min(S(barW / 2f), S(h) / 2f));
-                using var brush = new LinearGradientBrush(r,
-                    WithAlpha(th.TrendLine, th.Dark ? 0.98 : 0.94),
-                    WithAlpha(th.TrendLine, th.Dark ? 0.62 : 0.56), LinearGradientMode.Vertical);
+                using var brush = new LinearGradientBrush(r, th.ChartFillTop, th.ChartFillBottom, LinearGradientMode.Vertical);
                 g.FillPath(brush, path);
             }
         }
@@ -1225,8 +1164,8 @@ sealed class FlyoutForm : Form
         var hasData = _history.Count >= 2;
         var maxUsed = bars.Count > 0 ? bars.Max(b => b.Used) : 0;
         var hasUsage = hasData && maxUsed > 0.05;
-        const float sectionH = 47.5f;
-        const float topPad = 12f;
+        const float sectionH = 50f;
+        const float topPad = 14f;
         const float bottomPad = 1f;
         const float usable = sectionH - topPad - bottomPad;
         var baseline = rect.Y + sectionH - bottomPad;
@@ -1235,7 +1174,7 @@ sealed class FlyoutForm : Form
 
         if (hasUsage)
         {
-            using (var grid = new Pen(WithAlpha(th.TrendLine, th.Dark ? 0.16 : 0.13), Math.Max(1f, S(0.6f))) { DashPattern = [2.5f, 3f] })
+            using (var grid = new Pen(th.TrendGrid, Math.Max(1f, S(0.6f))) { DashPattern = [2.5f, 3f] })
             {
                 foreach (var frac in new[] { 0.33, 0.68 })
                 {
@@ -1263,8 +1202,8 @@ sealed class FlyoutForm : Form
                 area.CloseFigure();
                 var areaRect = SR(new RectangleF(rect.X, rect.Y + topPad, rect.Width, usable));
                 using var fill = new LinearGradientBrush(areaRect,
-                    WithAlpha(th.TrendLine, th.Dark ? 0.30 : 0.24),
-                    WithAlpha(th.TrendLine, th.Dark ? 0.07 : 0.04), LinearGradientMode.Vertical);
+                    WithAlpha(th.TrendLine, th.Dark ? 0.26 : 0.18),
+                    WithAlpha(th.TrendLine, 0.02), LinearGradientMode.Vertical);
                 g.FillPath(fill, area);
             }
 
@@ -1276,8 +1215,8 @@ sealed class FlyoutForm : Form
             for (var i = 0; i < bars.Count; i++)
             {
                 var b = bars[i];
-                var outerD = b.IsToday ? 6.4f : 5.4f;
-                var innerD = b.IsToday ? 4.2f : 3.4f;
+                var outerD = b.IsToday ? 6.4f : 5.2f;
+                var innerD = b.IsToday ? 4.2f : 3.2f;
                 var pt = points[i];
                 g.FillEllipse(outer, pt.X - S(outerD / 2f), pt.Y - S(outerD / 2f), S(outerD), S(outerD));
                 g.FillEllipse(inner, pt.X - S(innerD / 2f), pt.Y - S(innerD / 2f), S(innerD), S(innerD));
@@ -1288,9 +1227,9 @@ sealed class FlyoutForm : Form
             {
                 var b = bars[i];
                 var cx = rect.X + (i + 0.5f) * colW;
-                var centerY = rect.Y + Math.Max(5f, localY[i] - 9.5f);
-                DrawText(g, BarValueText(b.Used), 8.2f, FontStyle.Bold,
-                    b.IsToday ? th.TrendLine : th.TrendAxis,
+                var centerY = rect.Y + Math.Max(6f, localY[i] - 10f);
+                DrawText(g, BarValueText(b.Used), 9f, b.IsToday ? FontStyle.Bold : FontStyle.Regular,
+                    b.IsToday ? th.ChartValToday : th.ChartVal,
                     new RectangleF(cx - 15, centerY - 5, 30, 10), StringAlignment.Center, StringAlignment.Center);
             }
         }
@@ -1305,71 +1244,32 @@ sealed class FlyoutForm : Form
 
     void DrawDoubaoCard(Graphics g, FlyoutTheme th, RectangleF rect)
     {
-        DrawSoftShadow(g, rect, CardRadius, th.DoubaoCardShadow, 8f, 4f);
+        DrawSoftShadow(g, rect, CardRadius, th.DoubaoCardShadow, 7f, 3f);
         var state = g.Save();
         using (var clip = RoundRect(SR(rect), S(CardRadius))) g.SetClip(clip, CombineMode.Intersect);
-        var r = SR(rect);
-        using (var bg = new LinearGradientBrush(r, th.DoubaoTop, th.DoubaoBottom, LinearGradientMode.ForwardDiagonal) { WrapMode = WrapMode.TileFlipXY })
-            g.FillRectangle(bg, r);
-
-        RadialGlow(g, rect.X + rect.Width * 0.95f, rect.Y + rect.Height * 0.02f, rect.Width * 0.66f, rect.Width * 0.62f, th.DoubaoGlow, FlyoutTheme.ClearColor);
-        var spray = th.Dark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(92, 255, 255, 255);
-        RadialGlow(g, rect.X + rect.Width * 0.08f, rect.Y + rect.Height * 0.04f, rect.Width * 0.52f, rect.Width * 0.50f, spray, FlyoutTheme.ClearColor);
-
-        // 流线背景：中心在 (0.79w, 0.60h)，尺寸 min(0.8w,336) × min(0.4w,168)
-        var swirlW = Math.Min(rect.Width * 0.8f, 336f);
-        var swirlH = Math.Min(rect.Width * 0.4f, 168f);
-        var swirlRect = new RectangleF(
-            rect.X + rect.Width * 0.79f - swirlW / 2f,
-            rect.Y + rect.Height * 0.60f - swirlH / 2f,
-            swirlW, swirlH);
-        FlyoutArtwork.Draw(g, FlyoutArtwork.Swirl, SR(swirlRect), th.Dark ? 0.26f : 0.72f);
-
-        DrawSparkle(g, rect.X + rect.Width * 0.81f, rect.Y + 13, 7f, Color.FromArgb(th.Dark ? 178 : 192, th.SparkleGold));
-        DrawSparkle(g, rect.X + 32, rect.Y + 17, 6f, Color.FromArgb(th.Dark ? 140 : 150, th.SparkleGold));
-        DrawSparkle(g, rect.X + 54, rect.Y + 27, 3.8f, Color.FromArgb(th.Dark ? 112 : 122, th.SparkleGold));
-        DrawSparkle(g, rect.X + rect.Width * 0.72f, rect.Y + rect.Height * 0.72f, 4.2f, Color.FromArgb(th.Dark ? 110 : 130, th.SparkleGold));
-
-        DrawRotatedStreak(g, rect.X + rect.Width * 0.22f, rect.Y + rect.Height * 0.12f, rect.Width * 0.48f, 24, -15, 12,
-            [Color.FromArgb(0, 255, 255, 255), th.DoubaoSheen, Color.FromArgb(0, 255, 255, 255)], [0f, 0.5f, 1f]);
-
-        var reflection = new LinearGradientBrush(r, Color.FromArgb(0, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical);
-        var mirror = th.Dark ? Color.FromArgb(14, 255, 255, 255) : Color.FromArgb(58, 255, 255, 255);
-        reflection.InterpolationColors = new ColorBlend
-        {
-            Colors = [Color.FromArgb(0, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), mirror, Color.FromArgb(0, 255, 255, 255)],
-            Positions = [0f, 0.66f, 0.82f, 1f],
-        };
-        g.FillRectangle(reflection, r);
-        reflection.Dispose();
-
-        var shade = new LinearGradientBrush(r, Color.FromArgb(0, th.DoubaoBottomShade), th.DoubaoBottomShade, LinearGradientMode.Vertical);
-        shade.InterpolationColors = new ColorBlend
-        {
-            Colors = [Color.FromArgb(0, th.DoubaoBottomShade), Color.FromArgb(0, th.DoubaoBottomShade), Color.FromArgb(th.DoubaoBottomShade.A, th.DoubaoBottomShade), Color.FromArgb((int)(th.DoubaoBottomShade.A * 0.5), th.DoubaoBottomShade)],
-            Positions = [0f, 0.68f, 0.90f, 1f],
-        };
-        g.FillRectangle(shade, r);
-        shade.Dispose();
+        using (var bg = new SolidBrush(th.DoubaoCardBg)) g.FillRectangle(bg, SR(rect));
+        RadialGlow(g, rect.Right, rect.Y, 236, 148, th.DoubaoCardGlow, FlyoutTheme.ClearColor);
+        var swirlRect = new RectangleF(rect.Right - 194, rect.Bottom - 82, 216, 108);
+        FlyoutArtwork.Draw(g, FlyoutArtwork.Swirl, SR(swirlRect), th.DoubaoSwirlOpacity);
         g.Restore(state);
-
-        StrokeRoundInside(g, rect, CardRadius, th.DoubaoBorder, 1.15f);
-        StrokeRoundInside(g, new RectangleF(rect.X + 1.2f, rect.Y + 1.2f, rect.Width - 2.4f, rect.Height - 2.4f), CardRadius - 1.2f, th.DoubaoSpecularRim, 0.7f);
-        StrokeRoundInside(g, new RectangleF(rect.X + 2.3f, rect.Y + 2.3f, rect.Width - 4.6f, rect.Height - 4.6f), CardRadius - 2.3f, th.DoubaoRefractionRim, 0.6f);
+        StrokeRoundInside(g, rect, CardRadius, th.DoubaoBorder, 1f);
 
         var x = rect.X + CardPad;
         var w = rect.Width - CardPad * 2;
         var y = rect.Y + CardPad;
         DrawDoubaoHeader(g, th, new RectangleF(x, y, w, CardHeaderH));
-        y += CardHeaderH + CardHeaderGap;
+        y += CardHeaderH + DoubaoHeaderGap;
         var bodyH = DoubaoBodyHeight(_doubaoWindows.Length);
         var body = new RectangleF(x, y, w, bodyH);
         if (!string.IsNullOrWhiteSpace(_doubaoError))
         {
-            FillRound(g, body, 11, th.DoubaoErrorBg);
-            StrokeRoundInside(g, body, 11, th.DoubaoErrorBorder, 0.75f);
-            DrawText(g, _doubaoError, 11f, FontStyle.Regular, th.DoubaoErrorText,
-                new RectangleF(body.X + 10, body.Y + 5, body.Width - 20, body.Height - 10),
+            FillRound(g, body, 12, th.DoubaoErrorBg);
+            StrokeRoundInside(g, body, 12, th.DoubaoErrorBorder, 0.8f);
+            var iconRect = new RectangleF(body.X + 12, body.Y + (body.Height - 15) / 2f, 15, 15);
+            DrawWarnIcon(g, th, iconRect);
+            var textX = iconRect.Right + 8;
+            DrawText(g, _doubaoError, 11.4f, FontStyle.Regular, th.DoubaoErrorText,
+                new RectangleF(textX, body.Y + 5, Math.Max(0, body.Right - textX - 10), body.Height - 10),
                 StringAlignment.Near, StringAlignment.Center, wrap: true, ellipsis: true);
         }
         else if (_doubaoWindows.Length == 0)
@@ -1384,41 +1284,67 @@ sealed class FlyoutForm : Form
 
     void DrawDoubaoHeader(Graphics g, FlyoutTheme th, RectangleF rect)
     {
-        var iconRect = new RectangleF(rect.X, rect.Y + 1.5f, 26, 26);
+        var iconRect = new RectangleF(rect.X, rect.Y + (rect.Height - 26) / 2f, 26, 26);
         FlyoutArtwork.Draw(g, FlyoutArtwork.DoubaoAppIcon, SR(iconRect));
         var titleX = rect.X + 26 + 8;
-        DrawText(g, "豆包", 17f, FontStyle.Bold, th.DoubaoTitle, new RectangleF(titleX, rect.Y, 50, rect.Height), StringAlignment.Near, StringAlignment.Center);
+        DrawText(g, "豆包", 16f, FontStyle.Bold, th.DoubaoTitle, new RectangleF(titleX, rect.Y, 50, rect.Height), StringAlignment.Near, StringAlignment.Center);
 
         var membership = _doubaoMembership?.Trim() ?? "";
         if (!string.IsNullOrWhiteSpace(membership))
         {
-            var pillX = titleX + TextWidth(g, "豆包", 17f, FontStyle.Bold) + 8;
-            var pillW = TextWidth(g, membership, 10.5f, FontStyle.Bold) + 18;
-            if (pillX + pillW < rect.Right - 55)
+            var pillX = titleX + TextWidth(g, "豆包", 16f, FontStyle.Bold) + 8;
+            var pillW = TextWidth(g, membership, 10f, FontStyle.Bold) + 16;
+            if (pillX + pillW < rect.Right - 76)
             {
-                var pill = new RectangleF(pillX, rect.Y + (rect.Height - 21) / 2f, pillW, 21);
-                FillRound(g, pill, 10.5f, th.DoubaoPillBg);
-                StrokeRoundInside(g, pill, 10.5f, th.DoubaoPillBorder, 0.8f);
-                DrawText(g, membership, 10.5f, FontStyle.Bold, th.DoubaoPillText, new RectangleF(pill.X + 8, pill.Y, pill.Width - 16, pill.Height), StringAlignment.Center, StringAlignment.Center);
+                var pill = new RectangleF(pillX, rect.Y + (rect.Height - 22) / 2f, pillW, 22);
+                FillRound(g, pill, 11f, th.DoubaoPillBg);
+                if (th.DoubaoPillBorder.A > 0) StrokeRoundInside(g, pill, 11f, th.DoubaoPillBorder, 0.8f);
+                DrawText(g, membership, 10f, FontStyle.Bold, th.DoubaoPillText, new RectangleF(pill.X + 8, pill.Y, pill.Width - 16, pill.Height), StringAlignment.Center, StringAlignment.Center, ellipsis: true);
             }
         }
 
         if (!string.IsNullOrWhiteSpace(_doubaoError))
         {
-            var label = "重新登录";
-            var pw = TextWidth(g, label, 10f, FontStyle.Bold) + 18;
-            var pill = new RectangleF(rect.Right - pw, rect.Y + (rect.Height - 21) / 2f, pw, 21);
-            FillRound(g, pill, 10.5f, th.DoubaoPillBg);
-            StrokeRoundInside(g, pill, 10.5f, th.DoubaoPillBorder, 0.8f);
-            if (_hover == "doubaologin") FillRound(g, pill, 10.5f, Color.FromArgb(30, th.DoubaoAccent));
-            DrawText(g, label, 10f, FontStyle.Bold, th.DoubaoPillText, new RectangleF(pill.X + 4, pill.Y, pill.Width - 8, pill.Height), StringAlignment.Center, StringAlignment.Center);
-            AddHit("doubaologin", new RectangleF(pill.X - 3, pill.Y - 4, pill.Width + 6, pill.Height + 8));
+            const string label = "重新登录";
+            var tw = TextWidth(g, label, 10.2f, FontStyle.Bold);
+            var pw = 10 + 11 + 4 + tw + 10;
+            var btn = new RectangleF(rect.Right - pw, rect.Y + (rect.Height - 26) / 2f, pw, 26);
+            FillRound(g, btn, 13f, th.DoubaoReloginBg);
+            if (_hover == "doubaologin") FillRound(g, btn, 13f, WithAlpha(th.DoubaoAccent, th.Dark ? 0.20 : 0.10));
+            if (th.DoubaoReloginBorder.A > 0) StrokeRoundInside(g, btn, 13f, th.DoubaoReloginBorder, 0.8f);
+            DrawLoginIcon(g, th.DoubaoReloginText, new RectangleF(btn.X + 10, btn.Y + (btn.Height - 11) / 2f, 11, 11));
+            DrawText(g, label, 10.2f, FontStyle.Bold, th.DoubaoReloginText,
+                new RectangleF(btn.X + 10 + 11 + 4, btn.Y, tw + 2, btn.Height), StringAlignment.Near, StringAlignment.Center, ellipsis: false);
+            AddHit("doubaologin", new RectangleF(btn.X - 3, btn.Y - 4, btn.Width + 6, btn.Height + 8));
         }
         else if (!string.IsNullOrWhiteSpace(_doubaoLabel))
         {
             DrawText(g, _doubaoLabel, 10.5f, FontStyle.Regular, th.DoubaoAccount,
                 new RectangleF(rect.X + 110, rect.Y, rect.Width - 110, rect.Height), StringAlignment.Far, StringAlignment.Center, ellipsis: true);
         }
+    }
+
+    void DrawLoginIcon(Graphics g, Color color, RectangleF rect)
+    {
+        var x = rect.X; var y = rect.Y; var w = rect.Width; var h = rect.Height;
+        using var pen = new Pen(color, Math.Max(1f, S(1.15f))) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLine(pen, SP(x + w * 0.22f, y + h * 0.50f), SP(x + w * 0.86f, y + h * 0.50f));
+        g.DrawLines(pen, [SP(x + w * 0.62f, y + h * 0.26f), SP(x + w * 0.86f, y + h * 0.50f), SP(x + w * 0.62f, y + h * 0.74f)]);
+        using var path = new GraphicsPath();
+        path.AddArc(SR(new RectangleF(x + w * 0.08f, y + h * 0.14f, w * 0.58f, h * 0.72f)), 40, 280);
+        g.DrawPath(pen, path);
+    }
+
+    void DrawWarnIcon(Graphics g, FlyoutTheme th, RectangleF rect)
+    {
+        var cx = rect.X + rect.Width / 2f;
+        var cy = rect.Y + rect.Height / 2f;
+        var color = th.DoubaoErrorIcon;
+        using var pen = new Pen(color, Math.Max(1f, S(1.35f))) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        g.DrawEllipse(pen, S(cx - 6.8f), S(cy - 6.8f), S(13.6f), S(13.6f));
+        g.DrawLine(pen, SP(cx, cy - 3.2f), SP(cx, cy + 0.6f));
+        using var dot = new SolidBrush(color);
+        g.FillEllipse(dot, S(cx - 0.9f), S(cy + 2.3f), S(1.8f), S(1.8f));
     }
 
     UsageWindow? PickDoubaoHeadline()
@@ -1438,12 +1364,12 @@ sealed class FlyoutForm : Form
         var mascot = new RectangleF(rect.X + leftW - 42, rect.Y + 1, 42, 42);
         FlyoutArtwork.Draw(g, FlyoutArtwork.Mascot, SR(mascot), 1f);
         DrawText(g, "剩余额度", 11.3f, FontStyle.Regular, th.DoubaoLabel, new RectangleF(rect.X, rect.Y + 40, leftW, 14), StringAlignment.Near, StringAlignment.Center);
-        DrawBar(g, new RectangleF(rect.X, rect.Y + 59, leftW, 7), 0, DoubaoBarColors, th.DoubaoBarTrack, 7f);
+        DrawBar(g, new RectangleF(rect.X, rect.Y + 59, leftW, 6), 0, DoubaoBarColors, th.DoubaoBarTrack, 3f);
 
         var rightX = rect.X + leftW + 8;
         var tile = new RectangleF(rightX, rect.Y, Math.Max(0, rect.Right - rightX), rect.Height);
         FillRound(g, tile, 11, th.DoubaoDetailBg);
-        StrokeRoundInside(g, tile, 11, th.DoubaoDetailBorder, 0.8f);
+        if (th.DoubaoDetailBorder.A > 0) StrokeRoundInside(g, tile, 11, th.DoubaoDetailBorder, 0.8f);
         DrawText(g, "等待刷新…", 10.5f, FontStyle.Regular, th.DoubaoDetailCaption, new RectangleF(tile.X + 10, tile.Y, tile.Width - 20, tile.Height), StringAlignment.Center, StringAlignment.Center);
     }
 
@@ -1459,22 +1385,22 @@ sealed class FlyoutForm : Form
         var unlimited = headline.Unlimited;
         var remaining = unlimited ? 100 : Math.Clamp(100 - headline.UsedPercent, 0, 100);
 
-        var numberRect = new RectangleF(rect.X, rect.Y, leftW - 44, 41);
+        var numberRect = new RectangleF(rect.X, rect.Y - 1, leftW - 44, 41);
         if (unlimited)
         {
-            DrawText(g, "不限量", 23f, FontStyle.Bold, th.DoubaoNumber, new RectangleF(rect.X, rect.Y + 3, leftW - 42, 38), StringAlignment.Near, StringAlignment.Center);
+            DrawText(g, "不限量", 23f, FontStyle.Bold, th.DoubaoNumber, new RectangleF(rect.X, rect.Y + 2, leftW - 42, 38), StringAlignment.Near, StringAlignment.Center);
         }
         else
         {
             var big = BigNumber(remaining);
             var bigW = TextWidth(g, big, 36f, FontStyle.Bold);
             DrawText(g, big, 36f, FontStyle.Bold, th.DoubaoNumber, new RectangleF(numberRect.X, numberRect.Y, numberRect.Width, numberRect.Height), StringAlignment.Near, StringAlignment.Center);
-            DrawText(g, "%", 16f, FontStyle.Bold, th.DoubaoLabel, new RectangleF(numberRect.X + bigW + 1.5f, rect.Y + 9, 26, 28), StringAlignment.Near, StringAlignment.Center);
+            DrawText(g, "%", 16f, FontStyle.Bold, th.DoubaoLabel, new RectangleF(numberRect.X + bigW + 1.5f, rect.Y + 8, 26, 28), StringAlignment.Near, StringAlignment.Center);
         }
         var mascot = new RectangleF(rect.X + leftW - 42, rect.Y + 2.5f, 42, 42);
         FlyoutArtwork.Draw(g, FlyoutArtwork.Mascot, SR(mascot), 1f);
         DrawText(g, "剩余额度", 11.3f, FontStyle.Regular, th.DoubaoLabel, new RectangleF(rect.X, rect.Y + 40, leftW, 14), StringAlignment.Near, StringAlignment.Center);
-        DrawBar(g, new RectangleF(rect.X, rect.Y + 59, leftW, 7), remaining / 100.0, DoubaoBarColors, th.DoubaoBarTrack, 7f);
+        DrawBar(g, new RectangleF(rect.X, rect.Y + 59, leftW, 6), remaining / 100.0, DoubaoBarColors, th.DoubaoBarTrack, 3f);
 
         var rightX = rect.X + leftW + 8;
         var rightW = Math.Max(0, rect.Right - rightX);
@@ -1487,14 +1413,8 @@ sealed class FlyoutForm : Form
 
     void DrawDoubaoDetailTile(Graphics g, FlyoutTheme th, RectangleF rect, UsageWindow window)
     {
-        var state = g.Save();
-        using (var clip = RoundRect(SR(rect), S(11))) g.SetClip(clip, CombineMode.Intersect);
-        var r = SR(rect);
-        using (var bg = new LinearGradientBrush(r, th.DoubaoDetailTop, th.DoubaoDetailBg, LinearGradientMode.Vertical) { WrapMode = WrapMode.TileFlipXY })
-            g.FillRectangle(bg, r);
-        DrawSparkle(g, rect.Right - 14, rect.Bottom - 11, 7f, Color.FromArgb(122, th.SparkleGold));
-        g.Restore(state);
-        StrokeRoundInside(g, rect, 11, th.DoubaoDetailBorder, 0.8f);
+        FillRound(g, rect, 11, th.DoubaoDetailBg);
+        if (th.DoubaoDetailBorder.A > 0) StrokeRoundInside(g, rect, 11, th.DoubaoDetailBorder, 0.8f);
 
         var px = rect.X + 9;
         var py = rect.Y + 7;
@@ -1534,14 +1454,8 @@ sealed class FlyoutForm : Form
 
     void DrawDoubaoDetailRows(Graphics g, FlyoutTheme th, RectangleF rect, UsageWindow[] rows)
     {
-        var state = g.Save();
-        using (var clip = RoundRect(SR(rect), S(11))) g.SetClip(clip, CombineMode.Intersect);
-        var r = SR(rect);
-        using (var bg = new LinearGradientBrush(r, th.DoubaoDetailTop, th.DoubaoDetailBg, LinearGradientMode.Vertical) { WrapMode = WrapMode.TileFlipXY })
-            g.FillRectangle(bg, r);
-        DrawSparkle(g, rect.Right - 12, rect.Bottom - 12, 7f, Color.FromArgb(118, th.SparkleGold));
-        g.Restore(state);
-        StrokeRoundInside(g, rect, 11, th.DoubaoDetailBorder, 0.8f);
+        FillRound(g, rect, 11, th.DoubaoDetailBg);
+        if (th.DoubaoDetailBorder.A > 0) StrokeRoundInside(g, rect, 11, th.DoubaoDetailBorder, 0.8f);
 
         var px = rect.X + 9;
         var innerW = Math.Max(0, rect.Width - 18);
@@ -1587,18 +1501,9 @@ sealed class FlyoutForm : Form
         {
             var it = items[i];
             var btn = new RectangleF(rect.X + i * (bw + ToolbarGap), rect.Y, bw, rect.Height);
-            var state = g.Save();
-            using (var clip = RoundRect(SR(btn), S(10))) g.SetClip(clip, CombineMode.Intersect);
-            var r = SR(btn);
-            using (var bg = new LinearGradientBrush(r, th.ToolbarTop, th.ToolbarBg, LinearGradientMode.Vertical) { WrapMode = WrapMode.TileFlipXY })
-                g.FillRectangle(bg, r);
-            if (_hover == it.Id)
-            {
-                using var hover = new SolidBrush(th.Dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(150, 255, 255, 255));
-                g.FillRectangle(hover, r);
-            }
-            g.Restore(state);
-            StrokeRoundInside(g, btn, 10, th.ToolbarBorder, 0.85f);
+            FillRound(g, btn, 12f, th.ToolbarBg);
+            if (_hover == it.Id) FillRound(g, btn, 12f, th.ToolbarHoverBg);
+            if (th.ToolbarBorder.A > 0) StrokeRoundInside(g, btn, 12f, th.ToolbarBorder, 0.8f);
 
             var label = it.Label;
             if (string.IsNullOrWhiteSpace(label)) label = "设置";
