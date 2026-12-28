@@ -230,8 +230,17 @@ final class CursorSwitchTests: XCTestCase {
         XCTAssertEqual(events, ["hot", "replace", "verify"])
         XCTAssertEqual(hotPayload?.accessToken, snapshot["cursorAuth/accessToken"])
         XCTAssertEqual(hotPayload?.refreshToken, snapshot["cursorAuth/refreshToken"])
-        XCTAssertEqual(hotPayload?.keys, snapshot, "热切必须下发完整 cursorAuth 快照，不只是 4 个键")
+        XCTAssertEqual(hotPayload?.keys?["cursorAuth/accessToken"], hotPayload?.accessToken, "热切 keys 里的 token 必须是明文")
+        XCTAssertEqual(hotPayload?.keys?["cursorAuth/refreshToken"], hotPayload?.refreshToken, "热切 keys 里的 refreshToken 必须是明文")
+        XCTAssertEqual(hotPayload?.keys?["cursorAuth/cachedEmail"], "hot@example.com")
+        XCTAssertEqual(hotPayload?.keys?["glass.lastSignedInAuthId"], "auth0|user_01HOT")
+        for (key, value) in snapshot {
+            XCTAssertEqual(hotPayload?.keys?[key], value, "热切必须保留完整 cursorAuth 键：\(key)")
+        }
         XCTAssertEqual(hotPayload?.email, "hot@example.com")
+        XCTAssertEqual(outcome.previousSnapshot.isEmpty, false, "冷热切都要带回切换前快照，便于回写当前账号")
+        let previous = try XCTUnwrap(CursorAuth.decodeSnapshot(outcome.previousSnapshot))
+        XCTAssertEqual(previous["cursorAuth/cachedEmail"], "old@example.com")
         let live = readAll(db)
         XCTAssertEqual(live["cursorAuth/accessToken"], snapshot["cursorAuth/accessToken"])
         XCTAssertEqual(live["glass.lastSignedInAuthId"], "auth0|user_01HOT")
@@ -308,12 +317,12 @@ final class CursorSwitchTests: XCTestCase {
         let mainJS = out.appendingPathComponent("main.js")
         let anchor = "constructor(e,t,n,r){super(),this.storage=e,this.server=t,this.spaceXMode=n,this.xaiSession=r,this.read=s=>this.storage.get(s),this.listeners=new Set,this.deliveryPending=!1,this.storageListenerRegistered=!1;"
         let old = """
-        const BEFORE=1;class A{\(anchor)}class B{}/*__CRA_MAIN_HOT_AUTH__v2*/old-block/*__CRA_MAIN_HOT_AUTH_END__*/const AFTER=2;
+        const BEFORE=1;class A{\(anchor)}class B{}/*__CRA_MAIN_HOT_AUTH__v3*/old-block/*__CRA_MAIN_HOT_AUTH_END__*/const AFTER=2;
         """
         try old.write(to: mainJS, atomically: true, encoding: .utf8)
         let db = dir.appendingPathComponent("state.vscdb")
         let install = CursorInstall(name: "Cursor", stateDb: db, launchPath: app)
-        XCTAssertEqual(CursorHotPatch.mode(for: install), .basic)
+        XCTAssertEqual(CursorHotPatch.mode(for: install), .basic, "旧 v3 需要升级，不能继续当 full")
 
         let backups = dir.appendingPathComponent("patch-backups", isDirectory: true)
         let result = CursorHotPatch.ensureFullPatch(for: install, nodePath: "", backupDirectory: backups)
@@ -324,8 +333,9 @@ final class CursorSwitchTests: XCTestCase {
         XCTAssertFalse(updated.contains("old-block"))
         XCTAssertTrue(updated.contains("const BEFORE=1;class A{\(anchor)}class B{}"))
         XCTAssertTrue(updated.contains("const AFTER=2;"))
-        XCTAssertTrue(updated.contains("__CRA_MAIN_HOT_AUTH__v3"))
+        XCTAssertTrue(updated.contains("__CRA_MAIN_HOT_AUTH__v4"))
         XCTAssertTrue(updated.contains("d.keys"))
+        XCTAssertTrue(updated.contains("k!==\"cursorAuth/accessToken\"&&k!==\"cursorAuth/refreshToken\""))
         let backupPath = try XCTUnwrap(result.backupPath)
         XCTAssertEqual(try String(contentsOfFile: backupPath, encoding: .utf8), old)
 
@@ -351,7 +361,7 @@ final class CursorSwitchTests: XCTestCase {
         XCTAssertTrue(result.ok, result.message)
         XCTAssertEqual(CursorHotPatch.mode(for: install), .full)
         let text = try String(contentsOf: mainJS, encoding: .utf8)
-        XCTAssertTrue(text.contains(anchor + "\n/*__CRA_MAIN_HOT_AUTH__v3*/"))
+        XCTAssertTrue(text.contains(anchor + "\n/*__CRA_MAIN_HOT_AUTH__v4*/"))
         XCTAssertTrue(text.hasSuffix("};var tail=1;"))
     }
 

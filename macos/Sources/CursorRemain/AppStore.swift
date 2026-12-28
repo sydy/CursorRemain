@@ -434,7 +434,7 @@ final class AppStore: ObservableObject {
         _ = ConfigStore.save(cfg, to: settingsDirectory)
         target = cfg.accounts[targetIndex]
 
-        // 3) 正在运行的 Cursor 若没带（或只带旧版）热切补丁，顺手升级到 v3（下次启动生效）。
+        // 3) 正在运行的 Cursor 若没带（或只带旧版）热切补丁，顺手升级到 v4（下次启动生效）。
         let running = CursorAuth.isRunning(install)
         let modeBefore = running ? CursorHotPatch.mode(for: install) : CursorHotPatch.Mode.none
         var patchNote = ""
@@ -458,6 +458,11 @@ final class AppStore: ObservableObject {
         }.value
 
         // 4) 回写最终登录态与切换结果。
+        // 先回写切换前（热切为切换前、冷切为关闭后）抓到的最新登录态，避免当前账号的续期 token 丢失；
+        // 再写目标账号最终快照，同账号失败回滚时两者顺序也不会互相覆盖错。
+        if let previousSnap = CursorAuth.decodeSnapshot(outcome.previousSnapshot) {
+            syncLiveCursorSnapshot(previousSnap, into: &cfg)
+        }
         if let finalSnap = CursorAuth.decodeSnapshot(outcome.finalSnapshot) {
             let finalEncoded = CursorAuth.encodeSnapshot(finalSnap)
             if !finalEncoded.isEmpty {
@@ -602,6 +607,23 @@ final class AppStore: ObservableObject {
         return exp.doubleValue <= Date().timeIntervalSince1970 + margin
     }
 
+    /// 每次刷新额度前，把 Gork Build 当前实时登录态回写到匹配的账号；
+    /// Cursor 自己续期 token 后，号池/后续切换不会继续拿旧 token。
+    private func syncLiveCursorSnapshotFromDisk() {
+        guard !config.cursorAccounts.isEmpty, let install = CursorAuth.resolveTarget() else { return }
+        let live = CursorAuth.captureSnapshot(dbPath: install.stateDb)
+        guard let cleaned = CursorAuth.cleanedSnapshot(live),
+              let owner = CursorAuth.snapshotAccountId(cleaned),
+              config.accounts.contains(where: { !$0.isDoubao && $0.id == owner })
+        else { return }
+        var cfg = config
+        syncLiveCursorSnapshot(cleaned, into: &cfg)
+        guard cfg.accounts != config.accounts else { return }
+        if let dir = settingsDirectory, ConfigStore.save(cfg, to: dir) {
+            config = cfg
+        }
+    }
+
     /// 把 Cursor 当前实时登录态回写到对应账号（按 JWT sub 匹配），避免切走后再切回失效。
     private func syncLiveCursorSnapshot(_ snapshot: [String: String], into cfg: inout AppConfig) {
         guard let owner = CursorAuth.snapshotAccountId(snapshot),
@@ -617,43 +639,6 @@ final class AppStore: ObservableObject {
         }
         cfg.accounts[idx].token = (try? Token.normalize(sessionToken)) ?? sessionToken
         cfg.accounts[idx].tokenDecryptFailed = false
-    }
-
-    func loginToCursor(confirmClose: (Bool) -> Bool) async -> CursorAuthApplyResult {
-        guard let acc = config.activeAccount else {
-            return CursorAuthApplyResult(ok: false, message: "请先选择账号")
-        }
-        if acc.tokenDecryptFailed || acc.token.trimmingCharacters(in: .whitespaces).isEmpty {
-            return CursorAuthApplyResult(ok: false, message: "当前账号没有可用 Token")
-        }
-        let preview = CursorAuth.buildValues(
-            token: acc.token,
-            email: CursorAuth.looksLikeEmail(acc.label) ? acc.label : nil,
-            membershipType: acc.membershipType,
-            displayName: acc.displayLabel
-        )
-        if preview.values == nil {
-            return CursorAuthApplyResult(ok: false, message: preview.error)
-        }
-        let target = CursorAuth.resolveTarget()
-        let running = target.map { CursorAuth.isRunning($0) } ?? false
-        if !confirmClose(running) {
-            return CursorAuthApplyResult(ok: false, message: "已取消")
-        }
-        let token = acc.token
-        let email = CursorAuth.looksLikeEmail(acc.label) ? acc.label : nil
-        let membership = acc.membershipType
-        let display = acc.displayLabel
-        return await Task.detached(priority: .userInitiated) {
-            CursorAuth.apply(
-                token: token,
-                email: email,
-                membershipType: membership,
-                displayName: display,
-                closeIfRunning: true,
-                relaunch: true
-            )
-        }.value
     }
 
     func loopUpdates() {
@@ -825,6 +810,7 @@ final class AppStore: ObservableObject {
     }
 
     func refreshAll() async {
+        syncLiveCursorSnapshotFromDisk()
         refreshGeneration += 1
         let generation = refreshGeneration
         let forced = refreshNow

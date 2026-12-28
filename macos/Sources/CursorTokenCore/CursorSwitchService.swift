@@ -11,6 +11,8 @@ public struct CursorSwitchOutcome: Equatable, Sendable {
     public var backupPath: String?
     /// 切换完成后从 Gork Build 状态库实时捕获的最终登录态（含 Cursor 自己补充的字段），用于回存账号。
     public var finalSnapshot: String
+    /// 切换前（热切为切换前、冷切为关闭 Gork Build 后）捕获的上一份本机登录态，用于回写当前账号。
+    public var previousSnapshot: String
 
     public init(
         ok: Bool,
@@ -19,7 +21,8 @@ public struct CursorSwitchOutcome: Equatable, Sendable {
         authFailed: Bool = false,
         hotPatchNote: String = "",
         backupPath: String? = nil,
-        finalSnapshot: String = ""
+        finalSnapshot: String = "",
+        previousSnapshot: String = ""
     ) {
         self.ok = ok
         self.mode = mode
@@ -28,6 +31,7 @@ public struct CursorSwitchOutcome: Equatable, Sendable {
         self.hotPatchNote = hotPatchNote
         self.backupPath = backupPath
         self.finalSnapshot = finalSnapshot
+        self.previousSnapshot = previousSnapshot
     }
 }
 
@@ -73,6 +77,26 @@ public enum CursorSwitchService {
         }
         let expectedAccountId = CursorAuth.snapshotAccountId(cleaned)
         let dbPath = install.stateDb
+        /// 热切下发给补丁的 keys 必须把 safeStorage 密文还原为明文；Cursor 的 `storage.store`
+        /// 会把值直接交给内存里的会话消费者（Molten 引擎），写密文会导致热切看似 ack 成功但实际登出。
+        func hotKeys(from snap: [String: String], access: String, refresh: String, mail: String) -> [String: String] {
+            var keys: [String: String] = [:]
+            for (key, raw) in snap where key.hasPrefix(CursorAuth.snapshotKeyPrefix) {
+                if CursorSafeStorage.isEncrypted(raw) {
+                    guard let plain = CursorSafeStorage.plaintext(raw), !plain.isEmpty else { continue }
+                    keys[key] = plain
+                } else {
+                    keys[key] = raw
+                }
+            }
+            keys["cursorAuth/accessToken"] = access
+            keys["cursorAuth/refreshToken"] = refresh
+            if CursorAuth.looksLikeEmail(mail) { keys["cursorAuth/cachedEmail"] = mail }
+            if let authId = CursorAuth.snapshotAuthId(snap), !authId.isEmpty {
+                keys["glass.lastSignedInAuthId"] = authId
+            }
+            return keys
+        }
         func payload(from snap: [String: String], emailOverride: String) -> CursorHotAuthServer.Payload? {
             guard let access = CursorAuth.snapshotAccessToken(snap),
                   let refresh = CursorAuth.snapshotRefreshToken(snap),
@@ -85,7 +109,7 @@ public enum CursorSwitchService {
                 refreshToken: refresh,
                 email: mail.isEmpty ? nil : mail,
                 signUpType: snap["cursorAuth/cachedSignUpType"] ?? signUpType,
-                keys: snap,
+                keys: hotKeys(from: snap, access: access, refresh: refresh, mail: mail),
                 authId: CursorAuth.snapshotAuthId(snap)
             )
         }
@@ -95,6 +119,10 @@ public enum CursorSwitchService {
                 return CursorAuth.encodeSnapshot(live) ?? CursorAuth.encodeSnapshot(cleanedLive)
             }
             return CursorAuth.encodeSnapshot(cleaned) ?? ""
+        }
+        func capturePreviousSnapshot(_ snap: [String: String]) -> String {
+            guard let cleanedPrev = CursorAuth.cleanedSnapshot(snap) else { return "" }
+            return CursorAuth.encodeSnapshot(cleanedPrev) ?? ""
         }
 
         var hotNote = ""
@@ -106,9 +134,10 @@ public enum CursorSwitchService {
             if mode != .none {
                 if let hotPayload = payload(from: cleaned, emailOverride: email) {
                     let beforeHot = CursorAuth.captureSnapshot(dbPath: dbPath)
+                    let beforeEncoded = capturePreviousSnapshot(beforeHot)
                     if let ack = hotFn(hotPayload, hotTimeout) {
                         hotNote = "热切已确认（来源：\(ack.source)）"
-                        // 等 Cursor 自己的 storage.store 落盘，再把完整快照补进 DB（补齐 v2 不更新的键）
+                        // 等 Cursor 自己的 storage.store 落盘，再把完整快照补进 DB（补齐内存未覆盖的键和密文形态）
                         Thread.sleep(forTimeInterval: 0.35)
                         let write = replaceFn(dbPath, cleaned)
                         if write.ok {
@@ -118,9 +147,10 @@ public enum CursorSwitchService {
                                     ok: true,
                                     mode: "hot",
                                     message: "已无感切换到该账号（无需重启 Gork Build）。",
-                                    hotPatchNote: mode == .full ? "热切补丁 v3（完整登录态）" : "热切补丁 v2（基础登录态，已补齐 DB）",
+                                    hotPatchNote: mode == .full ? "热切补丁 v4（明文 token + 完整登录态）" : "热切补丁旧版（已用明文 token，并补齐 DB）",
                                     backupPath: write.backupPath,
-                                    finalSnapshot: captureFinalSnapshot()
+                                    finalSnapshot: captureFinalSnapshot(),
+                                    previousSnapshot: beforeEncoded
                                 )
                             }
                             // 校验失败：尽量热切回原登录态
@@ -136,14 +166,16 @@ public enum CursorSwitchService {
                                 mode: "restored",
                                 message: "热切后 Gork Build 清除了该账号的登录态（Token 可能已失效），已尝试恢复原登录态。请重新登录该账号后再试。",
                                 authFailed: true,
-                                hotPatchNote: hotNote
+                                hotPatchNote: hotNote,
+                                previousSnapshot: beforeEncoded
                             )
                         }
                         return CursorSwitchOutcome(
                             ok: false,
                             mode: "none",
                             message: "热切已生效但补齐登录态失败：\(write.message)",
-                            hotPatchNote: hotNote
+                            hotPatchNote: hotNote,
+                            previousSnapshot: beforeEncoded
                         )
                     }
                     hotNote = "热切补丁没有响应（Gork Build 可能未加载补丁），改为重启切换"
@@ -163,10 +195,19 @@ public enum CursorSwitchService {
                 )
             }
         }
+        // 关闭完成后再读 state.vscdb，拿到 Gork Build 落盘后的最新实时登录态，幂等回写号池。
         let before = CursorAuth.captureSnapshot(dbPath: dbPath)
+        let beforeEncoded = capturePreviousSnapshot(before)
         let write = replaceFn(dbPath, cleaned)
         if !write.ok {
-            return CursorSwitchOutcome(ok: false, mode: "none", message: write.message, hotPatchNote: hotNote, backupPath: write.backupPath)
+            return CursorSwitchOutcome(
+                ok: false,
+                mode: "none",
+                message: write.message,
+                hotPatchNote: hotNote,
+                backupPath: write.backupPath,
+                previousSnapshot: beforeEncoded
+            )
         }
         let launched = launchFn(install)
         if waitAfterLaunch > 0 { Thread.sleep(forTimeInterval: waitAfterLaunch) }
@@ -180,7 +221,8 @@ public enum CursorSwitchService {
                 message: msg,
                 hotPatchNote: hotNote,
                 backupPath: write.backupPath,
-                finalSnapshot: captureFinalSnapshot()
+                finalSnapshot: captureFinalSnapshot(),
+                previousSnapshot: beforeEncoded
             )
         }
 
@@ -199,7 +241,8 @@ public enum CursorSwitchService {
                     message: "Gork Build 清除了该账号的登录态（Token 已失效），已恢复切换前的登录态。请重新登录该账号后再切换。",
                     authFailed: true,
                     hotPatchNote: hotNote,
-                    backupPath: rollback.backupPath
+                    backupPath: rollback.backupPath,
+                    previousSnapshot: beforeEncoded
                 )
             }
         }
@@ -208,7 +251,8 @@ public enum CursorSwitchService {
             mode: "none",
             message: "Gork Build 清除了该账号的登录态（Token 已失效），切换未生效。请重新登录该账号后再试。",
             authFailed: true,
-            hotPatchNote: hotNote
+            hotPatchNote: hotNote,
+            previousSnapshot: beforeEncoded
         )
     }
 }

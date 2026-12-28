@@ -829,11 +829,14 @@ struct SettingsRootView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("让 Gork Build 使用此账号") { Task { await loginToCursor() } }
+                Button("让 Gork Build 使用此账号") {
+                    guard let account = store.config.activeAccount else { return }
+                    Task { await store.switchCursorAccount(account) }
+                }
                     .buttonStyle(.plain)
                     .font(.caption)
                     .foregroundStyle(Color.accentColor)
-                    .disabled(store.config.activeAccount == nil || importing)
+                    .disabled(store.config.activeAccount == nil || !store.switchingAccountId.isEmpty)
                 Button("重命名") { rename() }
                     .buttonStyle(.plain)
                     .font(.caption)
@@ -1214,23 +1217,6 @@ struct SettingsRootView: View {
             _ = cfg.removeAccount(acc.id)
             store.applyConfig(cfg, refresh: true)
         }
-    }
-
-    func loginToCursor() async {
-        importing = true
-        store.importStatus = "正在写入 Gork Build…"
-        let result = await store.loginToCursor(confirmClose: { running in
-            if !running { return true }
-            let alert = NSAlert()
-            alert.messageText = "让 Gork Build 使用此账号"
-            alert.informativeText = CursorAuth.confirmCloseMessage
-            alert.addButton(withTitle: "关闭并写入")
-            alert.addButton(withTitle: "取消")
-            return alert.runModal() == .alertFirstButtonReturn
-        })
-        importing = false
-        store.importStatus = result.message
-        hint = result.ok ? "已写入 Gork Build" : result.message
     }
 
     var storageBinding: Binding<String> {

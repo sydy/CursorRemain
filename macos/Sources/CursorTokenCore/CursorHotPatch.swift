@@ -1,13 +1,14 @@
 import Foundation
 
 /// Cursor「无感换号」热切补丁（main.js）的检测与升级。
-/// v2（旧「无感换号」面板注入的版本）只更新 4 个登录键；v3 支持逐键写入服务端下发的完整
-/// `cursorAuth/*` 快照（外加 `glass.lastSignedInAuthId`），内存与磁盘状态一致。
+/// v2（旧「无感换号」面板注入的版本）只更新 4 个登录键；v3 支持逐键写入完整
+/// `cursorAuth/*` 快照；v4 修正 token 字段必须先写解密后的明文（写入 `storage.store`
+/// 的值会被 Cursor 直接交给 Molten 引擎），再补写其余登录态键。
 public enum CursorHotPatch {
     public enum Mode: String, Equatable, Sendable {
-        /// 主进程补丁支持全量 keys（v3）。
+        /// 主进程补丁支持明文 token + 完整 keys（v4）。
         case full
-        /// 旧版补丁（只认 accessToken/refreshToken/email/signUpType）。
+        /// 旧版补丁（v2/v3，只认基础字段或 token 仍可能写入密文）。
         case basic
         case none
     }
@@ -19,6 +20,7 @@ public enum CursorHotPatch {
         public var backupPath: String?
     }
 
+    static let mainMarkV4 = "__CRA_MAIN_HOT_AUTH__v4"
     static let mainMarkV3 = "__CRA_MAIN_HOT_AUTH__v3"
     static let mainMarkV2 = "__CRA_MAIN_HOT_AUTH__v2"
     static let mainEnd = "/*__CRA_MAIN_HOT_AUTH_END__*/"
@@ -28,9 +30,9 @@ public enum CursorHotPatch {
         "constructor(e,t,n,r){super(),this.storage=e,this.server=t,this.spaceXMode=n,this.xaiSession=r,this.read=s=>this.storage.get(s),this.listeners=new Set,this.deliveryPending=!1,this.storageListenerRegistered=!1;",
     ]
 
-    static let mainInjectV3 = #"""
-/*__CRA_MAIN_HOT_AUTH__v3*/
-try{(function(){if(globalThis.__CRA_MAIN_HOT_AUTH__)return;globalThis.__CRA_MAIN_HOT_AUTH__=1;const B="http://127.0.0.1:8613";let nonce="",busy=false;const apply=d=>{if(!d||!d.accessToken||!d.nonce||d.nonce===nonce)return;try{const ks=d.keys&&typeof d.keys==="object"?d.keys:null;if(ks){for(const k in ks){if(typeof k==="string"&&(k.indexOf("cursorAuth/")===0||k==="glass.lastSignedInAuthId")&&typeof ks[k]==="string"&&ks[k]){this.storage.store(k,ks[k])}}}else{this.storage.store("cursorAuth/refreshToken",d.refreshToken||d.accessToken);if(d.email)this.storage.store("cursorAuth/cachedEmail",d.email);this.storage.store("cursorAuth/cachedSignUpType",d.signUpType||"unknown");this.storage.store("cursorAuth/accessToken",d.accessToken)}nonce=d.nonce;try{console.log("[CursorRemain] main hot auth applied:",d.email||"")}catch(_){};fetch(B+"/hot-auth/ack?nonce="+encodeURIComponent(d.nonce)+"&source=main").catch(()=>{})}catch(err){try{console.log("[CursorRemain] main hot auth failed:",String(err))}catch(_){}}};const tick=()=>{if(busy)return;busy=true;fetch(B+"/hot-auth?t="+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(d)apply(d)}).catch(()=>{}).finally(()=>{busy=false})};setInterval(tick,150);tick()}).call(this)}catch(_){}
+    static let mainInjectV4 = #"""
+/*__CRA_MAIN_HOT_AUTH__v4*/
+try{(function(){if(globalThis.__CRA_MAIN_HOT_AUTH__)return;globalThis.__CRA_MAIN_HOT_AUTH__=1;const B="http://127.0.0.1:8613";let nonce="",busy=false;const apply=d=>{if(!d||!d.accessToken||!d.nonce||d.nonce===nonce)return;try{const ks=d.keys&&typeof d.keys==="object"?d.keys:null;if(ks){for(const k in ks){if(typeof k==="string"&&(k.indexOf("cursorAuth/")===0||k==="glass.lastSignedInAuthId")&&k!=="cursorAuth/accessToken"&&k!=="cursorAuth/refreshToken"&&typeof ks[k]==="string"&&ks[k]){this.storage.store(k,ks[k])}}}this.storage.store("cursorAuth/refreshToken",d.refreshToken||d.accessToken);if(d.email)this.storage.store("cursorAuth/cachedEmail",d.email);this.storage.store("cursorAuth/cachedSignUpType",d.signUpType||"unknown");this.storage.store("cursorAuth/accessToken",d.accessToken);nonce=d.nonce;try{console.log("[CursorRemain] main hot auth applied:",d.email||"")}catch(_){};fetch(B+"/hot-auth/ack?nonce="+encodeURIComponent(d.nonce)+"&source=main").catch(()=>{})}catch(err){try{console.log("[CursorRemain] main hot auth failed:",String(err))}catch(_){}}};const tick=()=>{if(busy)return;busy=true;fetch(B+"/hot-auth?t="+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(d)apply(d)}).catch(()=>{}).finally(()=>{busy=false})};setInterval(tick,150);tick()}).call(this)}catch(_){}
 /*__CRA_MAIN_HOT_AUTH_END__*/
 """#
 
@@ -57,8 +59,8 @@ try{(function(){if(globalThis.__CRA_MAIN_HOT_AUTH__)return;globalThis.__CRA_MAIN
         guard let url = mainScriptURL(for: install),
               let text = try? String(contentsOf: url, encoding: .utf8)
         else { return .none }
-        if text.contains(mainMarkV3) { return .full }
-        if text.contains(mainMarkV2) || text.contains("__CRA_MAIN_HOT_AUTH__v") { return .basic }
+        if text.contains(mainMarkV4) { return .full }
+        if text.contains(mainMarkV3) || text.contains(mainMarkV2) || text.contains("__CRA_MAIN_HOT_AUTH__v") { return .basic }
         return .none
     }
 
@@ -66,7 +68,7 @@ try{(function(){if(globalThis.__CRA_MAIN_HOT_AUTH__)return;globalThis.__CRA_MAIN
         mode(for: install) != .none
     }
 
-    /// 把 main.js 的旧补丁块升级/替换为 v3（支持全量 keys）。已打 v3 时直接返回成功。
+    /// 把 main.js 的旧补丁块升级/替换为 v4（明文 token + 完整 keys）。已打 v4 时直接返回成功。
     /// 修改前备份原文件到配置目录，写入后用 `node --check` 校验，失败自动还原。
     public static func ensureFullPatch(
         for install: CursorInstall,
@@ -79,10 +81,10 @@ try{(function(){if(globalThis.__CRA_MAIN_HOT_AUTH__)return;globalThis.__CRA_MAIN
         guard let original = try? String(contentsOf: url, encoding: .utf8), !original.isEmpty else {
             return InstallResult(ok: false, changed: false, message: "无法读取 Gork Build 主程序脚本。")
         }
-        if original.contains(mainMarkV3) {
-            return InstallResult(ok: true, changed: false, message: "热切补丁已是 v3")
+        if original.contains(mainMarkV4) {
+            return InstallResult(ok: true, changed: false, message: "热切补丁已是 v4")
         }
-        let block = mainInjectV3.trimmingCharacters(in: .whitespacesAndNewlines)
+        let block = mainInjectV4.trimmingCharacters(in: .whitespacesAndNewlines)
         var updated: String?
         if let regex = try? NSRegularExpression(pattern: #"/\*__CRA_MAIN_HOT_AUTH__v\d+\*/[\s\S]*?/\*__CRA_MAIN_HOT_AUTH_END__\*/"#),
            let match = regex.firstMatch(in: original, range: NSRange(original.startIndex..., in: original)),
@@ -115,7 +117,7 @@ try{(function(){if(globalThis.__CRA_MAIN_HOT_AUTH__)return;globalThis.__CRA_MAIN
                 return InstallResult(ok: false, changed: false, message: "热切补丁语法校验失败，已还原 Gork Build 主程序脚本。", backupPath: backupPath)
             }
         }
-        return InstallResult(ok: true, changed: true, message: "已升级热切补丁到 v3（完整登录态热切）", backupPath: backupPath)
+        return InstallResult(ok: true, changed: true, message: "已升级热切补丁到 v4（明文 token + 完整登录态热切）", backupPath: backupPath)
     }
 
     static func backupScript(_ url: URL, directory: URL? = nil) throws -> String {
