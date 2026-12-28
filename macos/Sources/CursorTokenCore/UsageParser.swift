@@ -100,10 +100,12 @@ public struct DoubaoQuotaResult {
 
 public struct DoubaoBalanceResult {
     public var points: Double?
+    public var quotaDetails: [DoubaoQuotaDetail]
     public var error: String?
     public var authError: Bool
-    public init(points: Double? = nil, error: String? = nil, authError: Bool = false) {
+    public init(points: Double? = nil, quotaDetails: [DoubaoQuotaDetail] = [], error: String? = nil, authError: Bool = false) {
         self.points = points
+        self.quotaDetails = quotaDetails
         self.error = error
         self.authError = authError
     }
@@ -428,7 +430,12 @@ public enum UsageParser {
     public static func parseDoubaoBalance(_ payload: JSONValue) -> DoubaoBalanceResult {
         let result = RustCore.call("parse_doubao_balance", ["payload": payload.raw]) as? [String: Any] ?? [:]
         if (result["ok"] as? Bool) == true, let n = result["points"] as? NSNumber {
-            return DoubaoBalanceResult(points: n.doubleValue, error: nil, authError: false)
+            let rawDetails = result["quota_details"] as? [Any] ?? []
+            let details = rawDetails.compactMap { item -> DoubaoQuotaDetail? in
+                guard let dict = item as? [String: Any] else { return nil }
+                return DoubaoQuotaDetail(dict: dict)
+            }
+            return DoubaoBalanceResult(points: n.doubleValue, quotaDetails: DoubaoQuotaDetail.clean(details), error: nil, authError: false)
         }
         return DoubaoBalanceResult(
             points: nil,

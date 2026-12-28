@@ -47,8 +47,8 @@ public struct DoubaoClient: Sendable {
         )
     }
 
-    /// 拉取豆包「可用额度」的真实剩余积分（不是按百分比估算）。
-    public func fetchAvailablePoints(cookie rawCookie: String, timeout: TimeInterval? = nil) async throws -> Double {
+    /// 拉取豆包「可用额度」的真实剩余积分与未到期积分来源（不是按百分比估算）。
+    public func fetchAvailablePoints(cookie rawCookie: String, timeout: TimeInterval? = nil) async throws -> DoubaoBalanceResult {
         let cookie = DoubaoCredentials.normalize(rawCookie)
         if cookie.isEmpty { throw CursorAPIError("未配置豆包 Cookie", statusCode: 401) }
         let payload = try await requestJSON(
@@ -59,7 +59,7 @@ public struct DoubaoClient: Sendable {
             timeout: timeout ?? self.timeout
         )
         let result = UsageParser.parseDoubaoBalance(payload)
-        if let points = result.points { return points }
+        if result.points != nil { return result }
         throw CursorAPIError(result.error ?? "查询可用积分失败", statusCode: result.authError ? 401 : nil)
     }
 

@@ -982,12 +982,34 @@ fn doubao_balance_parses_real_remaining_points() {
         "data": {
             "total_remaining_amount": "6,127",
             "summaries": [{"category": 3, "title": "赠送", "remaining_amount": "6,127"}],
-            "groups": []
+            "groups": [{
+                "category": 3,
+                "title": "活动赠送额度",
+                "items": [{
+                    "display_name": "双十一活动赠送积分",
+                    "total_amount": "1,000",
+                    "used_amount": "100",
+                    "used_percent": "10",
+                    "end_time": 1795347718376_i64,
+                    "time_type": 2
+                }]
+            }]
         }
     });
     let got = cursor_core::doubao::parse_doubao_balance(&payload);
     assert_eq!(got["ok"].as_bool(), Some(true), "{got}");
     assert_eq!(got["points"].as_f64(), Some(6127.0), "{got}");
+    let rows = got["quota_details"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{got}");
+    assert_eq!(rows[0]["name"].as_str(), Some("双十一活动赠送积分"), "{got}");
+    assert_eq!(rows[0]["group"].as_str(), Some("活动赠送额度"), "{got}");
+    assert_eq!(rows[0]["category"].as_i64(), Some(3), "{got}");
+    assert_eq!(rows[0]["total"].as_f64(), Some(1000.0), "{got}");
+    assert_eq!(rows[0]["used"].as_f64(), Some(100.0), "{got}");
+    assert_eq!(rows[0]["remaining"].as_f64(), Some(900.0), "{got}");
+    assert_eq!(rows[0]["used_percent"].as_f64(), Some(10.0), "{got}");
+    assert_eq!(rows[0]["end_time"].as_i64(), Some(1795347718376), "{got}");
+    assert_eq!(rows[0]["time_type"].as_i64(), Some(2), "{got}");
 
     let summary_only = serde_json::json!({
         "code": 0,
@@ -999,6 +1021,7 @@ fn doubao_balance_parses_real_remaining_points() {
     let got = cursor_core::doubao::parse_doubao_balance(&summary_only);
     assert_eq!(got["ok"].as_bool(), Some(true), "{got}");
     assert_eq!(got["points"].as_f64(), Some(1500.5), "{got}");
+    assert!(got["quota_details"].as_array().unwrap().is_empty(), "{got}");
 
     let null_data = serde_json::json!({"code": 0, "data": null});
     let got = cursor_core::doubao::parse_doubao_balance(&null_data);
@@ -1016,7 +1039,13 @@ fn doubao_accounts_snapshot_merge_keeps_available_points() {
     let local = serde_json::json!({
         "doubao_accounts": [{
             "id": "doubao_1", "label": "蜗牛", "last_remaining": 91,
-            "available_points": 6127, "usage_updated_at": "2026-12-28T01:00:00.000Z",
+            "available_points": 6127,
+            "quota_details": [{
+                "category": 3, "group": "活动赠送额度", "name": "活动赠送",
+                "total": 1000, "used": 100, "remaining": 900, "used_percent": 10,
+                "end_time": 1795347718376_i64, "time_type": 2
+            }],
+            "usage_updated_at": "2026-12-28T01:00:00.000Z",
             "last_error": "", "has_token": true
         }]
     });
@@ -1030,4 +1059,7 @@ fn doubao_accounts_snapshot_merge_keeps_available_points() {
     let merged = cursor_core::sync::merge_snapshots(&local, &remote);
     let rows = merged["doubao_accounts"].as_array().unwrap();
     assert_eq!(rows[0]["available_points"].as_f64(), Some(6127.0), "{merged}");
+    let details = rows[0]["quota_details"].as_array().unwrap();
+    assert_eq!(details.len(), 1, "{merged}");
+    assert_eq!(details[0]["name"].as_str(), Some("活动赠送"), "{merged}");
 }

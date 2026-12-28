@@ -34,6 +34,8 @@ public sealed class Account
     public double? LastRemaining { get; set; }
     /// <summary>Doubao real remaining points from quota_balance/detail (total_remaining_amount).</summary>
     public double? AvailablePoints { get; set; }
+    /// <summary>Doubao unexpired quota grants from quota_balance/detail (groups[].items[]).</summary>
+    public List<DoubaoQuotaDetail> QuotaDetails { get; set; } = [];
     public string LastError { get; set; } = "";
     public string UpdatedAt { get; set; } = "";
     public string UsageUpdatedAt { get; set; } = "";
@@ -488,18 +490,20 @@ public sealed class AppConfig
         return skip;
     }
 
-    public void ApplySnapshot(string accountId, string? membershipType = null, double? remaining = null, string? error = null, string? updatedAt = null, string? billingCycleStart = null, string? billingCycleEnd = null, bool? authFailed = null, double? availablePoints = null)
+    public void ApplySnapshot(string accountId, string? membershipType = null, double? remaining = null, string? error = null, string? updatedAt = null, string? billingCycleStart = null, string? billingCycleEnd = null, bool? authFailed = null, double? availablePoints = null, List<DoubaoQuotaDetail>? quotaDetails = null)
     {
         var acc = Accounts.FirstOrDefault(a => a.Id == accountId);
         if (acc is null) return;
         var prevRemaining = acc.LastRemaining;
         var prevPoints = acc.AvailablePoints;
+        var prevQuotaDetails = DoubaoQuotaDetail.Signature(acc.QuotaDetails);
         var prevError = acc.LastError ?? "";
         var prevStart = acc.BillingCycleStart ?? "";
         var prevEnd = acc.BillingCycleEnd ?? "";
         if (membershipType is not null) acc.MembershipType = membershipType.Trim();
         if (remaining is not null) acc.LastRemaining = Numbers.Round2(remaining.Value);
         if (availablePoints is not null) acc.AvailablePoints = Numbers.Round2(availablePoints.Value);
+        if (quotaDetails is not null) acc.QuotaDetails = DoubaoQuotaDetail.Clean(quotaDetails);
         if (error is not null) acc.LastError = error;
         else if (remaining is not null) acc.LastError = "";
         if (authFailed is not null)
@@ -510,16 +514,19 @@ public sealed class AppConfig
             {
                 acc.LastRemaining = null;
                 acc.AvailablePoints = null;
+                acc.QuotaDetails = [];
             }
         }
         else if (remaining is not null) acc.AuthFailed = false;
         if (updatedAt is not null) acc.UpdatedAt = updatedAt;
         if (billingCycleStart is not null) acc.BillingCycleStart = billingCycleStart.Trim();
         if (billingCycleEnd is not null) acc.BillingCycleEnd = billingCycleEnd.Trim();
-        var usageTouched = remaining is not null || availablePoints is not null || error is not null || billingCycleStart is not null || billingCycleEnd is not null;
+        var quotaDetailsChanged = DoubaoQuotaDetail.Signature(acc.QuotaDetails) != prevQuotaDetails;
+        var usageTouched = remaining is not null || availablePoints is not null || quotaDetails is not null || error is not null || billingCycleStart is not null || billingCycleEnd is not null;
         if (usageTouched && (
             acc.LastRemaining != prevRemaining
             || acc.AvailablePoints != prevPoints
+            || quotaDetailsChanged
             || (acc.LastError ?? "") != prevError
             || (acc.BillingCycleStart ?? "") != prevStart
             || (acc.BillingCycleEnd ?? "") != prevEnd
@@ -1069,6 +1076,8 @@ public static class ConfigStore
             acc.LastRemaining = Numbers.Round2(lr.GetDouble());
         if (raw.TryGetProperty("available_points", out var ap) && ap.ValueKind is JsonValueKind.Number)
             acc.AvailablePoints = Numbers.Round2(ap.GetDouble());
+        if (raw.TryGetProperty("quota_details", out var qd))
+            acc.QuotaDetails = DoubaoQuotaDetail.FromJson(qd);
         acc.AlertNotifiedLevels = ParseIntList(raw.TryGetProperty("alert_notified_levels", out var an) ? an : default);
         acc.AuthErrorNotified = Bool(raw, "auth_error_notified", false);
         acc.ExhaustionNotified = Bool(raw, "exhaustion_notified", false);
@@ -1126,6 +1135,8 @@ public static class ConfigStore
             acc.LastRemaining = Numbers.Round2(lr.GetDouble());
         if (raw.TryGetProperty("available_points", out var ap) && ap.ValueKind is JsonValueKind.Number)
             acc.AvailablePoints = Numbers.Round2(ap.GetDouble());
+        if (raw.TryGetProperty("quota_details", out var qd))
+            acc.QuotaDetails = DoubaoQuotaDetail.FromJson(qd);
         acc.AlertNotifiedLevels = ParseIntList(raw.TryGetProperty("alert_notified_levels", out var an) ? an : default);
         acc.AuthErrorNotified = Bool(raw, "auth_error_notified", false);
         acc.ExhaustionNotified = Bool(raw, "exhaustion_notified", false);
@@ -1190,6 +1201,7 @@ public static class ConfigStore
             ["temp_valid_hours"] = a.TempValidHours,
             ["last_remaining"] = a.LastRemaining,
             ["available_points"] = a.AvailablePoints,
+            ["quota_details"] = a.QuotaDetails.Select(item => item.ToDict()).ToList(),
             ["last_error"] = a.LastError,
             ["updated_at"] = a.UpdatedAt,
             ["usage_updated_at"] = a.UsageUpdatedAt,

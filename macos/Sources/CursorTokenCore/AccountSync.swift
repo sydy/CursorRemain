@@ -637,6 +637,7 @@ public enum AccountSync {
                 membershipType: acc.membershipType,
                 lastRemaining: acc.lastRemaining,
                 availablePoints: acc.availablePoints,
+                quotaDetails: acc.quotaDetails,
                 usageUpdatedAt: acc.usageUpdatedAt,
                 lastError: acc.lastError,
                 hasToken: !acc.token.trimmingCharacters(in: .whitespaces).isEmpty
@@ -674,6 +675,7 @@ public enum AccountSync {
                 membershipType: acc.membershipType,
                 lastRemaining: acc.lastRemaining,
                 availablePoints: acc.availablePoints,
+                quotaDetails: acc.quotaDetails,
                 usageUpdatedAt: acc.usageUpdatedAt,
                 lastError: acc.lastError,
                 hasToken: !acc.token.trimmingCharacters(in: .whitespaces).isEmpty
@@ -696,7 +698,7 @@ public enum AccountSync {
     public static func doubaoAccountsIdentity(_ rows: [SyncDoubaoAccount]?) -> String {
         guard let rows, !rows.isEmpty else { return "" }
         return rows.sorted { $0.id < $1.id }.map { row in
-            "\(row.id)\n\(row.label)\n\(row.membershipType)\n\(row.lastRemaining ?? -1)\n\(row.availablePoints ?? -1)\n\(row.usageUpdatedAt)\n\(row.lastError)\n\(row.hasToken)"
+            "\(row.id)\n\(row.label)\n\(row.membershipType)\n\(row.lastRemaining ?? -1)\n\(row.availablePoints ?? -1)\n\(DoubaoQuotaDetail.signature(row.quotaDetails))\n\(row.usageUpdatedAt)\n\(row.lastError)\n\(row.hasToken)"
         }.joined(separator: "|")
     }
 
@@ -773,6 +775,7 @@ public enum AccountSync {
                     "membership_type": row.membershipType,
                     "last_remaining": row.lastRemaining as Any,
                     "available_points": row.availablePoints.map { $0 as Any } ?? NSNull(),
+                    "quota_details": row.quotaDetails.map(\.dict),
                     "usage_updated_at": row.usageUpdatedAt,
                     "last_error": row.lastError,
                     "has_token": row.hasToken,
@@ -871,36 +874,51 @@ public enum AccountSync {
         let usageChanged = writeUsageFiles ? applyUsageToFiles(snap.usage, keepIds: ids, directory: directory) : false
         let doubaoIds = Set(cfg.accounts.filter(\.isDoubao).map(\.id))
         let doubaoChanged = writeUsageFiles ? DoubaoUsageStore.applyToFiles(snap.doubaoUsage, knownIds: doubaoIds, directory: directory) : false
-        applyDoubaoAccounts(snap.doubaoAccounts, to: &cfg)
+        let doubaoMetaChanged = applyDoubaoAccounts(snap.doubaoAccounts, to: &cfg)
         cfg.syncLegacyFields()
         let after = cfg.accounts.map { "\($0.id)\n\($0.token)\n\($0.label)\n\($0.labelUpdatedAt)\n\($0.email)\n\($0.password)\n\($0.membershipType)\n\($0.accountKind)\n\($0.tempStartAt)\n\($0.tempValidDays)\n\($0.tempValidHours)\n\($0.actualCny)\n\($0.channel)\n\($0.syncUpdatedAt)\n\($0.lastRemaining ?? -1)\n\($0.usageUpdatedAt)\n\($0.billingCycleStart)\n\($0.billingCycleEnd)" }.joined(separator: "|")
-        return before != after || beforeSettings != settingsIdentity(snapshotSettings(cfg)) || usageChanged || doubaoChanged
+        return before != after || beforeSettings != settingsIdentity(snapshotSettings(cfg)) || usageChanged || doubaoChanged || doubaoMetaChanged
     }
 
     /// 把云端合并后的豆包额度元数据写回本机账号（只更新比本机更新的额度快照；Cookie 永远只留在本机）。
-    static func applyDoubaoAccounts(_ rows: [SyncDoubaoAccount]?, to cfg: inout AppConfig) {
-        guard let rows, !rows.isEmpty else { return }
+    @discardableResult
+    static func applyDoubaoAccounts(_ rows: [SyncDoubaoAccount]?, to cfg: inout AppConfig) -> Bool {
+        guard let rows, !rows.isEmpty else { return false }
+        var changed = false
         let byId = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
         for idx in cfg.accounts.indices where cfg.accounts[idx].isDoubao {
             let id = cfg.accounts[idx].id
             guard let row = byId[id] else { continue }
-            if !row.membershipType.isEmpty {
+            if !row.membershipType.isEmpty, cfg.accounts[idx].membershipType != row.membershipType {
                 cfg.accounts[idx].membershipType = row.membershipType
+                changed = true
             }
             if cfg.accounts[idx].label.trimmingCharacters(in: .whitespaces).isEmpty, !row.label.isEmpty {
                 cfg.accounts[idx].label = row.label
+                changed = true
             }
-            let localAt = cfg.accounts[idx].usageUpdatedAt
+            var localAt = cfg.accounts[idx].usageUpdatedAt
             let remoteAt = row.usageUpdatedAt
             if remoteAt > localAt || (remoteAt == localAt && cfg.accounts[idx].lastRemaining == nil && row.lastRemaining != nil) {
                 cfg.accounts[idx].lastRemaining = row.lastRemaining
                 cfg.accounts[idx].availablePoints = row.availablePoints
+                cfg.accounts[idx].quotaDetails = DoubaoQuotaDetail.clean(row.quotaDetails)
                 cfg.accounts[idx].usageUpdatedAt = remoteAt
                 cfg.accounts[idx].lastError = row.lastError
-            } else if remoteAt == localAt, cfg.accounts[idx].availablePoints == nil, row.availablePoints != nil {
-                cfg.accounts[idx].availablePoints = row.availablePoints
+                localAt = remoteAt
+                changed = true
+            } else {
+                if remoteAt == localAt, cfg.accounts[idx].availablePoints == nil, row.availablePoints != nil {
+                    cfg.accounts[idx].availablePoints = row.availablePoints
+                    changed = true
+                }
+                if remoteAt == localAt, cfg.accounts[idx].quotaDetails.isEmpty, !row.quotaDetails.isEmpty {
+                    cfg.accounts[idx].quotaDetails = DoubaoQuotaDetail.clean(row.quotaDetails)
+                    changed = true
+                }
             }
         }
+        return changed
     }
 
     /// Fold a finished sync back onto the config the user has open.
@@ -1111,7 +1129,16 @@ public enum AccountSync {
                 let remaining = row.lastRemaining.map(canonicalNumber) ?? "null"
                 let points = row.availablePoints.map(canonicalNumber) ?? "null"
                 let tokenFlag = row.hasToken ? "true" : "false"
-                return "{\"available_points\":\(points),\"has_token\":\(tokenFlag),\"id\":\(q(row.id)),\"label\":\(q(row.label)),\"last_error\":\(q(row.lastError)),\"last_remaining\":\(remaining),\"membership_type\":\(q(row.membershipType)),\"usage_updated_at\":\(q(row.usageUpdatedAt))}"
+                let details = DoubaoQuotaDetail.clean(row.quotaDetails)
+                var detailsJson = ""
+                if !details.isEmpty {
+                    let packedDetails = details.map { d -> String in
+                        let end = d.endTime.map(String.init) ?? "null"
+                        return "{\"category\":\(d.category),\"end_time\":\(end),\"group\":\(q(d.group)),\"name\":\(q(d.name)),\"remaining\":\(d.remaining.map(canonicalNumber) ?? "null"),\"time_type\":\(d.timeType),\"total\":\(d.total.map(canonicalNumber) ?? "null"),\"used\":\(d.used.map(canonicalNumber) ?? "null"),\"used_percent\":\(d.usedPercent.map(canonicalNumber) ?? "null")}"
+                    }.joined(separator: ",")
+                    detailsJson = ",\"quota_details\":[\(packedDetails)]"
+                }
+                return "{\"available_points\":\(points),\"has_token\":\(tokenFlag),\"id\":\(q(row.id)),\"label\":\(q(row.label)),\"last_error\":\(q(row.lastError)),\"last_remaining\":\(remaining),\"membership_type\":\(q(row.membershipType))\(detailsJson),\"usage_updated_at\":\(q(row.usageUpdatedAt))}"
             }.joined(separator: ",")
             doubaoAccounts = ",\"doubao_accounts\":[\(packed)]"
         }
@@ -1437,6 +1464,7 @@ public enum AccountSync {
                     membershipType: str(row["membership_type"]).trimmingCharacters(in: .whitespaces),
                     lastRemaining: num(row["last_remaining"]),
                     availablePoints: num(row["available_points"]),
+                    quotaDetails: ConfigStore.parseQuotaDetails(row["quota_details"]),
                     usageUpdatedAt: str(row["usage_updated_at"]).trimmingCharacters(in: .whitespaces),
                     lastError: str(row["last_error"]),
                     hasToken: (row["has_token"] as? Bool) ?? (row["has_token"] as? NSNumber)?.boolValue ?? false

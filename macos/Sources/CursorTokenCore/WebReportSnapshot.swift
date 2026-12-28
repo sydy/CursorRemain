@@ -46,6 +46,7 @@ public enum WebReportSnapshot {
                 "membership_type": acc.membershipType,
                 "last_remaining": acc.lastRemaining.map { $0 as Any } ?? NSNull(),
                 "available_points": acc.availablePoints.map { $0 as Any } ?? NSNull(),
+                "quota_details": acc.quotaDetails.map(\.dict),
                 "usage_updated_at": acc.usageUpdatedAt,
                 "last_error": acc.lastError,
                 "has_token": !acc.token.trimmingCharacters(in: .whitespaces).isEmpty,

@@ -58,6 +58,7 @@ DOUBAO_QUOTA_FIELDS = (
     "membership_type",
     "last_remaining",
     "available_points",
+    "quota_details",
     "usage_updated_at",
     "last_error",
 )
@@ -134,6 +135,80 @@ def clean_doubao_usage(rows):
     return out
 
 
+def clean_quota_details(raw) -> list[dict]:
+    """清洗豆包积分来源明细，只下发网页列表需要的字段。"""
+    if not isinstance(raw, list):
+        return []
+
+    def num(item, key):
+        value = item.get(key)
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            return round(float(value), 2) if math.isfinite(float(value)) and value >= 0 else None
+        if isinstance(value, str):
+            try:
+                parsed = float(value.replace(",", "").replace("，", "").strip())
+            except ValueError:
+                return None
+            return round(parsed, 2) if math.isfinite(parsed) and parsed >= 0 else None
+        return None
+
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()[:120]
+        if not name:
+            continue
+        group = str(item.get("group") or "").strip()[:60]
+        total = num(item, "total")
+        used = num(item, "used")
+        remaining = num(item, "remaining")
+        if remaining is None and total is not None and used is not None:
+            remaining = round(max(0.0, total - used), 2)
+        percent = num(item, "used_percent")
+        if percent is not None:
+            percent = round(max(0.0, min(100.0, percent)), 1)
+        elif total is not None and total > 0 and used is not None:
+            percent = round(max(0.0, min(100.0, used / total * 100.0)), 1)
+        end_time = item.get("end_time")
+        if isinstance(end_time, bool):
+            end_time = None
+        elif isinstance(end_time, (int, float)):
+            end_time = int(end_time) if end_time > 0 else None
+        elif isinstance(end_time, str):
+            try:
+                parsed_end = int(end_time.strip())
+                end_time = parsed_end if parsed_end > 0 else None
+            except ValueError:
+                end_time = None
+        else:
+            end_time = None
+        try:
+            category = max(0, min(99, int(item.get("category") or 0)))
+        except (TypeError, ValueError):
+            category = 0
+        try:
+            time_type = max(0, min(99, int(item.get("time_type") or 0)))
+        except (TypeError, ValueError):
+            time_type = 0
+        out.append({
+            "category": category,
+            "group": group,
+            "name": name,
+            "total": total,
+            "used": used,
+            "remaining": remaining,
+            "used_percent": percent,
+            "end_time": end_time,
+            "time_type": time_type,
+        })
+        if len(out) >= 200:
+            break
+    return out
+
+
 def clean_doubao_accounts(rows) -> list[dict]:
     out = []
     if not isinstance(rows, list):
@@ -145,6 +220,7 @@ def clean_doubao_accounts(rows) -> list[dict]:
         acc["has_token"] = bool(str(raw.get("token") or "").strip()) or raw.get("has_token") is True or raw.get("has_token") == 1
         if isinstance(acc.get("last_error"), str):
             acc["last_error"] = acc["last_error"][:240]
+        acc["quota_details"] = clean_quota_details(raw.get("quota_details"))
         out.append(acc)
     return out
 

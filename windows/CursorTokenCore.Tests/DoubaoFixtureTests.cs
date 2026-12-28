@@ -215,6 +215,31 @@ public class DoubaoFixtureTests
     }
 
     [Fact]
+    public void DoubaoQuotaDetailsSurviveSnapshotRoundTrip()
+    {
+        var cfg = new AppConfig();
+        var (acc, _) = cfg.UpsertDoubaoAccount("sessionid=abc; uid_tt=87654321", membershipType: "高级", remaining: 90);
+        acc.AvailablePoints = 6119;
+        acc.UsageUpdatedAt = "2026-12-28T08:00:00.000Z";
+        acc.QuotaDetails = DoubaoQuotaDetail.FromJson(JsonBag.Parse(
+            "[{\"category\":3,\"group\":\"活动赠送额度\",\"name\":\"活动赠送\",\"total\":1000,\"used\":100,\"remaining\":900,\"used_percent\":10,\"end_time\":1795347718376,\"time_type\":2}]").RawElement);
+        Assert.Single(acc.QuotaDetails);
+
+        var snap = AccountSync.SnapshotFromConfig(cfg);
+        Assert.Single(snap.DoubaoAccounts![0].QuotaDetails);
+        var canonical = AccountSync.CanonicalJson(snap);
+        Assert.Contains("\"quota_details\":[", canonical);
+        var parsed = AccountSync.ParseSnapshot(JsonBag.Parse(canonical).RawElement);
+        var row = Assert.Single(parsed.DoubaoAccounts!);
+        var detail = Assert.Single(row.QuotaDetails);
+        Assert.Equal("活动赠送额度", detail.Group);
+        Assert.Equal("活动赠送", detail.Name);
+        Assert.Equal(900, detail.Remaining);
+        Assert.Equal(1795347718376, detail.EndTime);
+        Assert.Equal(2, detail.TimeType);
+    }
+
+    [Fact]
     public void UsageTimelineCases()
     {
         foreach (var cse in Load("doubao_usage_cases.json").EnumerateArray())

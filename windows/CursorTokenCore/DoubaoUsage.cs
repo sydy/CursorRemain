@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -100,9 +101,145 @@ public sealed class SyncDoubaoAccount
     public string MembershipType { get; set; } = "";
     public double? LastRemaining { get; set; }
     public double? AvailablePoints { get; set; }
+    public List<DoubaoQuotaDetail> QuotaDetails { get; set; } = [];
     public string UsageUpdatedAt { get; set; } = "";
     public string LastError { get; set; } = "";
     public bool HasToken { get; set; }
+}
+
+/// <summary>豆包「可用额度」页里一笔未到期的积分来源（如活动赠送、会员额度）。</summary>
+public sealed class DoubaoQuotaDetail
+{
+    public int Category { get; set; }
+    public string Group { get; set; } = "";
+    public string Name { get; set; } = "";
+    public double? Total { get; set; }
+    public double? Used { get; set; }
+    public double? Remaining { get; set; }
+    public double? UsedPercent { get; set; }
+    public long? EndTime { get; set; }
+    public int TimeType { get; set; }
+
+    public static List<DoubaoQuotaDetail> Clean(IEnumerable<DoubaoQuotaDetail>? rows)
+    {
+        var list = new List<DoubaoQuotaDetail>();
+        if (rows is null) return list;
+        static double? Amount(double? value) => value is { } d && double.IsFinite(d) && d >= 0 ? Numbers.Round2(d) : null;
+        foreach (var row in rows)
+        {
+            if (row is null) continue;
+            var name = (row.Name ?? "").Trim();
+            if (name.Length == 0) continue;
+            if (name.Length > 120) name = name[..120];
+            var group = (row.Group ?? "").Trim();
+            if (group.Length > 60) group = group[..60];
+            var total = Amount(row.Total);
+            var used = Amount(row.Used);
+            var remaining = Amount(row.Remaining) ?? (total is not null && used is not null ? Numbers.Round2(Math.Max(0, total.Value - used.Value)) : null);
+            var pct = row.UsedPercent is { } p && double.IsFinite(p)
+                ? Math.Round(Math.Clamp(p, 0, 100), 1, MidpointRounding.AwayFromZero)
+                : (total is > 0 && used is not null
+                    ? Math.Round(Math.Clamp(used.Value / total.Value * 100, 0, 100), 1, MidpointRounding.AwayFromZero)
+                    : (double?)null);
+            list.Add(new DoubaoQuotaDetail
+            {
+                Category = Math.Clamp(row.Category, 0, 99),
+                Group = group,
+                Name = name,
+                Total = total,
+                Used = used,
+                Remaining = remaining,
+                UsedPercent = pct,
+                EndTime = row.EndTime is > 0 ? row.EndTime : null,
+                TimeType = Math.Clamp(row.TimeType, 0, 99),
+            });
+            if (list.Count >= 200) break;
+        }
+        return list;
+    }
+
+    public static List<DoubaoQuotaDetail> FromJson(JsonElement raw)
+    {
+        var rows = new List<DoubaoQuotaDetail>();
+        if (raw.ValueKind != JsonValueKind.Array) return rows;
+        foreach (var item in raw.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var row = new DoubaoQuotaDetail
+            {
+                Category = (int)(Long(item, "category") ?? 0),
+                Group = Str(item, "group").Trim(),
+                Name = Str(item, "name").Trim(),
+                Total = Num(item, "total"),
+                Used = Num(item, "used"),
+                Remaining = Num(item, "remaining"),
+                UsedPercent = Num(item, "used_percent"),
+                EndTime = Long(item, "end_time"),
+                TimeType = (int)(Long(item, "time_type") ?? 0),
+            };
+            if (row.Name.Length > 0) rows.Add(row);
+        }
+        return Clean(rows);
+    }
+
+    public Dictionary<string, object?> ToDict() => new()
+    {
+        ["category"] = Category,
+        ["group"] = Group,
+        ["name"] = Name,
+        ["total"] = Total,
+        ["used"] = Used,
+        ["remaining"] = Remaining,
+        ["used_percent"] = UsedPercent,
+        ["end_time"] = EndTime,
+        ["time_type"] = TimeType,
+    };
+
+    public static string Signature(IEnumerable<DoubaoQuotaDetail>? rows)
+    {
+        if (rows is null) return "";
+        static string N(double? value) => value is { } d ? d.ToString("0.##", CultureInfo.InvariantCulture) : "-";
+        return string.Join(";", rows.Select(row =>
+            $"{row.Category}|{row.Group}|{row.Name}|{N(row.Total)}|{N(row.Used)}|{N(row.Remaining)}|{N(row.UsedPercent)}|{row.EndTime?.ToString(CultureInfo.InvariantCulture) ?? "-"}|{row.TimeType}"));
+    }
+
+    static string Str(JsonElement raw, string key)
+    {
+        if (!raw.TryGetProperty(key, out var v)) return "";
+        return v.ValueKind switch
+        {
+            JsonValueKind.String => v.GetString() ?? "",
+            JsonValueKind.Number => v.ToString(),
+            _ => "",
+        };
+    }
+
+    static long? Long(JsonElement raw, string key)
+    {
+        if (!raw.TryGetProperty(key, out var v)) return null;
+        if (v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n)) return n > 0 ? n : null;
+        if (v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d)) return d > 0 ? (long)Math.Round(d) : null;
+        if (v.ValueKind == JsonValueKind.String && long.TryParse(v.GetString(), out var parsed)) return parsed > 0 ? parsed : null;
+        return null;
+    }
+
+    static double? Num(JsonElement raw, string key)
+    {
+        if (!raw.TryGetProperty(key, out var v)) return null;
+        if (v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var n)) return double.IsFinite(n) ? n : null;
+        if (v.ValueKind == JsonValueKind.String)
+        {
+            var cleaned = (v.GetString() ?? "").Replace(",", "").Replace("，", "").Trim();
+            if (double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && double.IsFinite(parsed)) return parsed;
+        }
+        return null;
+    }
+}
+
+public sealed class DoubaoBalance
+{
+    public double Points { get; set; }
+    public List<DoubaoQuotaDetail> QuotaDetails { get; set; } = [];
 }
 
 public sealed class DoubaoUsageSyncResult

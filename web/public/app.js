@@ -240,6 +240,9 @@
     doubaoFilterBox: $("#doubao-filter-box"),
     doubaoFilterBadge: $("#doubao-filter-badge"),
     doubaoKpi: $("#doubao-kpi"),
+    doubaoQuotaDetails: $("#doubao-quota-details"),
+    doubaoQuotaDetailsBody: $("#doubao-quota-details-body"),
+    doubaoQuotaDetailsSummary: $("#doubao-quota-details-summary"),
     doubaoMeta: $("#doubao-meta-line"),
     doubaoEstimateNote: $("#doubao-estimate-note"),
     doubaoTrendSummary: $("#doubao-trend-summary"),
@@ -2308,12 +2311,27 @@
   function renderKpiCells(container, cells) {
     if (!container) return;
     container.innerHTML = cells
-      .map(([label, value, sub, title]) => (
-        `<div class="kpi"${title ? ` title="${escapeHtml(title)}"` : ""}><div class="kpi-label">${escapeHtml(label)}</div>` +
-        `<div class="kpi-value">${escapeHtml(value)}</div>` +
-        (sub ? `<div class="kpi-sub">${escapeHtml(sub)}</div>` : "") +
-        "</div>"
-      ))
+      .map(([label, value, sub, title, action]) => {
+        const interactive = Boolean(action && typeof action === "object");
+        const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+        if (!interactive) {
+          return (
+            `<div class="kpi"${titleAttr}><div class="kpi-label">${escapeHtml(label)}</div>` +
+            `<div class="kpi-value">${escapeHtml(value)}</div>` +
+            (sub ? `<div class="kpi-sub">${escapeHtml(sub)}</div>` : "") +
+            "</div>"
+          );
+        }
+        const hint = action.hint || "查看明细";
+        return (
+          `<button type="button" class="kpi kpi-link" data-kpi-target="${escapeHtml(action.target || "")}" ` +
+          `aria-label="${escapeHtml(`${label} ${value}，${hint}`)}"${titleAttr}>` +
+          `<div class="kpi-label"><span>${escapeHtml(label)}</span><span class="kpi-link-hint">${escapeHtml(hint)} ›</span></div>` +
+          `<div class="kpi-value">${escapeHtml(value)}</div>` +
+          (sub ? `<div class="kpi-sub">${escapeHtml(sub)}</div>` : "") +
+          "</button>"
+        );
+      })
       .join("");
   }
 
@@ -3560,21 +3578,23 @@
     return `≈ Token 为按模型额度消耗倍率反推的参考估算，不是真实 Token 用量：1x 基准 = ${baseRate} Token/积分（对应 ${coeff} AFP/万 Token），各模型按菜单倍率折算（如 DeepSeek V4.1 Flash 0.01x ≈ 400,000 Token/积分、Kimi K3.1 Pro 高速 1.44x ≈ 2,778 Token/积分）；仅对话计入，取优惠前原价积分（含免费/折扣抵扣），图片、视频及未匹配倍率的模型不计入。`;
   }
 
-  /* 豆包剩余积分：直接展示桌面端从豆包「可用额度」同步的真实可用积分（available_points），不做估算 */
-  function doubaoRemainingSummary() {
+  /* 豆包额度账号范围：筛选了单个账号就只看它；全部账号时优先跟使用明细里的账号对齐 */
+  function doubaoQuotaScopeAccounts() {
     const quotaAccounts = state.snap && Array.isArray(state.snap.doubao_accounts)
       ? state.snap.doubao_accounts.filter((acc) => acc && acc.id)
       : [];
     const selected = state.doubaoFilters && state.doubaoFilters.account;
-    let scope = quotaAccounts;
     if (selected && selected !== "all") {
-      scope = quotaAccounts.filter((acc) => String(acc.id) === String(selected));
-    } else {
-      // 「全部账号」优先按明细页里有使用记录的账号统计，避免把已失效的旧账号额度也算进去
-      const usageIds = new Set((state.doubaoAccounts || []).map((acc) => String(acc.id)));
-      const linked = quotaAccounts.filter((acc) => usageIds.has(String(acc.id)));
-      if (linked.length) scope = linked;
+      return quotaAccounts.filter((acc) => String(acc.id) === String(selected));
     }
+    const usageIds = new Set((state.doubaoAccounts || []).map((acc) => String(acc.id)));
+    const linked = quotaAccounts.filter((acc) => usageIds.has(String(acc.id)));
+    return linked.length ? linked : quotaAccounts;
+  }
+
+  /* 豆包剩余积分：直接展示桌面端从豆包「可用额度」同步的真实可用积分（available_points），不做估算 */
+  function doubaoRemainingSummary() {
+    const scope = doubaoQuotaScopeAccounts();
     let points = 0;
     let counted = 0;
     let errorCount = 0;
@@ -3600,7 +3620,7 @@
       let sub = "暂未同步豆包额度";
       if (summary.errorCount > 0) sub = "额度刷新异常，请在桌面端重新登录豆包";
       else if (summary.scopeCount > 0) sub = "请在桌面端更新并刷新豆包额度";
-      return ["剩余积分", "—", sub, sourceTip];
+      return ["剩余积分", "—", sub, sourceTip, { target: "doubao-quota-details", hint: "查看明细" }];
     }
     const parts = [];
     if (summary.counted > 1) parts.push(`${summary.counted} 个账号合计`);
@@ -3614,7 +3634,162 @@
       return `${name}可用 ${R.formatPoints(item.points)} 积分${time}${item.hasError ? "（额度刷新异常）" : ""}`;
     });
     detailLines.push(sourceTip);
-    return ["剩余积分", R.formatPoints(summary.points), parts.join(" · "), detailLines.join("；")];
+    return ["剩余积分", R.formatPoints(summary.points), parts.join(" · "), detailLines.join("；"), { target: "doubao-quota-details", hint: "查看明细" }];
+  }
+
+  function doubaoQuotaCategoryLabel(category) {
+    switch (Number(category)) {
+      case 1: return "会员额度";
+      case 2: return "创作额度";
+      case 3: return "活动赠送";
+      case 4: return "套餐额度";
+      case 5: return "附加额度";
+      default: return "其他额度";
+    }
+  }
+
+  function doubaoQuotaCategoryKey(category) {
+    switch (Number(category)) {
+      case 1: return "membership";
+      case 2: return "creation";
+      case 3: return "gift";
+      default: return "other";
+    }
+  }
+
+  function doubaoQuotaRowsOf(acc) {
+    const raw = acc && Array.isArray(acc.quota_details) ? acc.quota_details : [];
+    const rows = [];
+    for (const row of raw) {
+      if (!row || typeof row !== "object") continue;
+      const name = String(row.name || "").trim();
+      if (!name) continue;
+      const num = (key) => {
+        const value = row[key];
+        if (value === null || value === undefined || value === "") return null;
+        const n = Number(value);
+        return Number.isFinite(n) && n >= 0 ? n : null;
+      };
+      const total = num("total");
+      const used = num("used");
+      let remaining = num("remaining");
+      if (remaining === null && total !== null && used !== null) remaining = Math.max(0, total - used);
+      let percent = num("used_percent");
+      if (percent === null && total !== null && total > 0 && used !== null) percent = Math.max(0, Math.min(100, used / total * 100));
+      if (percent !== null) percent = Math.max(0, Math.min(100, percent));
+      let endMs = Number(row.end_time);
+      if (!Number.isFinite(endMs) || endMs <= 0) endMs = 0;
+      else if (endMs < 1e12) endMs *= 1000;
+      rows.push({
+        category: Number(row.category) || 0,
+        group: String(row.group || "").trim(),
+        name,
+        total,
+        used,
+        remaining,
+        percent,
+        endMs,
+        timeType: Number(row.time_type) || 0,
+      });
+    }
+    return rows;
+  }
+
+  function doubaoQuotaTimeText(row) {
+    if (!row.endMs) return "";
+    const when = R.formatTime(row.endMs);
+    if (!when) return "";
+    if (row.timeType === 2) return `${when} 到期`;
+    if (row.timeType === 1) return `${when} 重置`;
+    return `有效至 ${when}`;
+  }
+
+  function renderDoubaoQuotaDetails() {
+    if (!el.doubaoQuotaDetailsBody) return;
+    const accounts = doubaoQuotaScopeAccounts();
+    const sections = [];
+    let totalItems = 0;
+    let availableTotal = 0;
+    let countedPoints = 0;
+    for (const acc of accounts) {
+      const rows = doubaoQuotaRowsOf(acc);
+      totalItems += rows.length;
+      const points = Number(acc.available_points);
+      const hasPoints = Number.isFinite(points) && points >= 0;
+      if (hasPoints) {
+        availableTotal += points;
+        countedPoints += 1;
+      }
+      if (!rows.length) continue;
+      const label = String(acc.label || "豆包账号");
+      const updatedMs = R.parseIsoMs(acc.usage_updated_at) || 0;
+      const headMeta = [];
+      if (hasPoints) headMeta.push(`可用 ${R.formatPoints(points)} 积分`);
+      if (updatedMs) headMeta.push(`${R.formatTime(updatedMs)} 更新`);
+      headMeta.push(`${rows.length} 项未到期`);
+      const rowsHtml = rows.map((row) => {
+        const badge = row.group || doubaoQuotaCategoryLabel(row.category);
+        const catKey = doubaoQuotaCategoryKey(row.category);
+        const remain = row.remaining !== null ? `剩余 ${R.formatPoints(row.remaining)} 积分` : "剩余 —";
+        const meta = [];
+        if (row.used !== null && row.total !== null) meta.push(`已用 ${R.formatPoints(row.used)} / ${R.formatPoints(row.total)}`);
+        else if (row.total !== null) meta.push(`总量 ${R.formatPoints(row.total)}`);
+        if (row.percent !== null) meta.push(`${row.percent.toFixed(row.percent % 1 ? 1 : 0)}% 已用`);
+        const timeText = doubaoQuotaTimeText(row);
+        if (timeText) meta.push(timeText);
+        const bar = row.percent !== null
+          ? `<div class="quota-detail-bar" aria-hidden="true"><i style="width:${row.percent}%"></i></div>`
+          : "";
+        return (
+          `<div class="quota-detail-row">` +
+            `<div class="quota-detail-top">` +
+              `<div class="quota-detail-name-wrap">` +
+                `<span class="quota-detail-cat cat-${catKey}">${escapeHtml(badge)}</span>` +
+                `<span class="quota-detail-name" title="${escapeHtml(row.name)}">${escapeHtml(row.name)}</span>` +
+              `</div>` +
+              `<div class="quota-detail-remain">${escapeHtml(remain)}</div>` +
+            `</div>` +
+            `<div class="quota-detail-meta">${meta.map((t) => `<span>${escapeHtml(t)}</span>`).join("")}</div>` +
+            bar +
+          `</div>`
+        );
+      }).join("");
+      sections.push(
+        `<div class="quota-detail-account">` +
+          `<div class="quota-detail-account-head">` +
+            `<span class="quota-detail-account-name">${escapeHtml(label)}</span>` +
+            `<span class="quota-detail-account-meta">${escapeHtml(headMeta.join(" · "))}</span>` +
+          `</div>` +
+          `<div class="quota-detail-list">${rowsHtml}</div>` +
+        `</div>`
+      );
+    }
+    if (!totalItems) {
+      el.doubaoQuotaDetailsBody.innerHTML =
+        '<div class="quota-detail-empty">' +
+          '<strong>暂无积分获取明细</strong>' +
+          '<span>在桌面端更新到最新版并刷新一次豆包额度后，这里会显示每笔积分的来源、总量、已用与到期时间。</span>' +
+        '</div>';
+      if (el.doubaoQuotaDetailsSummary) el.doubaoQuotaDetailsSummary.textContent = "";
+      return;
+    }
+    el.doubaoQuotaDetailsBody.innerHTML = sections.join("");
+    if (el.doubaoQuotaDetailsSummary) {
+      const parts = [`共 ${totalItems} 笔未到期积分`];
+      if (countedPoints > 0) parts.push(`可用合计 ${R.formatPoints(availableTotal)} 积分`);
+      el.doubaoQuotaDetailsSummary.textContent = parts.join(" · ");
+    }
+  }
+
+  function jumpToDoubaoQuotaDetails() {
+    const target = el.doubaoQuotaDetails || $("#doubao-quota-details");
+    if (!target) return;
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    target.classList.remove("is-flash");
+    void target.offsetWidth;
+    target.classList.add("is-flash");
+    window.setTimeout(() => target.classList.remove("is-flash"), 1600);
   }
 
   function doubaoRecordListPoints(rec) {
@@ -3869,6 +4044,7 @@
 
   function renderDoubao() {
     if (!state.snap || !el.doubaoKpi) return;
+    renderDoubaoQuotaDetails();
     if (state.dbMode) {
       const filterCount = activeDoubaoFilterCount();
       el.doubaoFilterBadge.textContent = filterCount ? `已筛选 ${filterCount} 项` : "当前月";
@@ -4254,6 +4430,16 @@
 
     el.tabCursor.addEventListener("click", () => switchView("cursor"));
     el.tabDoubao.addEventListener("click", () => switchView("doubao"));
+    if (el.doubaoKpi) {
+      el.doubaoKpi.addEventListener("click", (ev) => {
+        const trigger = ev.target.closest("[data-kpi-target]");
+        if (!trigger) return;
+        const target = document.getElementById(trigger.getAttribute("data-kpi-target") || "");
+        if (!target) return;
+        if (target.id === "doubao-quota-details") jumpToDoubaoQuotaDetails();
+        else target.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
     if (el.tabCompare) el.tabCompare.addEventListener("click", () => switchView("compare"));
     if (el.tabQuota) el.tabQuota.addEventListener("click", () => switchView("quota"));
 

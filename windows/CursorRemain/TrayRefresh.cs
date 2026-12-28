@@ -40,7 +40,7 @@ sealed partial class TrayContext
     /// <summary>FallbackToken: 首选凭证 401 时的备用凭证（网页会话失效就退回 session token，反之亦然）。</summary>
     sealed record RefreshTarget(string Id, string Token, string Provider, bool TokenDecryptFailed, string FallbackToken = "", bool IncludeDoubaoUsage = false, string Label = "");
     sealed record RefreshOutcome(string Id, string Provider, UsageSnapshot? Snap, string? Error, bool AuthError, string Stamp,
-        bool DoubaoUsageAttempted = false, bool DoubaoUsageOk = false, double? AvailablePoints = null);
+        bool DoubaoUsageAttempted = false, bool DoubaoUsageOk = false, double? AvailablePoints = null, List<DoubaoQuotaDetail>? QuotaDetails = null);
 
     /// <summary>Doubao refreshes the quota about every 5 minutes; manual refresh ignores this.</summary>
     static readonly TimeSpan DoubaoMinInterval = TimeSpan.FromMinutes(5);
@@ -152,7 +152,7 @@ sealed partial class TrayContext
                     {
                         if (o.Snap is { } doubaoSnap)
                         {
-                            live.ApplySnapshot(o.Id, doubaoSnap.MembershipType, doubaoSnap.RemainingPercent, "", o.Stamp, availablePoints: o.AvailablePoints);
+                            live.ApplySnapshot(o.Id, doubaoSnap.MembershipType, doubaoSnap.RemainingPercent, "", o.Stamp, availablePoints: o.AvailablePoints, quotaDetails: o.QuotaDetails);
                             acc.AuthErrorNotified = false;
                             // No billing cycle for Doubao, so exhaustion-risk alerts stay off this release.
                             foreach (var n in AlertLogic.Evaluate(live, acc, doubaoSnap, exhaustionRisk: false))
@@ -305,9 +305,12 @@ sealed partial class TrayContext
                 var snap = await _doubaoClient.FetchQuota(acc.Token, 20);
                 if (ShouldCollectDetails) RecordHistorySnapshot(snap, acc.Id);
                 double? availablePoints = null;
+                List<DoubaoQuotaDetail>? quotaDetails = null;
                 try
                 {
-                    availablePoints = await _doubaoClient.FetchAvailablePoints(acc.Token, 20);
+                    var balance = await _doubaoClient.FetchAvailablePoints(acc.Token, 20);
+                    availablePoints = balance.Points;
+                    quotaDetails = balance.QuotaDetails;
                 }
                 catch (CursorApiException err)
                 {
@@ -334,7 +337,7 @@ sealed partial class TrayContext
                         CrashLog.Write(ex);
                     }
                 }
-                return new RefreshOutcome(acc.Id, acc.Provider, snap, null, false, stamp, detailsAttempted, detailsOk, availablePoints);
+                return new RefreshOutcome(acc.Id, acc.Provider, snap, null, false, stamp, detailsAttempted, detailsOk, availablePoints, quotaDetails);
             }
             catch (CursorApiException err)
             {

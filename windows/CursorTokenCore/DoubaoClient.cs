@@ -56,8 +56,8 @@ public sealed class DoubaoClient
         throw new CursorApiException(result.Error ?? "查询失败：接口返回格式异常", result.AuthError ? 401 : null);
     }
 
-    /// <summary>Fetch real remaining points from Doubao's quota_balance/detail endpoint (not estimated).</summary>
-    public async Task<double> FetchAvailablePoints(string rawCookie, double timeout = 20, CancellationToken ct = default)
+    /// <summary>Fetch real remaining points and unexpired quota grants from Doubao's quota_balance/detail endpoint (not estimated).</summary>
+    public async Task<DoubaoBalance> FetchAvailablePoints(string rawCookie, double timeout = 20, CancellationToken ct = default)
     {
         var cookie = DoubaoCredentials.Normalize(rawCookie);
         if (cookie.Length == 0) throw new CursorApiException("未配置豆包 Cookie", 401);
@@ -65,7 +65,12 @@ public sealed class DoubaoClient
         var parsed = RustCore.Call("parse_doubao_balance", new { payload = payload.RawElement });
         if (parsed.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True
             && parsed.TryGetProperty("points", out var pts) && pts.ValueKind == JsonValueKind.Number)
-            return pts.GetDouble();
+        {
+            var details = parsed.TryGetProperty("quota_details", out var qd)
+                ? DoubaoQuotaDetail.FromJson(qd)
+                : [];
+            return new DoubaoBalance { Points = pts.GetDouble(), QuotaDetails = details };
+        }
         var error = parsed.TryGetProperty("error", out var ee) && ee.ValueKind == JsonValueKind.String
             ? (ee.GetString() ?? "查询可用积分失败")
             : "查询可用积分失败";

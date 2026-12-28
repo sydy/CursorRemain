@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -566,6 +567,7 @@ public static class AccountSync
                 MembershipType = a.MembershipType,
                 LastRemaining = a.LastRemaining,
                 AvailablePoints = a.AvailablePoints,
+                QuotaDetails = DoubaoQuotaDetail.Clean(a.QuotaDetails),
                 UsageUpdatedAt = a.UsageUpdatedAt,
                 LastError = a.LastError,
                 HasToken = !string.IsNullOrWhiteSpace(a.Token),
@@ -603,6 +605,7 @@ public static class AccountSync
                 MembershipType = a.MembershipType,
                 LastRemaining = a.LastRemaining,
                 AvailablePoints = a.AvailablePoints,
+                QuotaDetails = DoubaoQuotaDetail.Clean(a.QuotaDetails),
                 UsageUpdatedAt = a.UsageUpdatedAt,
                 LastError = a.LastError,
                 HasToken = !string.IsNullOrWhiteSpace(a.Token),
@@ -614,7 +617,7 @@ public static class AccountSync
     {
         if (rows is null || rows.Count == 0) return "";
         return string.Join("|", rows.OrderBy(r => r.Id, StringComparer.Ordinal).Select(r =>
-            $"{r.Id}\n{r.Label}\n{r.MembershipType}\n{r.LastRemaining}\n{r.AvailablePoints}\n{r.UsageUpdatedAt}\n{r.LastError}\n{r.HasToken}"));
+            $"{r.Id}\n{r.Label}\n{r.MembershipType}\n{r.LastRemaining}\n{r.AvailablePoints}\n{DoubaoQuotaDetail.Signature(r.QuotaDetails)}\n{r.UsageUpdatedAt}\n{r.LastError}\n{r.HasToken}"));
     }
 
     public static string SnapshotIdentity(SyncSnapshot snap)
@@ -679,6 +682,7 @@ public static class AccountSync
             membership_type = a.MembershipType,
             last_remaining = a.LastRemaining,
             available_points = a.AvailablePoints,
+            quota_details = a.QuotaDetails.Select(item => item.ToDict()),
             usage_updated_at = a.UsageUpdatedAt,
             last_error = a.LastError,
             has_token = a.HasToken,
@@ -816,12 +820,17 @@ public static class AccountSync
             {
                 acc.LastRemaining = row.LastRemaining;
                 acc.AvailablePoints = row.AvailablePoints;
+                acc.QuotaDetails = DoubaoQuotaDetail.Clean(row.QuotaDetails);
                 acc.UsageUpdatedAt = remoteAt;
                 acc.LastError = row.LastError ?? "";
             }
             else if (cmp == 0 && acc.AvailablePoints is null && row.AvailablePoints is not null)
             {
                 acc.AvailablePoints = row.AvailablePoints;
+            }
+            if (cmp == 0 && acc.QuotaDetails.Count == 0 && row.QuotaDetails.Count > 0)
+            {
+                acc.QuotaDetails = DoubaoQuotaDetail.Clean(row.QuotaDetails);
             }
         }
     }
@@ -984,7 +993,18 @@ public static class AccountSync
                 var remaining = row.LastRemaining is { } v ? CanonicalNumber(v) : "null";
                 var points = row.AvailablePoints is { } p ? CanonicalNumber(p) : "null";
                 var tokenFlag = row.HasToken ? "true" : "false";
-                return $"{{\"available_points\":{points},\"has_token\":{tokenFlag},\"id\":{Q(row.Id)},\"label\":{Q(row.Label)},\"last_error\":{Q(row.LastError)},\"last_remaining\":{remaining},\"membership_type\":{Q(row.MembershipType)},\"usage_updated_at\":{Q(row.UsageUpdatedAt)}}}";
+                var details = DoubaoQuotaDetail.Clean(row.QuotaDetails);
+                var detailsJson = "";
+                if (details.Count > 0)
+                {
+                    var packedDetails = string.Join(",", details.Select(d =>
+                    {
+                        var end = d.EndTime is { } et ? et.ToString(CultureInfo.InvariantCulture) : "null";
+                        return $"{{\"category\":{d.Category},\"end_time\":{end},\"group\":{Q(d.Group)},\"name\":{Q(d.Name)},\"remaining\":{(d.Remaining is { } rm ? CanonicalNumber(rm) : "null")},\"time_type\":{d.TimeType},\"total\":{(d.Total is { } tt ? CanonicalNumber(tt) : "null")},\"used\":{(d.Used is { } uu ? CanonicalNumber(uu) : "null")},\"used_percent\":{(d.UsedPercent is { } up ? CanonicalNumber(up) : "null")}}}";
+                    }));
+                    detailsJson = $",\"quota_details\":[{packedDetails}]";
+                }
+                return $"{{\"available_points\":{points},\"has_token\":{tokenFlag},\"id\":{Q(row.Id)},\"label\":{Q(row.Label)},\"last_error\":{Q(row.LastError)},\"last_remaining\":{remaining},\"membership_type\":{Q(row.MembershipType)}{detailsJson},\"usage_updated_at\":{Q(row.UsageUpdatedAt)}}}";
             }));
             doubaoAccounts = $",\"doubao_accounts\":[{packed}]";
         }
@@ -1446,6 +1466,7 @@ public static class AccountSync
                     MembershipType = Str(item, "membership_type").Trim(),
                     LastRemaining = item.TryGetProperty("last_remaining", out var lr) && lr.ValueKind == JsonValueKind.Number ? lr.GetDouble() : null,
                     AvailablePoints = item.TryGetProperty("available_points", out var ap) && ap.ValueKind == JsonValueKind.Number ? ap.GetDouble() : null,
+                    QuotaDetails = item.TryGetProperty("quota_details", out var qd) ? DoubaoQuotaDetail.FromJson(qd) : [],
                     UsageUpdatedAt = Str(item, "usage_updated_at").Trim(),
                     LastError = Str(item, "last_error"),
                     HasToken = item.TryGetProperty("has_token", out var ht) && ht.ValueKind == JsonValueKind.True,

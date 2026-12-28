@@ -98,6 +98,142 @@ public struct SyncDoubaoUsage: Equatable, Sendable {
     }
 }
 
+/// 豆包「可用额度」页里一笔未到期的积分来源（如活动赠送、会员额度）。
+public struct DoubaoQuotaDetail: Equatable, Sendable {
+    public var category: Int
+    public var group: String
+    public var name: String
+    public var total: Double?
+    public var used: Double?
+    public var remaining: Double?
+    public var usedPercent: Double?
+    public var endTime: Int64?
+    public var timeType: Int
+
+    public init(
+        category: Int = 0,
+        group: String = "",
+        name: String = "",
+        total: Double? = nil,
+        used: Double? = nil,
+        remaining: Double? = nil,
+        usedPercent: Double? = nil,
+        endTime: Int64? = nil,
+        timeType: Int = 0
+    ) {
+        self.category = category
+        self.group = group
+        self.name = name
+        self.total = total
+        self.used = used
+        self.remaining = remaining
+        self.usedPercent = usedPercent
+        self.endTime = endTime
+        self.timeType = timeType
+    }
+
+    public init?(dict: [String: Any]) {
+        func text(_ key: String) -> String {
+            if let s = dict[key] as? String { return s.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let n = dict[key] as? NSNumber { return n.stringValue }
+            return ""
+        }
+        func intValue(_ key: String) -> Int {
+            if let n = dict[key] as? NSNumber { return n.intValue }
+            if let s = dict[key] as? String, let v = Int(s) { return v }
+            return 0
+        }
+        func int64(_ key: String) -> Int64? {
+            if let n = dict[key] as? NSNumber { return n.int64Value }
+            if let s = dict[key] as? String, let v = Int64(s) { return v }
+            return nil
+        }
+        func number(_ key: String) -> Double? {
+            if let n = dict[key] as? NSNumber { return n.doubleValue }
+            if let s = dict[key] as? String {
+                let cleaned = s.replacingOccurrences(of: ",", with: "").replacingOccurrences(of: "，", with: "").trimmingCharacters(in: .whitespaces)
+                return Double(cleaned)
+            }
+            return nil
+        }
+        let name = text("name")
+        if name.isEmpty { return nil }
+        self.init(
+            category: intValue("category"),
+            group: text("group"),
+            name: name,
+            total: number("total"),
+            used: number("used"),
+            remaining: number("remaining"),
+            usedPercent: number("used_percent"),
+            endTime: int64("end_time"),
+            timeType: intValue("time_type")
+        )
+    }
+
+    public var dict: [String: Any] {
+        var d: [String: Any] = [
+            "category": category,
+            "group": group,
+            "name": name,
+            "time_type": timeType,
+        ]
+        if let total { d["total"] = total } else { d["total"] = NSNull() }
+        if let used { d["used"] = used } else { d["used"] = NSNull() }
+        if let remaining { d["remaining"] = remaining } else { d["remaining"] = NSNull() }
+        if let usedPercent { d["used_percent"] = usedPercent } else { d["used_percent"] = NSNull() }
+        if let endTime { d["end_time"] = NSNumber(value: endTime) } else { d["end_time"] = NSNull() }
+        return d
+    }
+
+    public static func clean(_ rows: [DoubaoQuotaDetail]) -> [DoubaoQuotaDetail] {
+        func amount(_ value: Double?) -> Double? {
+            guard let value, value.isFinite, value >= 0 else { return nil }
+            return round2(value)
+        }
+        var out: [DoubaoQuotaDetail] = []
+        for row in rows {
+            var name = row.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { continue }
+            if name.count > 120 { name = String(name.prefix(120)) }
+            var group = row.group.trimmingCharacters(in: .whitespacesAndNewlines)
+            if group.count > 60 { group = String(group.prefix(60)) }
+            let total = amount(row.total)
+            let used = amount(row.used)
+            let remaining = amount(row.remaining) ?? (total != nil && used != nil ? round2(max(0, total! - used!)) : nil)
+            var percent: Double? = nil
+            if let p = row.usedPercent, p.isFinite {
+                percent = (min(max(p, 0), 100) * 10).rounded() / 10
+            } else if let total, total > 0, let used {
+                percent = (min(max(used / total * 100, 0), 100) * 10).rounded() / 10
+            }
+            out.append(DoubaoQuotaDetail(
+                category: min(max(row.category, 0), 99),
+                group: group,
+                name: name,
+                total: total,
+                used: used,
+                remaining: remaining,
+                usedPercent: percent,
+                endTime: (row.endTime ?? 0) > 0 ? row.endTime : nil,
+                timeType: min(max(row.timeType, 0), 99)
+            ))
+            if out.count >= 200 { break }
+        }
+        return out
+    }
+
+    public static func signature(_ rows: [DoubaoQuotaDetail]?) -> String {
+        guard let rows else { return "" }
+        func n(_ value: Double?) -> String {
+            guard let value else { return "-" }
+            return String(format: "%.2f", value)
+        }
+        return rows.map { "\($0.category)|\($0.group)|\($0.name)|\(n($0.total))|\(n($0.used))|\(n($0.remaining))|\(n($0.usedPercent))|\($0.endTime.map(String.init) ?? "-")|\($0.timeType)" }
+            .joined(separator: ";")
+    }
+}
+
 /// 豆包账号的额度元数据（不含 Cookie），用于云端额度总览。
 public struct SyncDoubaoAccount: Equatable, Sendable {
     public var id: String
@@ -105,6 +241,7 @@ public struct SyncDoubaoAccount: Equatable, Sendable {
     public var membershipType: String
     public var lastRemaining: Double?
     public var availablePoints: Double?
+    public var quotaDetails: [DoubaoQuotaDetail]
     public var usageUpdatedAt: String
     public var lastError: String
     public var hasToken: Bool
@@ -115,6 +252,7 @@ public struct SyncDoubaoAccount: Equatable, Sendable {
         membershipType: String = "",
         lastRemaining: Double? = nil,
         availablePoints: Double? = nil,
+        quotaDetails: [DoubaoQuotaDetail] = [],
         usageUpdatedAt: String = "",
         lastError: String = "",
         hasToken: Bool = false
@@ -124,6 +262,7 @@ public struct SyncDoubaoAccount: Equatable, Sendable {
         self.membershipType = membershipType
         self.lastRemaining = lastRemaining
         self.availablePoints = availablePoints
+        self.quotaDetails = quotaDetails
         self.usageUpdatedAt = usageUpdatedAt
         self.lastError = lastError
         self.hasToken = hasToken

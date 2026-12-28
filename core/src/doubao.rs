@@ -875,8 +875,85 @@ pub fn parse_doubao_balance(payload: &Value) -> Value {
         if values.is_empty() { None } else { Some(values.iter().sum()) }
     });
     match points {
-        Some(points) if points.is_finite() && points >= 0.0 => json!({"ok": true, "points": round_amount(points)}),
+        Some(points) if points.is_finite() && points >= 0.0 => json!({
+            "ok": true,
+            "points": round_amount(points),
+            "quota_details": parse_quota_detail_rows(data),
+        }),
         _ => fail("未获取到可用积分", false),
+    }
+}
+
+const QUOTA_DETAIL_MAX_ITEMS: usize = 200;
+
+fn parse_quota_detail_rows(data: &Value) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let Some(groups) = get(data, "groups").as_array() else {
+        return rows;
+    };
+    for group in groups {
+        if rows.len() >= QUOTA_DETAIL_MAX_ITEMS {
+            break;
+        }
+        if !group.is_object() {
+            continue;
+        }
+        let group_title = truncate_chars(&collapse_whitespace(&field_text(group, "title")), 60);
+        let group_category = as_int(get(group, "category")).unwrap_or(0);
+        let Some(items) = get(group, "items").as_array() else {
+            continue;
+        };
+        for item in items {
+            if rows.len() >= QUOTA_DETAIL_MAX_ITEMS {
+                break;
+            }
+            if !item.is_object() {
+                continue;
+            }
+            let mut name = field_text(item, "display_name");
+            if name.is_empty() {
+                name = field_text(item, "name");
+            }
+            let name = truncate_chars(&collapse_whitespace(&name), 120);
+            if name.is_empty() {
+                continue;
+            }
+            let category = as_int(get(item, "category")).unwrap_or(group_category);
+            let total = parse_points_amount(get(item, "total_amount"));
+            let used = parse_points_amount(get(item, "used_amount"));
+            let remaining = parse_points_amount(get(item, "remaining_amount")).or_else(|| match (total, used) {
+                (Some(total), Some(used)) => Some((total - used).max(0.0)),
+                _ => None,
+            });
+            let used_percent = parse_points_amount(get(item, "used_percent"))
+                .or_else(|| match (total, used) {
+                    (Some(total), Some(used)) if total > 0.0 => Some((used / total * 100.0).clamp(0.0, 100.0)),
+                    _ => None,
+                })
+                .map(|percent| (percent.clamp(0.0, 100.0) * 10.0).round() / 10.0);
+            let end_time = parse_epoch_ms(get(item, "end_time"));
+            let time_type = as_int(get(item, "time_type")).unwrap_or(0);
+            rows.push(json!({
+                "category": category,
+                "group": group_title,
+                "name": name,
+                "total": total.map(round_amount),
+                "used": used.map(round_amount),
+                "remaining": remaining.map(round_amount),
+                "used_percent": used_percent,
+                "end_time": if end_time > 0 { json!(end_time) } else { Value::Null },
+                "time_type": time_type,
+            }));
+        }
+    }
+    rows
+}
+
+fn parse_epoch_ms(raw: &Value) -> i64 {
+    match raw {
+        Value::Number(n) => n.as_i64().or_else(|| n.as_u64().map(|v| v.min(i64::MAX as u64) as i64)).or_else(|| n.as_f64().filter(|v| v.is_finite()).map(|v| v.round() as i64)).unwrap_or(0),
+        Value::String(text) => text.trim().parse::<i64>().unwrap_or(0),
+        _ => 0,
     }
 }
 

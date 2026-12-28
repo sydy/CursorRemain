@@ -1140,6 +1140,7 @@ final class AppStore: ObservableObject {
                 membershipType: snap.membershipType,
                 remaining: snap.remainingPercent,
                 availablePoints: outcome.availablePoints,
+                quotaDetails: outcome.quotaDetails,
                 error: "",
                 updatedAt: outcome.stamp
             )
@@ -1290,6 +1291,7 @@ final class AppStore: ObservableObject {
         var authError: Bool
         var stamp: String
         var availablePoints: Double? = nil
+        var quotaDetails: [DoubaoQuotaDetail]? = nil
         var doubaoUsageAttempted: Bool = false
         var doubaoUsageFetched: Int = 0
         var doubaoUsageStored: Int = 0
@@ -1310,8 +1312,11 @@ final class AppStore: ObservableObject {
             do {
                 let snap = try await doubaoClient.fetchQuota(cookie: account.token, timeout: 20)
                 var availablePoints: Double? = nil
+                var quotaDetails: [DoubaoQuotaDetail]? = nil
                 do {
-                    availablePoints = try await doubaoClient.fetchAvailablePoints(cookie: account.token, timeout: 20)
+                    let balance = try await doubaoClient.fetchAvailablePoints(cookie: account.token, timeout: 20)
+                    availablePoints = balance.points
+                    quotaDetails = balance.quotaDetails
                 } catch let err as CursorAPIError {
                     AppLog.log("豆包可用积分获取失败（\(account.id)）: \(err.message)")
                 } catch {
@@ -1345,6 +1350,7 @@ final class AppStore: ObservableObject {
                     authError: false,
                     stamp: stamp,
                     availablePoints: availablePoints,
+                    quotaDetails: quotaDetails,
                     doubaoUsageAttempted: account.includeDoubaoUsage,
                     doubaoUsageFetched: fetched,
                     doubaoUsageStored: stored,
