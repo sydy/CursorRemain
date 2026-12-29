@@ -489,8 +489,10 @@ public enum CursorAuth {
     public static func snapshotTokenExpiry(_ snapshot: [String: String]) -> TimeInterval? {
         guard let plain = snapshotAccessToken(snapshot) else { return nil }
         let jwt = Token.extractJWT(plain)
-        guard let payload = Token.jwtPayload(jwt), let exp = payload["exp"] as? NSNumber else { return nil }
-        return exp.doubleValue
+        guard let payload = Token.jwtPayload(jwt) else { return nil }
+        if let exp = payload["exp"] as? NSNumber { return exp.doubleValue }
+        if let expText = payload["exp"] as? String { return TimeInterval(expText.trimmingCharacters(in: .whitespaces)) }
+        return nil
     }
 
     public static func isSnapshotFresh(_ snapshot: [String: String], now: TimeInterval = Date().timeIntervalSince1970, margin: TimeInterval = 600) -> Bool {

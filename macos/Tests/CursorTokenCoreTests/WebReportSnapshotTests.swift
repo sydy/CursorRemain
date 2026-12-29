@@ -113,7 +113,16 @@ final class WebReportSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(data.count, 100)
         let text = try XCTUnwrap(String(data: data, encoding: .utf8))
         XCTAssertFalse(text.contains("secret-session"))
-        XCTAssertFalse(text.contains("doubao"))
+        // 快照顶层会带 doubao_usage / doubao_accounts；Cursor 账号、设置与用量分区中不能混入豆包账号
+        let cursorSections: [String: Any] = [
+            "accounts": snap["accounts"] as Any,
+            "settings": snap["settings"] as Any,
+            "usage": snap["usage"] as Any,
+        ]
+        let cursorData = try JSONSerialization.data(withJSONObject: cursorSections)
+        let cursorText = try XCTUnwrap(String(data: cursorData, encoding: .utf8))
+        XCTAssertFalse(cursorText.contains("secret-session"))
+        XCTAssertFalse(cursorText.contains("doubao"))
     }
 
     func testActiveAccountFallsBackToFirstCursorAccount() throws {

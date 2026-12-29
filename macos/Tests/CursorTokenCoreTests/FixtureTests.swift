@@ -1853,6 +1853,10 @@ final class DoubaoUsageFixtureTests: XCTestCase {
             } else if name == "login_expired" {
                 XCTAssertEqual(parsed["ok"] as? Bool, false, name)
                 XCTAssertEqual(parsed["auth_error"] as? Bool, true, name)
+            } else if name == "empty_entries" {
+                XCTAssertEqual(parsed["ok"] as? Bool, true, name)
+                let entries = try XCTUnwrap(parsed["entries"] as? [[String: Any]], name)
+                XCTAssertTrue(entries.isEmpty, name)
             } else {
                 XCTAssertEqual(parsed["ok"] as? Bool, false, name)
             }
