@@ -30,12 +30,12 @@ final class FloatingBarMetricTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        var cfg = AppConfig()
+        var cfg = AppConfig.default
         cfg.floatingBarMetric = "count"
         cfg.floatingBarCursorDailyTarget = 35
         cfg.floatingBarDoubaoDailyTarget = 80
-        XCTAssertTrue(AppConfig.save(cfg, to: directory))
-        let loaded = AppConfig.load(from: directory)
+        XCTAssertTrue(ConfigStore.save(cfg, to: directory))
+        let loaded = ConfigStore.load(from: directory)
         XCTAssertEqual(loaded.floatingBarMetric, "count")
         XCTAssertEqual(loaded.floatingBarCursorDailyTarget, 35)
         XCTAssertEqual(loaded.floatingBarDoubaoDailyTarget, 80)
