@@ -158,6 +158,39 @@ enum FlyoutFormat {
         )
     }
 
+    static func cursorMetrics(_ usage: UsageSnapshot?) -> [CursorMetric] {
+        guard let usage, !usage.isXSubscription else { return [] }
+        var items: [CursorMetric] = []
+        if let auto = usage.autoPercentUsed {
+            items.append(CursorMetric(id: "first-party", title: "First-party", shortTitle: "First", symbol: "cube", percent: auto, color: Color(hex: 0x3B82F6)))
+        }
+        if let api = usage.apiPercentUsed {
+            items.append(CursorMetric(id: "api", title: "API", shortTitle: "API", symbol: "cloud", percent: api, color: Color(hex: 0x0EA5E9)))
+        }
+        if let grok = usage.grokBotPercentUsed {
+            items.append(CursorMetric(id: "grok", title: "Grok Bot", shortTitle: "Grok", symbol: "sparkles", percent: grok, color: Color(hex: 0x6366F1)))
+        }
+        return items
+    }
+
+    static func doubaoHeadlineWindow(_ rows: [UsageWindow]) -> UsageWindow? {
+        for key in ["1m", "package", "7d", "5h"] {
+            if let window = rows.first(where: { $0.key == key }) { return window }
+        }
+        return rows.first
+    }
+
+    static func doubaoBarLabel(_ window: UsageWindow) -> String {
+        window.label.replacingOccurrences(of: "额度", with: "")
+    }
+
+    static func doubaoBarValue(_ window: UsageWindow) -> String {
+        if window.unlimited { return "不限量" }
+        if window.exhausted { return "用完" }
+        let remaining = max(0, min(100, 100 - window.usedPercent))
+        return percent(remaining, showLessThanOne: window.lessThanOnePercent)
+    }
+
     static func clock(_ iso: String?) -> String? {
         guard let iso, let date = AccountSync.parseIso(iso) else { return nil }
         let formatter = DateFormatter()
@@ -229,7 +262,7 @@ enum FlyoutFormat {
 
 // MARK: - Palette
 
-private extension Color {
+extension Color {
     init(hex: UInt32, alpha: Double = 1) {
         self.init(
             .sRGB,
@@ -241,7 +274,7 @@ private extension Color {
     }
 }
 
-private struct FlyoutTheme {
+struct FlyoutTheme {
     let dark: Bool
 
     // 面板
@@ -533,20 +566,6 @@ struct FlyoutView: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private var cursorMetrics: [CursorMetric] {
-        guard let usage = store.displayUsage, !usage.isXSubscription else { return [] }
-        var items: [CursorMetric] = []
-        if let auto = usage.autoPercentUsed {
-            items.append(CursorMetric(id: "first-party", title: "First-party", percent: auto, color: Color(hex: 0x3B82F6)))
-        }
-        if let api = usage.apiPercentUsed {
-            items.append(CursorMetric(id: "api", title: "API", percent: api, color: Color(hex: 0x0EA5E9)))
-        }
-        if let grok = usage.grokBotPercentUsed {
-            items.append(CursorMetric(id: "grok", title: "Grok Bot", percent: grok, color: Color(hex: 0x6366F1)))
-        }
-        return items
-    }
 
     private func cursorHero(_ usage: UsageSnapshot, theme: FlyoutTheme) -> some View {
         HStack(alignment: .center, spacing: 8) {
@@ -588,10 +607,11 @@ struct FlyoutView: View {
             }
             .frame(width: 122, alignment: .leading)
 
-            if !cursorMetrics.isEmpty {
-                let compact = cursorMetrics.count >= 3
+            let metrics = FlyoutFormat.cursorMetrics(store.displayUsage)
+            if !metrics.isEmpty {
+                let compact = metrics.count >= 3
                 HStack(spacing: 6) {
-                    ForEach(cursorMetrics) { metric in
+                    ForEach(metrics) { metric in
                         cursorMetricTile(metric, compact: compact, theme: theme)
                     }
                 }
@@ -605,13 +625,7 @@ struct FlyoutView: View {
 
     private func cursorMetricTile(_ metric: CursorMetric, compact: Bool, theme: FlyoutTheme) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let symbol: String
-        switch metric.id {
-        case "first-party": symbol = "cube"
-        case "api": symbol = "cloud"
-        case "grok": symbol = "sparkles"
-        default: symbol = "circle"
-        }
+        let symbol = metric.symbol
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 3) {
                 Image(systemName: symbol)
@@ -872,7 +886,7 @@ struct FlyoutView: View {
             .frame(maxWidth: .infinity, minHeight: FlyoutLayout.doubaoErrorHeight, maxHeight: FlyoutLayout.doubaoErrorHeight, alignment: .leading)
             .background(theme.doubaoErrorBg, in: shape)
             .overlay(shape.strokeBorder(theme.doubaoErrorBorder, lineWidth: 0.8))
-        } else if let headline = doubaoHeadlineWindow {
+        } else if let headline = FlyoutFormat.doubaoHeadlineWindow(doubaoRows) {
             HStack(alignment: .center, spacing: 8) {
                 doubaoHeadlineBlock(headline, theme: theme)
                 doubaoDetailArea(headline, theme: theme)
@@ -916,13 +930,6 @@ struct FlyoutView: View {
             }
             .frame(height: FlyoutLayout.doubaoBodyMinHeight)
         }
-    }
-
-    private var doubaoHeadlineWindow: UsageWindow? {
-        for key in ["1m", "package", "7d", "5h"] {
-            if let window = doubaoRows.first(where: { $0.key == key }) { return window }
-        }
-        return doubaoRows.first
     }
 
     private func doubaoHeadlineBlock(_ window: UsageWindow, theme: FlyoutTheme) -> some View {
@@ -1187,9 +1194,11 @@ struct FlyoutView: View {
     }
 }
 
-private struct CursorMetric: Identifiable {
+struct CursorMetric: Identifiable {
     let id: String
     let title: String
+    let shortTitle: String
+    let symbol: String
     let percent: Double
     let color: Color
 }
@@ -1205,7 +1214,7 @@ private struct FlyoutPressButtonStyle: ButtonStyle {
 
 // MARK: - Backgrounds & icons
 
-private struct FlyoutPanelBackground: View {
+struct FlyoutPanelBackground: View {
     let theme: FlyoutTheme
 
     var body: some View {
@@ -1229,7 +1238,7 @@ private struct FlyoutPanelBackground: View {
     }
 }
 
-private struct CursorCardBackground: View {
+struct CursorCardBackground: View {
     let theme: FlyoutTheme
 
     var body: some View {
@@ -1245,7 +1254,7 @@ private struct CursorCardBackground: View {
     }
 }
 
-private struct DoubaoCardBackground: View {
+struct DoubaoCardBackground: View {
     let theme: FlyoutTheme
 
     var body: some View {
@@ -1267,7 +1276,7 @@ private struct DoubaoCardBackground: View {
     }
 }
 
-private struct FlyoutBrandMark: View {
+struct FlyoutBrandMark: View {
     let theme: FlyoutTheme
 
     var body: some View {
@@ -1420,12 +1429,12 @@ private struct FlyoutFactIcon: View {
     }
 }
 
-private enum PlatformIconKind {
+enum PlatformIconKind {
     case cursor
     case doubao
 }
 
-private struct PlatformAppIcon: View {
+struct PlatformAppIcon: View {
     let kind: PlatformIconKind
     let dark: Bool
     let size: CGFloat
@@ -1461,7 +1470,7 @@ private struct PlatformAppIcon: View {
     }
 }
 
-private struct FlyoutBar: View {
+struct FlyoutBar: View {
     let fraction: Double
     let colors: [Color]
     let height: CGFloat
@@ -1700,6 +1709,11 @@ private struct FlyoutTrendLine: View {
 
 // MARK: - Window controller
 
+enum FlyoutAnchor: Equatable {
+    case statusItem
+    case floatingBar(FloatingQuotaBarSide)
+}
+
 @MainActor
 final class FlyoutWindowController: NSObject, NSWindowDelegate {
     static let shared = FlyoutWindowController()
@@ -1708,6 +1722,7 @@ final class FlyoutWindowController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
     private weak var store: AppStore?
     private weak var statusButton: NSStatusBarButton?
+    private var anchor: FlyoutAnchor = .statusItem
     private var renderedHeight: CGFloat = 0
 
     /// 平台卡片可能随豆包窗口数量变化：窗口尺寸与 SwiftUI 根视图必须一起更新。
@@ -1732,7 +1747,8 @@ final class FlyoutWindowController: NSObject, NSWindowDelegate {
         ColorModeAppearance.apply(to: window, mode: mode)
     }
 
-    func toggle(store: AppStore, statusButton: NSStatusBarButton?) {
+    func toggle(store: AppStore, statusButton: NSStatusBarButton?, anchor: FlyoutAnchor = .statusItem) {
+        self.anchor = anchor
         if window?.isVisible == true {
             // 多次点击只打开，不关闭
             update(store: store)
@@ -1740,13 +1756,15 @@ final class FlyoutWindowController: NSObject, NSWindowDelegate {
             window?.makeKeyAndOrderFront(nil)
             return
         }
-        show(store: store, statusButton: statusButton)
+        show(store: store, statusButton: statusButton, anchor: anchor)
     }
 
-    func show(store: AppStore, statusButton: NSStatusBarButton?) {
+    func show(store: AppStore, statusButton: NSStatusBarButton?, anchor: FlyoutAnchor = .statusItem) {
         self.store = store
         self.statusButton = statusButton
+        self.anchor = anchor
         store.flyoutVisible = true
+        FloatingQuotaBarController.shared.refresh(store: store)
         if NSApp.isHidden {
             NSApp.unhideWithoutActivation()
         }
@@ -1799,6 +1817,7 @@ final class FlyoutWindowController: NSObject, NSWindowDelegate {
         store?.flyoutVisible = false
         window?.orderOut(nil)
         removeMonitor()
+        if let store { FloatingQuotaBarController.shared.refresh(store: store) }
     }
 
     func windowDidResignKey(_ notification: Notification) { close() }
@@ -1806,6 +1825,12 @@ final class FlyoutWindowController: NSObject, NSWindowDelegate {
     func position(statusButton: NSStatusBarButton?) {
         guard let window else { return }
         let size = store.map(contentSize(store:)) ?? FlyoutLayout.size
+        if case .floatingBar(let side) = anchor, let store {
+            let layout = FloatingQuotaBarController.shared.expectedLayout(store: store, side: side)
+            let origin = floatingPopupOrigin(bar: layout.frame, popup: size, visible: layout.visible, side: side)
+            window.setFrame(NSRect(origin: origin, size: size), display: true)
+            return
+        }
         var icon = NSRect(x: 0, y: 0, width: 22, height: 22)
         if let button = statusButton, let win = button.window {
             icon = win.convertToScreen(button.convert(button.bounds, to: nil))
@@ -1813,6 +1838,29 @@ final class FlyoutWindowController: NSObject, NSWindowDelegate {
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let origin = popupOrigin(icon: icon, popup: size, visible: screen)
         window.setFrame(NSRect(origin: origin, size: size), display: true)
+    }
+
+    /// 悬浮额度条展开的浮窗：与额度条同高同中心，从贴边一侧原地铺开。
+    func floatingPopupOrigin(bar: NSRect, popup: NSSize, visible: NSRect, side: FloatingQuotaBarSide, margin: CGFloat = 8) -> NSPoint {
+        let minX = visible.minX + margin
+        let maxX = max(minX, visible.maxX - margin - popup.width)
+        let x = side == .right ? maxX : minX
+        let minY = visible.minY + margin
+        let maxY = visible.maxY - margin - popup.height
+        var y = bar.midY - popup.height / 2
+        if maxY >= minY {
+            y = min(max(y, minY), maxY)
+        } else {
+            y = minY
+        }
+        return NSPoint(x: x, y: y)
+    }
+
+    /// 屏幕参数或额度条贴边位置变化时，重新把由额度条展开的浮窗对齐到它。
+    func floatingBarLayoutDidChange() {
+        guard window?.isVisible == true, case .floatingBar = anchor, let store else { return }
+        position(statusButton: nil)
+        _ = store
     }
 
     func popupOrigin(icon: NSRect, popup: NSSize, visible: NSRect, gap: CGFloat = 10, margin: CGFloat = 8) -> NSPoint {

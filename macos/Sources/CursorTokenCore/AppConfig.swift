@@ -366,12 +366,47 @@ public struct AppConfig: Equatable, Sendable {
     public var storedSessionToken: String
     /// 菜单栏图标固定展示的账号；空表示跟随当前账号。与 Windows 的 tray_account_id 一致，只存本机、不参与云同步。
     public var trayAccountId: String = ""
+    /// 悬浮额度条：贴屏幕左/右侧的常驻额度条，点击展开与菜单栏相同的浮窗。只存本机、不参与云同步。
+    public var floatingBarEnabled: Bool = true
+    /// `left` or `right`。只存本机、不参与云同步。
+    public var floatingBarSide: String = "right"
+    /// 悬浮额度条不透明度（0.2...1.0，步进 0.05）。只存本机、不参与云同步。
+    public var floatingBarOpacity: Double = 1.0
+    /// 悬浮额度条进度口径：`quota`（剩余额度）或 `count`（今日已用次数 ÷ 每日目标次数）。只存本机。
+    public var floatingBarMetric: String = "quota"
+    public var floatingBarCursorDailyTarget: Int = 20
+    public var floatingBarDoubaoDailyTarget: Int = 20
 
     public static let displayModes: Set<String> = ["ring", "number", "dot"]
     public static let colorModes: Set<String> = ["system", "light", "dark"]
+    public static let floatingBarSides: Set<String> = ["left", "right"]
+    public static let floatingBarMetrics: Set<String> = ["quota", "count"]
+    public static let floatingBarOpacityRange: ClosedRange<Double> = 0.2...1.0
+    public static let floatingBarDailyTargetRange: ClosedRange<Int> = 1...999
+    public static let floatingBarDefaultDailyTarget = 20
 
     public static func normalizeColorMode(_ raw: String) -> String {
         RustCore.string("normalize_appearance", ["input": raw])
+    }
+
+    public static func normalizeFloatingBarSide(_ raw: String) -> String {
+        let side = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        return floatingBarSides.contains(side) ? side : "right"
+    }
+
+    public static func normalizeFloatingBarOpacity(_ raw: Double) -> Double {
+        guard raw.isFinite else { return 1.0 }
+        let clamped = min(floatingBarOpacityRange.upperBound, max(floatingBarOpacityRange.lowerBound, raw))
+        return (clamped * 20).rounded() / 20
+    }
+
+    public static func normalizeFloatingBarMetric(_ raw: String) -> String {
+        let metric = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        return floatingBarMetrics.contains(metric) ? metric : "quota"
+    }
+
+    public static func normalizeFloatingBarDailyTarget(_ raw: Int) -> Int {
+        raw <= 0 ? floatingBarDefaultDailyTarget : min(floatingBarDailyTargetRange.upperBound, max(floatingBarDailyTargetRange.lowerBound, raw))
     }
 
     public static let `default` = AppConfig(
@@ -1017,6 +1052,17 @@ public enum ConfigStore {
         let mode = ((raw["tray_display_mode"] as? String) ?? "ring").trimmingCharacters(in: .whitespaces).lowercased()
         cfg.trayDisplayMode = AppConfig.displayModes.contains(mode) ? mode : "ring"
         cfg.colorMode = AppConfig.normalizeColorMode((raw["color_mode"] as? String) ?? "system")
+        cfg.floatingBarEnabled = (raw["floating_bar_enabled"] as? Bool) ?? true
+        cfg.floatingBarSide = AppConfig.normalizeFloatingBarSide((raw["floating_bar_side"] as? String) ?? "right")
+        let rawOpacity = doubleValue(raw["floating_bar_opacity"]) ?? 1.0
+        cfg.floatingBarOpacity = AppConfig.normalizeFloatingBarOpacity(rawOpacity)
+        cfg.floatingBarMetric = AppConfig.normalizeFloatingBarMetric((raw["floating_bar_metric"] as? String) ?? "quota")
+        cfg.floatingBarCursorDailyTarget = AppConfig.normalizeFloatingBarDailyTarget(
+            intValue(raw["floating_bar_cursor_daily_target"]) ?? AppConfig.floatingBarDefaultDailyTarget
+        )
+        cfg.floatingBarDoubaoDailyTarget = AppConfig.normalizeFloatingBarDailyTarget(
+            intValue(raw["floating_bar_doubao_daily_target"]) ?? AppConfig.floatingBarDefaultDailyTarget
+        )
         if let v = doubleValue(raw["monthly_plan_usd"]) { cfg.monthlyPlanUsd = UsageEvents.clampMonthlyPlanUsd(v) }
         if let v = doubleValue(raw["actual_cny"]) { cfg.actualCny = UsageEvents.clampActualCny(v) }
         if let v = doubleValue(raw["usd_cny_rate"]) {
@@ -1406,6 +1452,12 @@ public enum ConfigStore {
             "update_installed_asset_id": cfg.updateInstalledAssetId,
             "tray_display_mode": cfg.trayDisplayMode,
             "color_mode": AppConfig.normalizeColorMode(cfg.colorMode),
+            "floating_bar_enabled": cfg.floatingBarEnabled,
+            "floating_bar_side": AppConfig.normalizeFloatingBarSide(cfg.floatingBarSide),
+            "floating_bar_opacity": AppConfig.normalizeFloatingBarOpacity(cfg.floatingBarOpacity),
+            "floating_bar_metric": AppConfig.normalizeFloatingBarMetric(cfg.floatingBarMetric),
+            "floating_bar_cursor_daily_target": AppConfig.normalizeFloatingBarDailyTarget(cfg.floatingBarCursorDailyTarget),
+            "floating_bar_doubao_daily_target": AppConfig.normalizeFloatingBarDailyTarget(cfg.floatingBarDoubaoDailyTarget),
             "monthly_plan_usd": cfg.monthlyPlanUsd,
             "actual_cny": cfg.actualCny,
             "usd_cny_rate": cfg.usdCnyRate,

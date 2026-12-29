@@ -201,6 +201,8 @@ final class AppStore: ObservableObject {
         ColorModeAppearance.apply(config.colorMode)
         SettingsWindowController.shared.applyAppearance(config.colorMode)
         FlyoutWindowController.shared.applyAppearance(config.colorMode)
+        FloatingQuotaBarController.shared.applyAppearance(config.colorMode)
+        FloatingProgressWindowController.shared.applyAppearance(config.colorMode)
     }
 
     func copySummary() {

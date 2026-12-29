@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let store = AppStore()
         self.store = store
         statusItem = StatusItemController(store: store)
+        FloatingQuotaBarController.shared.start(store: store)
         store.start()
         listenForInstanceIpc()
         if let action { applyLaunchAction(action) }
@@ -47,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         statusItem?.ensureVisible()
+        if let store { FloatingQuotaBarController.shared.refresh(store: store) }
+        FlyoutWindowController.shared.floatingBarLayoutDidChange()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
