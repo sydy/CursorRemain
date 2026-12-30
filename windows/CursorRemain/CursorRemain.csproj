@@ -3,6 +3,8 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- UIAutomationClient/UIAutomationTypes 随 WPF 配置提供，用于驱动豆包客户端完成每日签到 -->
+    <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationIcon>..\..\assets\app_icon.ico</ApplicationIcon>
@@ -37,6 +39,8 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
+    <Using Include="System.Net.Http" />
+    <Using Include="System.IO" />
     <Compile Remove="ReportForm.cs" />
     <Compile Remove="CompareForm.cs" />
     <ProjectReference Include="..\CursorTokenCore\CursorTokenCore.csproj" />

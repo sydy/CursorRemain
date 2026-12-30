@@ -245,7 +245,11 @@ sealed partial class TrayContext
         if (doubao is not null) ApplyDoubaoOutcome(doubao);
         else if (cfg.ActiveDoubaoAccount is null) { _doubaoUsage = null; _doubaoError = null; _doubaoUpdated = null; }
         UpdateUi();
-        if (collect) await SyncCursorEventsAsync(outcomes);
+        if (collect)
+        {
+            await SyncCursorEventsAsync(outcomes);
+            UpdateUi();
+        }
         OnUi(() =>
         {
             foreach (var n in notices)

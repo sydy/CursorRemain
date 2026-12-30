@@ -35,12 +35,54 @@ sealed class SettingsForm : Form
     readonly CheckBox _exhaust = new FlatCheck { Text = "", Margin = Padding.Empty };
     readonly ComboBox _mode = new FlatCombo { Width = 200 };
     readonly AppearanceSegment _appearance = new();
+    readonly CheckBox _floatingBarEnabled = new FlatCheck { Text = "", Margin = Padding.Empty };
+    readonly FloatingBarSideSegment _floatingBarSide = new();
+    readonly FloatingBarOpacitySlider _floatingBarOpacity = new();
+    readonly FloatingBarMetricSegment _floatingBarMetric = new();
+    readonly FlatUnitField _floatingBarCursorTarget = new()
+    {
+        Unit = "次",
+        Minimum = AppConfig.FloatingBarMinDailyTarget,
+        Maximum = AppConfig.FloatingBarMaxDailyTarget,
+    };
+    readonly FlatUnitField _floatingBarDoubaoTarget = new()
+    {
+        Unit = "次",
+        Minimum = AppConfig.FloatingBarMinDailyTarget,
+        Maximum = AppConfig.FloatingBarMaxDailyTarget,
+    };
+    readonly Panel _floatingBarTargetRow;
+    readonly HintDot _floatingBarSideInfo = UiChrome.Hint(
+        "贴在屏幕左侧或右侧，进度线等长，整体与进度窗上下对齐。",
+        "选择贴边位置。Cursor 与豆包两条发丝线使用等长满格尺度、上下排列，整体高度与简洁进度窗一致并上下对齐；以低透明度同色底线标示满格范围，不画突出边界的刻度，点击边缘透明区域弹出简洁进度窗（窗内为更易读的圆角胶囊进度条）。");
+    readonly HintDot _floatingBarOpacityInfo = UiChrome.Hint(
+        "越低越透明，最低 20%。",
+        "调节悬浮额度条的不透明度；数值越低越透明，20% 为最低可读值。");
+    readonly HintDot _floatingBarMetricInfo = UiChrome.Hint(
+        "默认额度，可切换为今日次数。",
+        "额度：发丝线按剩余额度比例显示。次数：发丝线按今日已用次数 ÷ 每日目标次数显示，类似手表计步，每走到 100% 即换色并从头继续累计下一轮。");
+    readonly HintDot _floatingBarTargetInfo = UiChrome.Hint(
+        "按平台分别统计，次日零点重置。",
+        "Cursor 发丝线统计今日 Cursor 请求次数，豆包发丝线统计今日豆包对话次数；目标范围 1–999 次，次日零点自动重置。");
     readonly CheckBox _auto = new FlatCheck { Text = "", Margin = new Padding(10, 0, 0, 0) };
     readonly CheckBox _autoUpdate = new FlatCheck { Text = "", Margin = Padding.Empty };
     readonly Label _autostartNote = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = Padding.Empty, Text = "下次登录生效" };
     readonly TrayIconPreview _trayPreview = new();
     readonly Button _notifyTest = ActionButton("发送测试通知");
     readonly Label _notifyTestStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 0, 8, 0) };
+    readonly CheckBox _doubaoCheckin = new FlatCheck { Text = "", Margin = Padding.Empty };
+    readonly TextBox _doubaoCheckinTime = new() { Width = 64, MaxLength = 5, PlaceholderText = "09:00" };
+    readonly Label _doubaoCheckinStatus = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 0, 8, 0) };
+    readonly Button _doubaoCheckinNow = ActionButton("立即签到");
+    readonly HintDot _doubaoCheckinInfo = UiChrome.Hint(
+        "每天定时打开豆包客户端活动页完成签到。",
+        "每天在设定时间通过官方豆包桌面客户端打开「免费用豆包工作」活动页完成每日签到；已签到不会重复点击，错过时间会在下次可用时补签，失败最多重试 3 次。");
+    readonly HintDot _doubaoCheckinTimeInfo = UiChrome.Hint(
+        "24 小时制 HH:mm，默认 09:00。",
+        "本地时间 24 小时制 HH:mm，例如 09:00 或 21:30；错过设定时间会在客户端可用时补签。");
+    readonly HintDot _doubaoCheckinNowInfo = UiChrome.Hint(
+        "需要本机已安装并登录豆包桌面客户端。",
+        "手动执行一次签到：通过官方豆包桌面客户端打开活动页，仅点击每日签到卡片；不会直接调用网页接口，避免触发风控影响当天额度。");
     readonly HintDot _intervalInfo = UiChrome.Hint("最短 5 分钟。", "后台多久拉一次额度，最短 5 分钟。");
     readonly HintDot _thresholdInfo = UiChrome.Hint("逗号分隔，例如 50,20,5。", "剩余额度跌破每一档时提醒一次，逗号分隔，例如 50,20,5。");
     readonly HintDot _exhaustInfo = UiChrome.Hint("按本月消耗速度估算。", "按本月消耗速度估算，可能在周期结束前用完时提醒。");
@@ -174,15 +216,16 @@ sealed class SettingsForm : Form
 
     readonly Action<string, string> _testNotify;
     readonly Func<string, IWin32Window?, Task<CursorAccountSwitchResult>>? _switchAccount;
+    readonly Func<Task<string>>? _checkinNow;
 
     bool _importing;
     bool _loading;
     bool _fitting;
     bool _switchingRow;
 
-    public SettingsForm(AppConfig cfg, Action<AppConfig, bool> onSaved, Func<string?, Task<ImportResult>> import, bool startImport, Func<bool, Task<string>> checkUpdate, Action requestRefresh, Action<string, string> testNotify, Func<DateTimeOffset?>? doubaoNextFetch = null, Func<string>? collectorStatusText = null, Func<string, IWin32Window?, Task<CursorAccountSwitchResult>>? switchAccount = null)
+    public SettingsForm(AppConfig cfg, Action<AppConfig, bool> onSaved, Func<string?, Task<ImportResult>> import, bool startImport, Func<bool, Task<string>> checkUpdate, Action requestRefresh, Action<string, string> testNotify, Func<DateTimeOffset?>? doubaoNextFetch = null, Func<string>? collectorStatusText = null, Func<string, IWin32Window?, Task<CursorAccountSwitchResult>>? switchAccount = null, Func<Task<string>>? checkinNow = null)
     {
-        _cfg = cfg; _onSaved = onSaved; _import = import; _checkUpdateAction = checkUpdate; _requestRefresh = requestRefresh; _testNotify = testNotify; _doubaoNextFetch = doubaoNextFetch; _collectorStatusText = collectorStatusText; _switchAccount = switchAccount;
+        _cfg = cfg; _onSaved = onSaved; _import = import; _checkUpdateAction = checkUpdate; _requestRefresh = requestRefresh; _testNotify = testNotify; _doubaoNextFetch = doubaoNextFetch; _collectorStatusText = collectorStatusText; _switchAccount = switchAccount; _checkinNow = checkinNow;
         SuspendLayout();
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
@@ -199,6 +242,37 @@ sealed class SettingsForm : Form
         _kind.Items.AddRange(["长期账号", "临时账号"]);
         _mode.SelectedValueChanged += (_, _) => RefreshTrayPreview();
         _notifyTest.Click += (_, _) => SendTestNotification();
+        _doubaoCheckin.CheckedChanged += (_, _) =>
+        {
+            UpdateDoubaoCheckinControls();
+            if (_loading) return;
+            _cfg.DoubaoCheckinEnabled = _doubaoCheckin.Checked;
+            NotifySaved(reconcile: false);
+        };
+        _doubaoCheckinTime.Leave += (_, _) =>
+        {
+            if (_loading) return;
+            var normalized = AppConfig.NormalizeDoubaoCheckinTime(_doubaoCheckinTime.Text);
+            _doubaoCheckinTime.Text = normalized;
+            if (_cfg.DoubaoCheckinTime == normalized) return;
+            _cfg.DoubaoCheckinTime = normalized;
+            NotifySaved(reconcile: false);
+        };
+        _doubaoCheckinNow.Click += async (_, _) =>
+        {
+            if (_checkinNow is null || !_doubaoCheckinNow.Enabled) return;
+            _doubaoCheckinNow.Enabled = false;
+            SetDoubaoCheckinStatus("正在打开豆包客户端签到…");
+            try
+            {
+                await _checkinNow();
+                if (!IsDisposed) SetDoubaoCheckinStatus(DoubaoCheckinPolicy.FormatStatus(_cfg));
+            }
+            finally
+            {
+                if (!IsDisposed) _doubaoCheckinNow.Enabled = true;
+            }
+        };
         _endAtRow = FollowRow(_endAt);
         _startRow = FieldRow("开始时间", _startAt, FormTone.FieldWidthFill, side: false);
         _durationRow = FieldRow("有效时间", DurationFields(), FormTone.FieldWidthFill, side: false);
@@ -226,6 +300,7 @@ sealed class SettingsForm : Form
         _cloudAuthRow = FieldRow("", _cloudAuth);
         _cloudActionsRow = FieldRow("操作", _cloudActions);
         _cloudAccountRow = FieldRow("账号", _cloudAccount);
+        _floatingBarTargetRow = FieldRow("目标次数", FloatingBarTargetFields(), FormTone.FieldMaxWidth, _floatingBarTargetInfo);
         _tokenFrame = UiChrome.Frame(_token, 90);
         _tokenFrame.Padding = new Padding(8, 6, 8, 6);
         _tokenFrame.MinimumSize = new Size(0, 88);
@@ -282,11 +357,23 @@ sealed class SettingsForm : Form
             DividerRow(),
             FieldRow("启用耗尽风险通知", _exhaust, FormTone.FieldMaxWidth, _exhaustInfo),
             DividerRow(),
-            FieldRow("测试通知", ImportRow(_notifyTestStatus, _notifyTest))));
+            FieldRow("测试通知", ImportRow(_notifyTestStatus, _notifyTest)),
+            SectionCaption("豆包定时签到"),
+            FieldRow("定时自动签到", _doubaoCheckin, FormTone.FieldMaxWidth, _doubaoCheckinInfo),
+            DividerRow(),
+            FieldRow("签到时间", _doubaoCheckinTime, FormTone.FieldWidthShort, _doubaoCheckinTimeInfo),
+            DividerRow(),
+            FieldRow("立即签到", ImportRow(_doubaoCheckinStatus, _doubaoCheckinNow), FormTone.FieldMaxWidth, _doubaoCheckinNowInfo)));
         _tabs.AddPage(SettingsLayout.TrayTab, MakeTab(
             UiChrome.Heading("托盘与启动", first: true),
             SectionCaption("外观"),
             FieldRow("颜色", _appearance, AppearanceSegment.DesignWidth),
+            SectionCaption("悬浮额度条"),
+            FieldRow("显示悬浮额度条", _floatingBarEnabled),
+            FieldRow("贴边位置", _floatingBarSide, FloatingBarSideSegment.DesignWidth, _floatingBarSideInfo),
+            FieldRow("透明度", _floatingBarOpacity, FloatingBarOpacitySlider.DesignWidth, _floatingBarOpacityInfo),
+            FieldRow("进度显示", _floatingBarMetric, FloatingBarMetricSegment.DesignWidth, _floatingBarMetricInfo),
+            _floatingBarTargetRow,
             SectionCaption("菜单栏图标"),
             FieldRow("图标样式", ImportRow(_mode, _trayPreview), FormTone.FieldWidthCombo + 40),
             FieldRow("展示账号", _trayAccount, FormTone.FieldWidthCombo + 40,
@@ -337,6 +424,44 @@ sealed class SettingsForm : Form
         {
             if (_loading) return;
             _cfg.ColorMode = _appearance.Value;
+            NotifySaved();
+        };
+        _floatingBarEnabled.CheckedChanged += (_, _) =>
+        {
+            UpdateFloatingBarControls();
+            if (_loading) return;
+            _cfg.FloatingBarEnabled = _floatingBarEnabled.Checked;
+            NotifySaved();
+        };
+        _floatingBarSide.SelectionChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _cfg.FloatingBarSide = AppConfig.NormalizeFloatingBarSide(_floatingBarSide.Value);
+            NotifySaved();
+        };
+        _floatingBarOpacity.ValueChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _cfg.FloatingBarOpacity = AppConfig.NormalizeFloatingBarOpacity(_floatingBarOpacity.Value);
+            NotifySaved();
+        };
+        _floatingBarMetric.SelectionChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _cfg.FloatingBarMetric = AppConfig.NormalizeFloatingBarMetric(_floatingBarMetric.Value);
+            UpdateFloatingBarControls();
+            NotifySaved();
+        };
+        _floatingBarCursorTarget.ValueChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _cfg.FloatingBarCursorDailyTarget = AppConfig.NormalizeFloatingBarDailyTarget((int)_floatingBarCursorTarget.Value);
+            NotifySaved();
+        };
+        _floatingBarDoubaoTarget.ValueChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _cfg.FloatingBarDoubaoDailyTarget = AppConfig.NormalizeFloatingBarDailyTarget((int)_floatingBarDoubaoTarget.Value);
             NotifySaved();
         };
         _accountCheck.Click += (_, _) =>
@@ -864,6 +989,9 @@ sealed class SettingsForm : Form
             var floor = form == null ? 0 : Math.Max(80, form.ClientSize.Width
                 - UiLayout.ScalePx(SettingsLayout.NavWidth, fdpi)
                 - UiLayout.ScalePx(SettingsLayout.PagePadding * 2, fdpi)) + body.Padding.Horizontal;
+            // 页面出现纵向滚动条时 ClientSize 已扣掉滚动条宽度，按窗体推算的下界也要同步扣除，
+            // 否则右侧字段会伸到滚动条下面被裁掉一半。
+            if (page.VerticalScroll.Visible) floor = Math.Max(80, floor - SystemInformation.VerticalScrollBarWidth);
             var w = Math.Max(floor, page.ClientSize.Width);
             body.Width = w;
             var inner = Math.Max(80, w - body.Padding.Horizontal);
@@ -1441,6 +1569,17 @@ sealed class SettingsForm : Form
             var trayIdx = cfg.CursorAccounts.FindIndex(a => a.Id == cfg.TrayAccountId);
             _trayAccount.SelectedIndex = trayIdx >= 0 ? trayIdx + 1 : 0;
             _appearance.Value = cfg.ColorMode;
+            _floatingBarEnabled.Checked = cfg.FloatingBarEnabled;
+            _floatingBarSide.Value = AppConfig.NormalizeFloatingBarSide(cfg.FloatingBarSide);
+            _floatingBarOpacity.Value = AppConfig.NormalizeFloatingBarOpacity(cfg.FloatingBarOpacity);
+            _floatingBarMetric.Value = AppConfig.NormalizeFloatingBarMetric(cfg.FloatingBarMetric);
+            _floatingBarCursorTarget.Value = AppConfig.NormalizeFloatingBarDailyTarget(cfg.FloatingBarCursorDailyTarget);
+            _floatingBarDoubaoTarget.Value = AppConfig.NormalizeFloatingBarDailyTarget(cfg.FloatingBarDoubaoDailyTarget);
+            UpdateFloatingBarControls();
+            _doubaoCheckin.Checked = cfg.DoubaoCheckinEnabled;
+            _doubaoCheckinTime.Text = AppConfig.NormalizeDoubaoCheckinTime(cfg.DoubaoCheckinTime);
+            SetDoubaoCheckinStatus(DoubaoCheckinPolicy.FormatStatus(cfg));
+            UpdateDoubaoCheckinControls();
             _auto.Checked = cfg.AutostartEnabled;
             _autoUpdate.Checked = cfg.AutoUpdateEnabled;
             _updateVersion.Text = AppUpdate.DisplayVersion();
@@ -1519,6 +1658,69 @@ sealed class SettingsForm : Form
         _cloudDataPassphraseRow.Visible = loggedOut && envelope;
         _cloudDataPassphraseConfirmRow.Visible = loggedOut && envelope;
         _cloudGenerateKey.Visible = loggedOut && envelope;
+    }
+
+    public void SetDoubaoCheckinStatus(string text)
+    {
+        if (IsDisposed) return;
+        _doubaoCheckinStatus.Text = text ?? "";
+        _doubaoCheckinStatus.Parent?.PerformLayout();
+    }
+
+    void UpdateDoubaoCheckinControls()
+    {
+        var enabled = _doubaoCheckin.Checked;
+        _doubaoCheckinTime.Enabled = enabled;
+        _doubaoCheckinTime.ForeColor = enabled ? UiChrome.ColorOf(UiChrome.Tone.Text) : UiChrome.ColorOf(UiChrome.Tone.Secondary);
+    }
+
+    void UpdateFloatingBarControls()
+    {
+        var enabled = _floatingBarEnabled.Checked;
+        var countMode = AppConfig.NormalizeFloatingBarMetric(_floatingBarMetric.Value) == "count";
+        _floatingBarSide.Enabled = enabled;
+        _floatingBarOpacity.Enabled = enabled;
+        _floatingBarMetric.Enabled = enabled;
+        _floatingBarCursorTarget.Enabled = enabled;
+        _floatingBarDoubaoTarget.Enabled = enabled;
+        _floatingBarTargetRow.Visible = countMode;
+    }
+
+    FlowLayoutPanel FloatingBarTargetFields()
+    {
+        var row = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight,
+            Margin = Padding.Empty,
+        };
+        var cursorFrame = UiChrome.Frame(_floatingBarCursorTarget);
+        cursorFrame.Dock = DockStyle.None;
+        cursorFrame.Width = FormTone.FieldWidthDuration;
+        cursorFrame.Margin = Padding.Empty;
+        var doubaoFrame = UiChrome.Frame(_floatingBarDoubaoTarget);
+        doubaoFrame.Dock = DockStyle.None;
+        doubaoFrame.Width = FormTone.FieldWidthDuration;
+        doubaoFrame.Margin = Padding.Empty;
+        row.Controls.Add(new Label
+        {
+            Text = "Cursor",
+            AutoSize = true,
+            ForeColor = Color.DimGray,
+            Margin = new Padding(0, 7, 6, 0),
+        });
+        row.Controls.Add(cursorFrame);
+        row.Controls.Add(new Label
+        {
+            Text = "豆包",
+            AutoSize = true,
+            ForeColor = Color.DimGray,
+            Margin = new Padding(12, 7, 6, 0),
+        });
+        row.Controls.Add(doubaoFrame);
+        return row;
     }
 
     async Task ApplyStorageAsync(string mode, string previous)
@@ -1991,6 +2193,14 @@ sealed class SettingsForm : Form
         _cfg.NotifyEnabled = _notify.Checked;
         _cfg.NotifyExhaustionRisk = _exhaust.Checked;
         _cfg.ColorMode = _appearance.Value;
+        _cfg.FloatingBarEnabled = _floatingBarEnabled.Checked;
+        _cfg.FloatingBarSide = AppConfig.NormalizeFloatingBarSide(_floatingBarSide.Value);
+        _cfg.FloatingBarOpacity = AppConfig.NormalizeFloatingBarOpacity(_floatingBarOpacity.Value);
+        _cfg.FloatingBarMetric = AppConfig.NormalizeFloatingBarMetric(_floatingBarMetric.Value);
+        _cfg.FloatingBarCursorDailyTarget = AppConfig.NormalizeFloatingBarDailyTarget((int)_floatingBarCursorTarget.Value);
+        _cfg.FloatingBarDoubaoDailyTarget = AppConfig.NormalizeFloatingBarDailyTarget((int)_floatingBarDoubaoTarget.Value);
+        _cfg.DoubaoCheckinEnabled = _doubaoCheckin.Checked;
+        _cfg.DoubaoCheckinTime = AppConfig.NormalizeDoubaoCheckinTime(_doubaoCheckinTime.Text);
         _cfg.TrayDisplayMode = _mode.SelectedIndex switch { 1 => "number", 2 => "dot", _ => "ring" };
         var trayIdx = _trayAccount.SelectedIndex;
         _cfg.SetTrayAccount(trayIdx > 0 && trayIdx - 1 < _cfg.CursorAccounts.Count ? _cfg.CursorAccounts[trayIdx - 1].Id : "");

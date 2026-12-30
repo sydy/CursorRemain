@@ -776,6 +776,18 @@ static class UiChrome
                 segment.BackColor = window;
                 segment.Invalidate();
                 return;
+            case FloatingBarSideSegment floatingSide:
+                floatingSide.BackColor = window;
+                floatingSide.Invalidate();
+                return;
+            case FloatingBarMetricSegment floatingMetric:
+                floatingMetric.BackColor = window;
+                floatingMetric.Invalidate();
+                return;
+            case FloatingBarOpacitySlider floatingOpacity:
+                floatingOpacity.BackColor = window;
+                floatingOpacity.Invalidate();
+                return;
             case FieldRowPanel row:
                 row.BackColor = window;
                 row.ForeColor = text;
@@ -4403,5 +4415,461 @@ sealed class DarkScrollCover : Control
         _drag = false;
         Capture = false;
         Invalidate();
+    }
+}
+
+/// <summary>贴边位置分段控件（左侧 / 右侧），与颜色分段控件同一套胶囊外观。</summary>
+sealed class FloatingBarSideSegment : Control
+{
+    public event EventHandler? SelectionChanged;
+
+    readonly record struct Segment(string Value, string Title, int Width);
+
+    static readonly Segment[] Segments =
+    [
+        new("left", "左侧", 64),
+        new("right", "右侧", 64),
+    ];
+
+    public static int DesignWidth { get; } = 4 + Segments.Sum(s => s.Width);
+
+    string _value = "right";
+    readonly List<Rectangle> _hits = [];
+
+    public string Value
+    {
+        get => _value;
+        set
+        {
+            var next = AppConfig.NormalizeFloatingBarSide(value);
+            if (next == _value) return;
+            _value = next;
+            var title = Segments.First(s => s.Value == next).Title;
+            AccessibleName = "贴边位置 " + title;
+            Invalidate();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public FloatingBarSideSegment()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        TabStop = true;
+        Cursor = Cursors.Hand;
+        AccessibleName = "贴边位置 右侧";
+        Height = FormTone.FieldHeight;
+        Width = DesignWidth;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        Focus();
+        var hit = Hit(e.Location);
+        if (hit is not null) Value = hit;
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        base.OnEnabledChanged(e);
+        Invalidate();
+    }
+
+    protected override bool IsInputKey(Keys keyData) =>
+        keyData is Keys.Left or Keys.Right || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        var index = Array.FindIndex(Segments, s => s.Value == _value);
+        if (e.KeyCode == Keys.Left && index > 0)
+        {
+            Value = Segments[index - 1].Value;
+            e.Handled = true;
+        }
+        else if (e.KeyCode == Keys.Right && index >= 0 && index < Segments.Length - 1)
+        {
+            Value = Segments[index + 1].Value;
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
+    string? Hit(Point pt)
+    {
+        for (var i = 0; i < _hits.Count && i < Segments.Length; i++)
+            if (_hits[i].Contains(pt)) return Segments[i].Value;
+        return null;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var pal = UiChrome.Tone;
+        var light = UiChrome.UseLightTheme();
+        var track = UiChrome.ColorOf(light ? pal.Button : pal.Header);
+        var chip = UiChrome.ColorOf(light ? pal.Field : pal.ButtonHover);
+        var text = UiChrome.ColorOf(Enabled ? pal.Text : pal.Secondary);
+        var dpi = DeviceDpi > 0 ? DeviceDpi : 96;
+        int S(int px) => UiLayout.ScalePx(px, dpi);
+        var pad = Math.Max(1, S(2));
+        var bounds = ClientRectangle;
+        bounds.Inflate(-1, -1);
+        if (bounds.Width < 4 || bounds.Height < 4) return;
+
+        using (var path = UiChrome.RoundRect(bounds, S(8)))
+        using (var brush = new SolidBrush(track))
+            g.FillPath(brush, path);
+
+        using var font = UiChrome.UiFont(9f);
+        _hits.Clear();
+        var x = bounds.X + pad;
+        var y = bounds.Y + pad;
+        var h = Math.Max(8, bounds.Height - pad * 2);
+        foreach (var seg in Segments)
+        {
+            var w = S(seg.Width);
+            if (x + w > bounds.Right - pad) w = Math.Max(8, bounds.Right - pad - x);
+            var box = new Rectangle(x, y, w, h);
+            _hits.Add(box);
+            if (seg.Value == _value)
+            {
+                var chipBox = box;
+                chipBox.Inflate(-1, -1);
+                using var chipPath = UiChrome.RoundRect(chipBox, S(6));
+                using var chipBrush = new SolidBrush(chip);
+                g.FillPath(chipBrush, chipPath);
+            }
+            TextRenderer.DrawText(g, seg.Title, font, box, text,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            x += w;
+        }
+    }
+}
+
+/// <summary>悬浮额度条进度类型分段：额度 / 次数。</summary>
+sealed class FloatingBarMetricSegment : Control
+{
+    public event EventHandler? SelectionChanged;
+
+    readonly record struct Segment(string Value, string Title, int Width);
+
+    static readonly Segment[] Segments =
+    [
+        new("quota", "额度", 64),
+        new("count", "次数", 64),
+    ];
+
+    public static int DesignWidth { get; } = 4 + Segments.Sum(s => s.Width);
+
+    string _value = "quota";
+    readonly List<Rectangle> _hits = [];
+
+    public string Value
+    {
+        get => _value;
+        set
+        {
+            var next = AppConfig.NormalizeFloatingBarMetric(value);
+            if (next == _value) return;
+            _value = next;
+            var title = Segments.First(s => s.Value == next).Title;
+            AccessibleName = "进度显示 " + title;
+            Invalidate();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public FloatingBarMetricSegment()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        TabStop = true;
+        Cursor = Cursors.Hand;
+        AccessibleName = "进度显示 额度";
+        Height = FormTone.FieldHeight;
+        Width = DesignWidth;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        Focus();
+        var hit = Hit(e.Location);
+        if (hit is not null) Value = hit;
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        base.OnEnabledChanged(e);
+        Invalidate();
+    }
+
+    protected override bool IsInputKey(Keys keyData) =>
+        keyData is Keys.Left or Keys.Right || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        var index = Array.FindIndex(Segments, s => s.Value == _value);
+        if (e.KeyCode == Keys.Left && index > 0)
+        {
+            Value = Segments[index - 1].Value;
+            e.Handled = true;
+        }
+        else if (e.KeyCode == Keys.Right && index >= 0 && index < Segments.Length - 1)
+        {
+            Value = Segments[index + 1].Value;
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
+    string? Hit(Point pt)
+    {
+        for (var i = 0; i < _hits.Count && i < Segments.Length; i++)
+            if (_hits[i].Contains(pt)) return Segments[i].Value;
+        return null;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var pal = UiChrome.Tone;
+        var light = UiChrome.UseLightTheme();
+        var track = UiChrome.ColorOf(light ? pal.Button : pal.Header);
+        var chip = UiChrome.ColorOf(light ? pal.Field : pal.ButtonHover);
+        var text = UiChrome.ColorOf(Enabled ? pal.Text : pal.Secondary);
+        var dpi = DeviceDpi > 0 ? DeviceDpi : 96;
+        int S(int px) => UiLayout.ScalePx(px, dpi);
+        var pad = Math.Max(1, S(2));
+        var bounds = ClientRectangle;
+        bounds.Inflate(-1, -1);
+        if (bounds.Width < 4 || bounds.Height < 4) return;
+
+        using (var path = UiChrome.RoundRect(bounds, S(8)))
+        using (var brush = new SolidBrush(track))
+            g.FillPath(brush, path);
+
+        using var font = UiChrome.UiFont(9f);
+        _hits.Clear();
+        var x = bounds.X + pad;
+        var y = bounds.Y + pad;
+        var h = Math.Max(8, bounds.Height - pad * 2);
+        foreach (var seg in Segments)
+        {
+            var w = S(seg.Width);
+            if (x + w > bounds.Right - pad) w = Math.Max(8, bounds.Right - pad - x);
+            var box = new Rectangle(x, y, w, h);
+            _hits.Add(box);
+            if (seg.Value == _value)
+            {
+                var chipBox = box;
+                chipBox.Inflate(-1, -1);
+                using var chipPath = UiChrome.RoundRect(chipBox, S(6));
+                using var chipBrush = new SolidBrush(chip);
+                g.FillPath(chipBrush, chipPath);
+            }
+            TextRenderer.DrawText(g, seg.Title, font, box, text,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            x += w;
+        }
+    }
+}
+
+/// <summary>悬浮额度条透明度滑块：20%–100%，5% 步进，拖动时只更新预览，松手后才提交保存。</summary>
+sealed class FloatingBarOpacitySlider : Control
+{
+    public event EventHandler? ValueChanged;
+
+    public static int DesignWidth => 228;
+    const double Min = AppConfig.FloatingBarMinOpacity;
+    const double Max = 1.0;
+    const double Step = AppConfig.FloatingBarOpacityStep;
+
+    double _value = 1.0;
+    double _dragStartValue = 1.0;
+    bool _dragging;
+    bool _hover;
+
+    public double Value
+    {
+        get => _value;
+        set
+        {
+            var next = AppConfig.NormalizeFloatingBarOpacity(value);
+            if (Math.Abs(next - _value) < 0.0005) return;
+            _value = next;
+            AccessibleDescription = "透明度 " + (int)Math.Round(_value * 100) + "%";
+            Invalidate();
+        }
+    }
+
+    public FloatingBarOpacitySlider()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        TabStop = true;
+        Cursor = Cursors.Hand;
+        AccessibleName = "透明度";
+        AccessibleDescription = "透明度 100%";
+        Height = FormTone.FieldHeight;
+        Width = DesignWidth;
+    }
+
+    float Scale() => UiLayout.DpiScale(DeviceDpi > 0 ? DeviceDpi : 96);
+    float TrackLeft(float s) => 7f * s;
+    float TrackRight(float s) => Math.Max(TrackLeft(s) + 4f * s, ClientSize.Width - 46f * s);
+
+    float ValueToX(double value, float s)
+    {
+        var t = (float)((Math.Clamp(value, Min, Max) - Min) / (Max - Min));
+        return TrackLeft(s) + (TrackRight(s) - TrackLeft(s)) * t;
+    }
+
+    double ValueAtX(float x, float s)
+    {
+        var l = TrackLeft(s);
+        var r = TrackRight(s);
+        var t = r <= l ? 0 : (x - l) / (r - l);
+        var raw = Min + Math.Clamp(t, 0f, 1f) * (Max - Min);
+        return AppConfig.NormalizeFloatingBarOpacity(raw);
+    }
+
+    void CommitValue(double raw)
+    {
+        var next = AppConfig.NormalizeFloatingBarOpacity(raw);
+        if (Math.Abs(next - _value) < 0.0005) return;
+        Value = next;
+        ValueChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        _hover = true;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _hover = false;
+        Invalidate();
+    }
+
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        base.OnEnabledChanged(e);
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left || !Enabled) return;
+        Focus();
+        _dragging = true;
+        _dragStartValue = _value;
+        Capture = true;
+        Value = ValueAtX(e.X, Scale());
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (_dragging)
+            Value = ValueAtX(e.X, Scale());
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left && _dragging)
+        {
+            _dragging = false;
+            Capture = false;
+            var final = ValueAtX(e.X, Scale());
+            Value = final;
+            if (Math.Abs(final - _dragStartValue) >= 0.0005)
+                ValueChanged?.Invoke(this, EventArgs.Empty);
+            Invalidate();
+        }
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (_dragging && !Capture)
+        {
+            _dragging = false;
+            Invalidate();
+        }
+    }
+
+    protected override bool IsInputKey(Keys keyData) =>
+        keyData is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (!Enabled) { base.OnKeyDown(e); return; }
+        var steps = (int)Math.Round((_value - Min) / Step);
+        var maxSteps = (int)Math.Round((Max - Min) / Step);
+        var next = steps;
+        switch (e.KeyCode)
+        {
+            case Keys.Left or Keys.Down: next = Math.Max(0, steps - 1); break;
+            case Keys.Right or Keys.Up: next = Math.Min(maxSteps, steps + 1); break;
+            case Keys.Home: next = 0; break;
+            case Keys.End: next = maxSteps; break;
+            default: base.OnKeyDown(e); return;
+        }
+        if (next != steps) CommitValue(Min + next * Step);
+        e.Handled = true;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var pal = UiChrome.Tone;
+        var light = UiChrome.UseLightTheme();
+        var s = Scale();
+        var bounds = ClientRectangle;
+        if (bounds.Width < 8 || bounds.Height < 4) return;
+        using (var bg = new SolidBrush(BackColor))
+            g.FillRectangle(bg, bounds);
+
+        var cy = bounds.Height / 2f;
+        var l = TrackLeft(s);
+        var r = TrackRight(s);
+        var trackH = 4f * s;
+        var track = new RectangleF(l, cy - trackH / 2f, Math.Max(trackH, r - l), trackH);
+        var trackColor = Enabled
+            ? UiChrome.ColorOf(light ? pal.Stroke : pal.ButtonHover)
+            : Color.FromArgb(90, UiChrome.ColorOf(pal.Stroke));
+        using (var path = UiChrome.RoundRect(track, trackH / 2f))
+        using (var br = new SolidBrush(trackColor))
+            g.FillPath(br, path);
+
+        var knobX = ValueToX(_value, s);
+        var fill = new RectangleF(l, cy - trackH / 2f, Math.Max(trackH, knobX - l), trackH);
+        var accent = Enabled ? UiChrome.ColorOf(pal.Accent) : UiChrome.ColorOf(pal.Secondary);
+        using (var path = UiChrome.RoundRect(fill, trackH / 2f))
+        using (var br = new SolidBrush(Enabled ? accent : Color.FromArgb(120, accent)))
+            g.FillPath(br, path);
+
+        var radius = ((_hover || _dragging) && Enabled ? 8f : 7f) * s;
+        using (var shadow = new SolidBrush(Color.FromArgb(light ? 26 : 48, 0, 0, 0)))
+            g.FillEllipse(shadow, knobX - radius, cy - radius + 1f * s, radius * 2f, radius * 2f);
+        var knobRect = new RectangleF(knobX - radius, cy - radius, radius * 2f, radius * 2f);
+        using (var fillBrush = new SolidBrush(Color.White))
+            g.FillEllipse(fillBrush, knobRect);
+        using (var border = new Pen(accent, Math.Max(1.5f, 2f * s)))
+            g.DrawEllipse(border, RectangleF.Inflate(knobRect, -0.8f * s, -0.8f * s));
+
+        var textColor = UiChrome.ColorOf(Enabled ? pal.Text : pal.Secondary);
+        using var font = UiChrome.UiFont(9f, FontStyle.Bold);
+        var label = new Rectangle((int)Math.Round(r + 6f * s), 0, Math.Max(0, bounds.Width - (int)Math.Round(r + 6f * s)), bounds.Height);
+        TextRenderer.DrawText(g, (int)Math.Round(_value * 100) + "%", font, label, textColor,
+            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     }
 }

@@ -29,6 +29,7 @@ sealed class FlyoutShadowWindow : Form
 
     Bitmap? _bitmap;
     string _cacheKey = "";
+    float _cornerLogical = CornerLogical;
 
     protected override bool ShowWithoutActivation => true;
 
@@ -56,17 +57,18 @@ sealed class FlyoutShadowWindow : Form
     protected override void OnPaintBackground(PaintEventArgs e) { }
     protected override void OnPaint(PaintEventArgs e) { }
 
-    public void Sync(Form owner, bool dark)
+    public void Sync(Form owner, bool dark, float cornerLogical = CornerLogical)
     {
         if (owner.IsDisposed || !owner.IsHandleCreated || owner.Width <= 0 || owner.Height <= 0) return;
+        _cornerLogical = Math.Max(2f, cornerLogical);
         var scale = UiLayout.DpiScale(owner.DeviceDpi);
         var margin = (int)Math.Ceiling(MarginLogical * scale);
         var bounds = new Rectangle(owner.Left - margin, owner.Top - margin, owner.Width + margin * 2, owner.Height + margin * 2);
-        var key = $"{owner.Width}x{owner.Height}@{owner.DeviceDpi}:{dark}";
+        var key = $"{owner.Width}x{owner.Height}@{owner.DeviceDpi}:{dark}:{_cornerLogical:0.##}";
         if (key != _cacheKey || _bitmap is null)
         {
             _bitmap?.Dispose();
-            _bitmap = RenderShadow(bounds.Width, bounds.Height, owner.Width, owner.Height, scale, dark);
+            _bitmap = RenderShadow(bounds.Width, bounds.Height, owner.Width, owner.Height, scale, dark, _cornerLogical);
             _cacheKey = key;
         }
 
@@ -78,7 +80,7 @@ sealed class FlyoutShadowWindow : Form
         SetWindowPos(Handle, owner.Handle, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate | SwpNoSendChanging);
     }
 
-    static Bitmap RenderShadow(int width, int height, int panelW, int panelH, float scale, bool dark)
+    static Bitmap RenderShadow(int width, int height, int panelW, int panelH, float scale, bool dark, float cornerLogical)
     {
         var bmp = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(bmp);
@@ -89,7 +91,7 @@ sealed class FlyoutShadowWindow : Form
         var margin = MarginLogical * scale;
         var spread = SpreadLogical * scale;
         var offsetY = OffsetYLogical * scale;
-        var radius = CornerLogical * scale;
+        var radius = cornerLogical * scale;
         const int layers = 26;
         // 与卡片阴影同样的多层级联策略：用很低的逐层 alpha 叠加出平滑衰减。
         var target = dark ? 0.34 : 0.20;

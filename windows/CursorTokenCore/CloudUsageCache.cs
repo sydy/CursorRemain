@@ -35,9 +35,68 @@ public static class CloudUsageCache
     static Dictionary<string, UsageRow> _pendingUsage = new(StringComparer.Ordinal);
     static Dictionary<string, DoubaoRow> _pendingDoubao = new(StringComparer.Ordinal);
     static int _pendingGeneration;
+    static string _todayKey = "";
+    static Dictionary<string, HashSet<string>> _todayCursor = new(StringComparer.Ordinal);
+    static Dictionary<string, HashSet<string>> _todayDoubao = new(StringComparer.Ordinal);
+    static Dictionary<string, int> _remoteTodayCursor = new(StringComparer.Ordinal);
+    static Dictionary<string, int> _remoteTodayDoubao = new(StringComparer.Ordinal);
 
     static double CutoffTimestamp(int days = CacheHistoryDays) =>
         DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0 - days * 86400.0;
+
+    static (long StartMs, long EndMs) LocalTodayRange()
+    {
+        var start = DateTime.Today;
+        return (new DateTimeOffset(start).ToUnixTimeMilliseconds(),
+            new DateTimeOffset(start.AddDays(1)).ToUnixTimeMilliseconds());
+    }
+
+    static void EnsureTodayLocked()
+    {
+        var key = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (key == _todayKey) return;
+        _todayKey = key;
+        _todayCursor = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        _todayDoubao = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        _remoteTodayCursor = new Dictionary<string, int>(StringComparer.Ordinal);
+        _remoteTodayDoubao = new Dictionary<string, int>(StringComparer.Ordinal);
+    }
+
+    static string EventDedupKey(UsageEvent ev) =>
+        string.IsNullOrEmpty(ev.Id) ? $"{ev.TimestampMs}|{ev.Model}|{ev.Kind}|{ev.Tokens}" : ev.Id;
+
+    static string DoubaoDedupKey(DoubaoUsageRecord rec) =>
+        string.IsNullOrEmpty(rec.Id) ? $"{rec.TimestampMs}|{rec.Model}|{rec.Title}|{rec.CostText}" : rec.Id;
+
+    static void AddTodayCursorDay(Dictionary<string, HashSet<string>> target, string accountId, IEnumerable<UsageEvent>? events, long startMs, long endMs)
+    {
+        if (string.IsNullOrEmpty(accountId) || events is null) return;
+        foreach (var ev in events)
+        {
+            if (ev.TimestampMs < startMs || ev.TimestampMs >= endMs) continue;
+            if (!target.TryGetValue(accountId, out var ids))
+            {
+                ids = new HashSet<string>(StringComparer.Ordinal);
+                target[accountId] = ids;
+            }
+            ids.Add(EventDedupKey(ev));
+        }
+    }
+
+    static void AddTodayDoubaoDay(Dictionary<string, HashSet<string>> target, string accountId, IEnumerable<DoubaoUsageRecord>? records, long startMs, long endMs)
+    {
+        if (string.IsNullOrEmpty(accountId) || records is null) return;
+        foreach (var rec in records)
+        {
+            if (rec.TimestampMs < startMs || rec.TimestampMs >= endMs) continue;
+            if (!target.TryGetValue(accountId, out var ids))
+            {
+                ids = new HashSet<string>(StringComparer.Ordinal);
+                target[accountId] = ids;
+            }
+            ids.Add(DoubaoDedupKey(rec));
+        }
+    }
 
     static UsageEventMeta? MetaFromEvents(IEnumerable<UsageEvent> events)
     {
@@ -67,6 +126,11 @@ public static class CloudUsageCache
             _pendingUsage.Clear();
             _pendingDoubao.Clear();
             _pendingGeneration++;
+            _todayKey = "";
+            _todayCursor.Clear();
+            _todayDoubao.Clear();
+            _remoteTodayCursor.Clear();
+            _remoteTodayDoubao.Clear();
         }
     }
 
@@ -112,6 +176,45 @@ public static class CloudUsageCache
                 if (_eventMeta.TryGetValue(aid, out var old)) nextMeta[aid] = old;
             }
             _eventMeta = nextMeta;
+
+            // 侧边条「今日次数」玩法：全量明细不驻留，只累计当天去重后的计数；
+            // lite 快照不含明细时保留已有本地计数，精确总数由明细查询接口补齐。
+            EnsureTodayLocked();
+            var (todayStart, todayEnd) = LocalTodayRange();
+            foreach (var row in snapshot.Usage ?? [])
+            {
+                var aid = (row.AccountId ?? "").Trim();
+                if (aid.Length == 0 || !allowedUsage.Contains(aid)) continue;
+                AddTodayCursorDay(_todayCursor, aid, row.Events, todayStart, todayEnd);
+            }
+            foreach (var (aid, pending) in _pendingUsage)
+            {
+                if (!allowedUsage.Contains(aid)) continue;
+                AddTodayCursorDay(_todayCursor, aid, pending.Events, todayStart, todayEnd);
+            }
+            foreach (var row in snapshot.DoubaoUsage ?? [])
+            {
+                var aid = (row.AccountId ?? "").Trim();
+                if (aid.Length == 0) continue;
+                AddTodayDoubaoDay(_todayDoubao, aid, row.Records, todayStart, todayEnd);
+            }
+            foreach (var (aid, pending) in _pendingDoubao)
+            {
+                AddTodayDoubaoDay(_todayDoubao, aid, pending.Records, todayStart, todayEnd);
+            }
+        }
+    }
+
+    /// <summary>用云端明细查询接口返回的当日精确次数更新，和本机已采集的当日计数取较大值。</summary>
+    public static void SetRemoteTodayCounts(string? cursorAccountId, int cursorCount, string? doubaoAccountId, int doubaoCount)
+    {
+        lock (Gate)
+        {
+            EnsureTodayLocked();
+            var cid = (cursorAccountId ?? "").Trim();
+            if (cid.Length > 0) _remoteTodayCursor[cid] = Math.Max(0, cursorCount);
+            var did = (doubaoAccountId ?? "").Trim();
+            if (did.Length > 0) _remoteTodayDoubao[did] = Math.Max(0, doubaoCount);
         }
     }
 
@@ -142,6 +245,12 @@ public static class CloudUsageCache
         if (aid.Length == 0 || filtered.Count == 0) return;
         lock (Gate)
         {
+            if (!teamScope)
+            {
+                EnsureTodayLocked();
+                var (todayStart, todayEnd) = LocalTodayRange();
+                AddTodayCursorDay(_todayCursor, aid, filtered, todayStart, todayEnd);
+            }
             if (teamScope)
             {
                 var pending = _pendingUsage.TryGetValue(aid, out var p) ? p : new UsageRow();
@@ -185,6 +294,9 @@ public static class CloudUsageCache
             return DoubaoRecordCount(aid);
         lock (Gate)
         {
+            EnsureTodayLocked();
+            var (todayStart, todayEnd) = LocalTodayRange();
+            AddTodayDoubaoDay(_todayDoubao, aid, incoming, todayStart, todayEnd);
             var pendingRow = _pendingDoubao.TryGetValue(aid, out var p)
                 ? new SyncDoubaoUsage { AccountId = aid, Label = p.Label, Records = p.Records }
                 : null;
@@ -216,6 +328,32 @@ public static class CloudUsageCache
             return _eventMeta.TryGetValue(aid, out var meta)
                 ? new EventState(meta.LastTimestampMs, meta.OwningUser ?? "")
                 : new EventState(0, "");
+    }
+
+    public static int TodayCursorCount(string? accountId)
+    {
+        var aid = (accountId ?? "").Trim();
+        if (aid.Length == 0) return 0;
+        lock (Gate)
+        {
+            EnsureTodayLocked();
+            var local = _todayCursor.TryGetValue(aid, out var ids) ? ids.Count : 0;
+            var remote = _remoteTodayCursor.TryGetValue(aid, out var n) ? n : 0;
+            return Math.Max(local, remote);
+        }
+    }
+
+    public static int TodayDoubaoCount(string? accountId)
+    {
+        var aid = (accountId ?? "").Trim();
+        if (aid.Length == 0) return 0;
+        lock (Gate)
+        {
+            EnsureTodayLocked();
+            var local = _todayDoubao.TryGetValue(aid, out var ids) ? ids.Count : 0;
+            var remote = _remoteTodayDoubao.TryGetValue(aid, out var n) ? n : 0;
+            return Math.Max(local, remote);
+        }
     }
 
     public static List<DoubaoUsageRecord> DoubaoRecords(string accountId)

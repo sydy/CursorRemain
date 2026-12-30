@@ -321,6 +321,49 @@ public static class CloudSync
         return AccountSync.DecryptEnvelope(env, passphrase);
     }
 
+    /// <summary>
+    /// 侧边条「今日次数」：走服务端明细索引查询今天的精确次数（lite 快照不含明细）。
+    /// 只取 page_size=1 的总数，单次响应几 KB；某一侧失败时保留上一次结果。
+    /// </summary>
+    public static async Task FetchTodayCountsAsync(AppConfig cfg, CancellationToken ct = default)
+    {
+        if (!cfg.CloudLoggedIn || !AccountSync.UsesServerStore(cfg)) return;
+        var cursorId = (cfg.DisplayAccount?.Id ?? cfg.ActiveAccountId ?? "").Trim();
+        var doubaoId = (cfg.ActiveDoubaoAccount?.Id ?? cfg.ActiveDoubaoAccountId ?? "").Trim();
+        if (cursorId.Length == 0 && doubaoId.Length == 0) return;
+        var date = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string? gotCursorId = null, gotDoubaoId = null;
+        var cursorCount = 0;
+        var doubaoCount = 0;
+        if (cursorId.Length > 0)
+        {
+            try
+            {
+                var path = $"/v1/store/query/cursor?start={date}&end={date}&account_id={Uri.EscapeDataString(cursorId)}&scope=mine&page=1&page_size=1";
+                using var doc = await AuthedAsync(cfg, HttpMethod.Get, path, null, ct);
+                cursorCount = ReadTotal(doc.RootElement);
+                gotCursorId = cursorId;
+            }
+            catch (Exception ex) { CrashLog.Write(ex); }
+        }
+        if (doubaoId.Length > 0)
+        {
+            try
+            {
+                var path = $"/v1/store/query/doubao?start={date}&end={date}&account_id={Uri.EscapeDataString(doubaoId)}&page=1&page_size=1";
+                using var doc = await AuthedAsync(cfg, HttpMethod.Get, path, null, ct);
+                doubaoCount = ReadTotal(doc.RootElement);
+                gotDoubaoId = doubaoId;
+            }
+            catch (Exception ex) { CrashLog.Write(ex); }
+        }
+        if (gotCursorId is not null || gotDoubaoId is not null)
+            CloudUsageCache.SetRemoteTodayCounts(gotCursorId, cursorCount, gotDoubaoId, doubaoCount);
+    }
+
+    static int ReadTotal(JsonElement root) =>
+        root.TryGetProperty("total", out var el) && el.TryGetInt32(out var n) ? n : 0;
+
     static async Task<SyncStatus> ReconcileStoreAsync(AppConfig cfg, SyncStatus status, DateTimeOffset? now, bool write, CancellationToken ct)
     {
         AccountSync.EnsureDeviceId(cfg);

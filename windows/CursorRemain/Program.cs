@@ -241,6 +241,8 @@ sealed partial class TrayContext : ApplicationContext
     string? _updated;
     SettingsForm? _settings;
     FlyoutForm? _flyout;
+    FloatingQuotaBarController? _bar;
+    FloatingProgressForm? _progressPopup;
     CancellationTokenSource _cts = new();
     CancellationTokenSource? _delayCts;
     readonly SemaphoreSlim _reconcileGate = new(1, 1);
@@ -287,6 +289,9 @@ sealed partial class TrayContext : ApplicationContext
         _sync.OpenReportRequested += OpenCloudWeb;
         _sync.OpenSettingsRequested += () => OpenSettings(false, false);
         UiChrome.ThemeChanged += OnSystemThemeChanged;
+        _bar = new FloatingQuotaBarController();
+        _bar.BarClicked += ToggleProgressPopupFromBar;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         _sync.BeginInvoke(() =>
         {
             if (!_config.HasAnyAccount)
@@ -294,8 +299,10 @@ sealed partial class TrayContext : ApplicationContext
             _ = LoopAsync(_cts.Token);
             _ = CollectorLoopAsync(_cts.Token);
             _ = UpdateLoopAsync(_cts.Token);
+            _ = DoubaoCheckinLoopAsync(_cts.Token);
             if (Program.LaunchReport) OpenCloudWeb();
             if (Program.LaunchSettings) OpenSettings(false, false);
+            RefreshFloatingBar();
         });
     }
 
@@ -556,6 +563,67 @@ sealed partial class TrayContext : ApplicationContext
             _flyout.Render(_usage, _error, _updated, _config, hist, UsageHistory.DailyAvgBurn(hist),
                 CurrentDoubaoUsage, CurrentDoubaoError, CurrentDoubaoUpdated);
         }
+        RefreshFloatingBar();
+    }
+
+    void RefreshFloatingBar()
+    {
+        try
+        {
+            var flyoutVisible = _flyout is { Visible: true, IsDisposed: false };
+            _bar?.Refresh(_config, _usage, _error, CurrentDoubaoUsage, CurrentDoubaoError, flyoutVisible);
+            if (!_config.FloatingBarEnabled || flyoutVisible)
+            {
+                _progressPopup?.Hide();
+                return;
+            }
+            if (_progressPopup is { Visible: true, IsDisposed: false } popup)
+            {
+                popup.Render(_bar?.CurrentSnapshot ?? FloatingBarSnapshot.Build(_config, _usage, CurrentDoubaoUsage));
+                var bounds = _bar?.CurrentBounds ?? Rectangle.Empty;
+                if (!bounds.IsEmpty)
+                    popup.Reposition(bounds, (_bar?.CurrentSide ?? FloatingQuotaBarSide.Right) == FloatingQuotaBarSide.Right);
+            }
+        }
+        catch (Exception ex) { CrashLog.Write(ex); }
+    }
+
+    FlyoutForm EnsureFlyout()
+    {
+        if (_flyout is { IsDisposed: true }) _flyout = null;
+        if (_flyout is not null) return _flyout;
+        var form = new FlyoutForm(
+            () =>
+            {
+                try { _icon.ShowBalloonTip(1, " ", " ", ToolTipIcon.None); } catch { }
+            },
+            RequestRefresh,
+            OpenDashboard,
+            () => OpenSettings(false, false),
+            () =>
+            {
+                try
+                {
+                    var text = StatusText.FormatSummary(_usage, _error, _updated, _config.DisplayAccount?.DisplayLabel);
+                    Clipboard.SetText(text);
+                }
+                catch { }
+            },
+            OpenCloudWeb,
+            ReloginDoubao);
+        form.VisibleChanged += (_, _) =>
+        {
+            if (form.IsDisposed) return;
+            if (form.Visible)
+            {
+                _bar?.Hide();
+                _progressPopup?.Hide();
+            }
+            else RefreshFloatingBar();
+        };
+        form.FormClosed += (_, _) => RefreshFloatingBar();
+        _flyout = form;
+        return form;
     }
 
     void ShowFlyout(Point? anchor = null)
@@ -564,32 +632,56 @@ sealed partial class TrayContext : ApplicationContext
         {
             try
             {
-                if (_flyout is { IsDisposed: true }) _flyout = null;
-                _flyout ??= new FlyoutForm(
-                    () =>
-                    {
-                        try { _icon.ShowBalloonTip(1, " ", " ", ToolTipIcon.None); } catch { }
-                    },
-                    RequestRefresh,
-                    OpenDashboard,
-                    () => OpenSettings(false, false),
-                    () =>
-                    {
-                        try
-                        {
-                            var text = StatusText.FormatSummary(_usage, _error, _updated, _config.DisplayAccount?.DisplayLabel);
-                            Clipboard.SetText(text);
-                        }
-                        catch { }
-                    },
-                    OpenCloudWeb,
-                    ReloginDoubao);
+                var form = EnsureFlyout();
                 var hist = CloudUsageCache.RecentHistory(7, _config.DisplayAccount?.Id, maxPoints: 500);
-                _flyout.Render(_usage, _error, _updated, _config, hist, UsageHistory.DailyAvgBurn(hist),
+                form.Render(_usage, _error, _updated, _config, hist, UsageHistory.DailyAvgBurn(hist),
                     CurrentDoubaoUsage, CurrentDoubaoError, CurrentDoubaoUpdated);
-                _flyout.PopupNear(anchor ?? Cursor.Position);
+                form.PopupNear(anchor ?? Cursor.Position);
             }
             catch (Exception ex) { CrashLog.Write(ex); }
+        });
+    }
+
+    FloatingProgressForm EnsureProgressPopup()
+    {
+        if (_progressPopup is { IsDisposed: true }) _progressPopup = null;
+        if (_progressPopup is not null) return _progressPopup;
+        var form = new FloatingProgressForm();
+        _progressPopup = form;
+        return form;
+    }
+
+    void ToggleProgressPopupFromBar(FloatingQuotaBarSide side)
+    {
+        OnUi(() =>
+        {
+            try
+            {
+                if (_progressPopup is { Visible: true, IsDisposed: false } open)
+                {
+                    open.Hide();
+                    return;
+                }
+                var barBounds = _bar?.CurrentBounds ?? Rectangle.Empty;
+                if (barBounds.IsEmpty) return;
+                var form = EnsureProgressPopup();
+                var snapshot = _bar?.CurrentSnapshot
+                    ?? FloatingBarSnapshot.Build(_config, _usage, CurrentDoubaoUsage);
+                form.Render(snapshot);
+                form.ShowBeside(barBounds, side == FloatingQuotaBarSide.Right);
+            }
+            catch (Exception ex) { CrashLog.Write(ex); }
+        });
+    }
+
+    void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        OnUi(() =>
+        {
+            _iconKey = null;
+            _bar?.RefreshChrome();
+            _progressPopup?.RefreshChrome();
+            UpdateUi();
         });
     }
 
@@ -653,7 +745,8 @@ sealed partial class TrayContext : ApplicationContext
                     {
                         try { _icon.ShowBalloonTip(4000, title, body, ToolTipIcon.Info); } catch { }
                     });
-                }, DoubaoNextFetchAt, () => CollectorStatusText, (accountId, owner) => SwitchCursorAccountAsync(accountId, owner));
+                }, DoubaoNextFetchAt, () => CollectorStatusText, (accountId, owner) => SwitchCursorAccountAsync(accountId, owner),
+                () => RunDoubaoCheckinAsync(manual: true));
                 _settings.FormClosed += (_, _) => _settings = null;
                 _settings.Show();
                 if (focusToken) _settings.FocusToken();
@@ -679,6 +772,8 @@ sealed partial class TrayContext : ApplicationContext
             UiChrome.StyleMenu(_menu);
             if (_settings is { IsDisposed: false }) _settings.RefreshChrome();
             _flyout?.RefreshChrome();
+            _bar?.RefreshChrome();
+            _progressPopup?.RefreshChrome();
         }
         if (_sync is { IsDisposed: false, InvokeRequired: true }) OnUi(Paint);
         else Paint();
@@ -752,6 +847,8 @@ sealed partial class TrayContext : ApplicationContext
                 NotifyCloudSync(status);
                 if (status.Ok)
                 {
+                    try { await CloudSync.FetchTodayCountsAsync(captured, _cts.Token); }
+                    catch (Exception ex) { CrashLog.Write(ex); }
                     OnUi(() =>
                     {
                         UpdateUi();
@@ -851,6 +948,7 @@ sealed partial class TrayContext : ApplicationContext
     {
         UiChrome.ThemeChanged -= OnSystemThemeChanged;
         UiChrome.StopThemeWatch();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _cts.Cancel();
         if (_config.CloudLoggedIn)
         {
@@ -862,6 +960,8 @@ sealed partial class TrayContext : ApplicationContext
         _icon.Visible = false;
         _icon.Dispose();
         _menu.Dispose();
+        _bar?.Dispose();
+        _progressPopup?.Dispose();
         _flyout?.Dispose();
         _settings?.Dispose();
         _sync.Dispose();

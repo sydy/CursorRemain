@@ -216,6 +216,36 @@ sealed class FlyoutForm : Form
         _activateTimer.Start();
     }
 
+    public void PopupBesideBar(Rectangle barBounds, bool barOnRight)
+    {
+        try { _dismissBalloon(); } catch { }
+        _hideTimer.Stop();
+        _holdOpen = true;
+        _holdTimer.Stop();
+        _activateTimer.Stop();
+        if (!IsHandleCreated) CreateHandle();
+        ApplyScaledSize();
+        var screen = Screen.FromRectangle(barBounds).WorkingArea;
+        var s = UiLayout.DpiScale(DeviceDpi);
+        var margin = (int)Math.Round(8f * s);
+        var x = barOnRight ? screen.Right - Width - margin : screen.Left + margin;
+        var minY = screen.Top + margin;
+        var maxY = Math.Max(minY, screen.Bottom - Height - margin);
+        var y = Math.Clamp(barBounds.Top, minY, maxY);
+        Location = new Point(x, y);
+        if (!Visible)
+        {
+            SyncShadow();
+            Show();
+        }
+        else
+        {
+            SyncShadow();
+            BringToFront();
+        }
+        _activateTimer.Start();
+    }
+
     void SyncShadow()
     {
         if (IsDisposed || !IsHandleCreated) return;
@@ -298,6 +328,72 @@ sealed class FlyoutForm : Form
         if (_showsDoubao) h += CardGap + DoubaoCardHeight();
         h += CardGap + ToolbarH;
         return h;
+    }
+
+    // ---------- 悬浮额度条共用几何 / 进度口径（与 macOS FloatingQuotaBar 对齐） ----------
+
+    internal static bool HasCursorFacts(UsageSnapshot usage) =>
+        usage.ShowsAmount
+        || (usage.IsXSubscription && usage.PrepaidRemainingCents is not null)
+        || usage.TotalTokens is > 0
+        || (usage.IsXSubscription
+            ? !string.IsNullOrWhiteSpace(usage.UsageResetAt)
+            : !string.IsNullOrWhiteSpace(usage.BillingCycleEnd));
+
+    internal static float CursorCardDesignHeight(UsageSnapshot? usage)
+    {
+        if (usage is null) return CardPad * 2 + CardHeaderH + CardHeaderGap + CursorErrorH;
+        var inner = CardHeaderH + CardHeaderGap + CursorHeroH + CursorTrendGap + CursorTrendH;
+        if (HasCursorFacts(usage)) inner += CardSectionGap + CursorFactsH;
+        return CardPad * 2 + inner;
+    }
+
+    internal static float DoubaoCardDesignHeight(int rowCount, bool hasError)
+    {
+        var body = hasError
+            ? DoubaoErrorH
+            : Math.Max(DoubaoBodyMinH, Math.Max(0, rowCount - 1) <= 1
+                ? DoubaoBodyMinH
+                : Math.Max(0, rowCount - 1) * DoubaoDetailRowH + (Math.Max(0, rowCount - 1) - 1) * DoubaoDetailGap + DoubaoDetailPad * 2);
+        return CardPad * 2 + CardHeaderH + DoubaoHeaderGap + body;
+    }
+
+    internal static float DesignHeight(UsageSnapshot? usage, bool showsDoubao, UsageSnapshot? doubaoUsage, string? doubaoError)
+    {
+        var h = 2 * Pad + HeaderH + HeaderGap + CursorCardDesignHeight(usage);
+        if (showsDoubao)
+            h += CardGap + DoubaoCardDesignHeight(doubaoUsage?.Windows.Count ?? 0, !string.IsNullOrWhiteSpace(doubaoError));
+        h += CardGap + ToolbarH;
+        return h;
+    }
+
+    internal static double CursorProgress(UsageSnapshot? usage)
+    {
+        if (usage is null) return 0;
+        if (usage.IsUnlimited) return 1;
+        return Math.Clamp(usage.RemainingPercent / 100.0, 0, 1);
+    }
+
+    internal static UsageWindow? PickDoubaoHeadline(IReadOnlyList<UsageWindow> windows)
+    {
+        foreach (var key in new[] { "1m", "package", "7d", "5h" })
+        {
+            foreach (var window in windows)
+                if (window.Key == key) return window;
+        }
+        return windows.Count > 0 ? windows[0] : null;
+    }
+
+    internal static double DoubaoProgress(UsageSnapshot? usage)
+    {
+        if (PickDoubaoHeadline(usage?.Windows ?? []) is { } headline)
+        {
+            if (headline.Unlimited) return 1;
+            return Math.Clamp((100 - headline.UsedPercent) / 100.0, 0, 1);
+        }
+        if (usage is null) return 0;
+        if (usage.IsUnlimited) return 1;
+        return Math.Clamp(usage.RemainingPercent / 100.0, 0, 1);
     }
 
     void ApplyScaledSize()

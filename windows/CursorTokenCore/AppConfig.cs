@@ -135,6 +135,29 @@ public sealed class AppConfig
     public string TrayDisplayMode { get; set; } = "ring";
     /// <summary><c>system</c>, <c>light</c>, or <c>dark</c>. Local to this machine; not part of cloud sync.</summary>
     public string ColorMode { get; set; } = "system";
+    /// <summary>贴屏幕边缘的悬浮额度条。本地设置，不参与云同步。</summary>
+    public bool FloatingBarEnabled { get; set; } = true;
+    /// <summary><c>left</c> or <c>right</c>.</summary>
+    public string FloatingBarSide { get; set; } = "right";
+    /// <summary>0.2 … 1.0，步进 0.05；低于 1 时整条悬浮条按比例透明。</summary>
+    public double FloatingBarOpacity { get; set; } = 1.0;
+    /// <summary><c>quota</c>（剩余额度）或 <c>count</c>（今日已用次数 ÷ 目标次数）。</summary>
+    public string FloatingBarMetric { get; set; } = "quota";
+    public int FloatingBarCursorDailyTarget { get; set; } = 20;
+    public int FloatingBarDoubaoDailyTarget { get; set; } = 20;
+    /// <summary>每天定时通过官方豆包桌面客户端活动页完成签到。只存本机、不参与云同步。</summary>
+    public bool DoubaoCheckinEnabled { get; set; }
+    /// <summary>本地时间 HH:mm；默认 09:00。</summary>
+    public string DoubaoCheckinTime { get; set; } = DoubaoCheckinDefaultTime;
+    /// <summary>上一次尝试签到的本地日期 yyyy-MM-dd，用于每天只自动执行一轮。</summary>
+    public string DoubaoCheckinLastAttemptDate { get; set; } = "";
+    /// <summary>当天已尝试次数，失败后隔一段时间重试，最多 3 次。</summary>
+    public int DoubaoCheckinAttempts { get; set; }
+    /// <summary>success / already / failed / 空。</summary>
+    public string DoubaoCheckinLastResult { get; set; } = "";
+    public string DoubaoCheckinLastMessage { get; set; } = "";
+    /// <summary>上次尝试的本地时间戳（ISO 8601，带偏移）。</summary>
+    public string DoubaoCheckinLastAt { get; set; } = "";
     public double MonthlyPlanUsd { get; set; }
     public double ActualCny { get; set; }
     public double UsdCnyRate { get; set; } = UsageEvents.DefaultUsdCnyRate;
@@ -581,6 +604,55 @@ public sealed class AppConfig
 
     public static string NormalizeAppearance(string? raw) =>
         RustCore.String("normalize_appearance", new { input = raw ?? "" });
+
+    public const double FloatingBarMinOpacity = 0.2;
+    public const double FloatingBarOpacityStep = 0.05;
+    public const int FloatingBarDefaultDailyTarget = 20;
+    public const int FloatingBarMinDailyTarget = 1;
+    public const int FloatingBarMaxDailyTarget = 999;
+    public const string DoubaoCheckinDefaultTime = "09:00";
+
+    /// <summary>接受 9:00 / 09:00 之类的输入，统一为 HH:mm；无效输入回退到默认 09:00。</summary>
+    public static string NormalizeDoubaoCheckinTime(string? raw)
+    {
+        var text = (raw ?? "").Trim().Replace('：', ':');
+        var parts = text.Split(':');
+        if (parts.Length == 2
+            && int.TryParse(parts[0], out var h) && int.TryParse(parts[1], out var m)
+            && h is >= 0 and <= 23 && m is >= 0 and <= 59)
+            return $"{h:00}:{m:00}";
+        return DoubaoCheckinDefaultTime;
+    }
+
+    public static bool TryParseDoubaoCheckinTime(string? raw, out int hour, out int minute)
+    {
+        hour = 9;
+        minute = 0;
+        var text = (raw ?? "").Trim().Replace('：', ':');
+        var parts = text.Split(':');
+        if (parts.Length != 2) return false;
+        if (!int.TryParse(parts[0], out var h) || !int.TryParse(parts[1], out var m)) return false;
+        if (h is < 0 or > 23 || m is < 0 or > 59) return false;
+        hour = h;
+        minute = m;
+        return true;
+    }
+
+    public static string NormalizeFloatingBarSide(string? raw) =>
+        string.Equals(raw?.Trim(), "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right";
+
+    public static string NormalizeFloatingBarMetric(string? raw) =>
+        string.Equals(raw?.Trim(), "count", StringComparison.OrdinalIgnoreCase) ? "count" : "quota";
+
+    public static int NormalizeFloatingBarDailyTarget(int raw) =>
+        raw <= 0 ? FloatingBarDefaultDailyTarget : Math.Clamp(raw, FloatingBarMinDailyTarget, FloatingBarMaxDailyTarget);
+
+    public static double NormalizeFloatingBarOpacity(double raw)
+    {
+        if (double.IsNaN(raw) || double.IsInfinity(raw)) return 1.0;
+        var clamped = Math.Clamp(raw, FloatingBarMinOpacity, 1.0);
+        return Math.Round(clamped / FloatingBarOpacityStep, MidpointRounding.AwayFromZero) * FloatingBarOpacityStep;
+    }
 }
 
 public static class AppPaths
@@ -928,6 +1000,19 @@ public static class ConfigStore
         var mode = Str(raw, "tray_display_mode", "ring").Trim().ToLowerInvariant();
         cfg.TrayDisplayMode = mode is "ring" or "number" or "dot" ? mode : "ring";
         cfg.ColorMode = AppConfig.NormalizeAppearance(Str(raw, "color_mode", "system"));
+        cfg.FloatingBarEnabled = Bool(raw, "floating_bar_enabled", true);
+        cfg.FloatingBarSide = AppConfig.NormalizeFloatingBarSide(Str(raw, "floating_bar_side", "right"));
+        cfg.FloatingBarOpacity = AppConfig.NormalizeFloatingBarOpacity(DoubleVal(raw, "floating_bar_opacity", 1.0));
+        cfg.FloatingBarMetric = AppConfig.NormalizeFloatingBarMetric(Str(raw, "floating_bar_metric", "quota"));
+        cfg.FloatingBarCursorDailyTarget = AppConfig.NormalizeFloatingBarDailyTarget(IntVal(raw, "floating_bar_cursor_daily_target") ?? AppConfig.FloatingBarDefaultDailyTarget);
+        cfg.FloatingBarDoubaoDailyTarget = AppConfig.NormalizeFloatingBarDailyTarget(IntVal(raw, "floating_bar_doubao_daily_target") ?? AppConfig.FloatingBarDefaultDailyTarget);
+        cfg.DoubaoCheckinEnabled = Bool(raw, "doubao_checkin_enabled", false);
+        cfg.DoubaoCheckinTime = AppConfig.NormalizeDoubaoCheckinTime(Str(raw, "doubao_checkin_time", AppConfig.DoubaoCheckinDefaultTime));
+        cfg.DoubaoCheckinLastAttemptDate = Str(raw, "doubao_checkin_last_attempt_date").Trim();
+        cfg.DoubaoCheckinAttempts = Math.Max(0, IntVal(raw, "doubao_checkin_attempts") ?? 0);
+        cfg.DoubaoCheckinLastResult = Str(raw, "doubao_checkin_last_result").Trim();
+        cfg.DoubaoCheckinLastMessage = Str(raw, "doubao_checkin_last_message");
+        cfg.DoubaoCheckinLastAt = Str(raw, "doubao_checkin_last_at").Trim();
         cfg.MonthlyPlanUsd = UsageEvents.ClampMonthlyPlanUsd(DoubleVal(raw, "monthly_plan_usd", 0));
         cfg.ActualCny = UsageEvents.ClampActualCny(DoubleVal(raw, "actual_cny", 0));
         cfg.UsdCnyRate = UsageEvents.ClampUsdCnyRate(DoubleVal(raw, "usd_cny_rate", UsageEvents.DefaultUsdCnyRate));
@@ -1275,6 +1360,19 @@ public static class ConfigStore
         update_installed_asset_id = cfg.UpdateInstalledAssetId,
         tray_display_mode = cfg.TrayDisplayMode,
         color_mode = AppConfig.NormalizeAppearance(cfg.ColorMode),
+        floating_bar_enabled = cfg.FloatingBarEnabled,
+        floating_bar_side = AppConfig.NormalizeFloatingBarSide(cfg.FloatingBarSide),
+        floating_bar_opacity = AppConfig.NormalizeFloatingBarOpacity(cfg.FloatingBarOpacity),
+        floating_bar_metric = AppConfig.NormalizeFloatingBarMetric(cfg.FloatingBarMetric),
+        floating_bar_cursor_daily_target = AppConfig.NormalizeFloatingBarDailyTarget(cfg.FloatingBarCursorDailyTarget),
+        floating_bar_doubao_daily_target = AppConfig.NormalizeFloatingBarDailyTarget(cfg.FloatingBarDoubaoDailyTarget),
+        doubao_checkin_enabled = cfg.DoubaoCheckinEnabled,
+        doubao_checkin_time = AppConfig.NormalizeDoubaoCheckinTime(cfg.DoubaoCheckinTime),
+        doubao_checkin_last_attempt_date = cfg.DoubaoCheckinLastAttemptDate,
+        doubao_checkin_attempts = Math.Max(0, cfg.DoubaoCheckinAttempts),
+        doubao_checkin_last_result = cfg.DoubaoCheckinLastResult,
+        doubao_checkin_last_message = cfg.DoubaoCheckinLastMessage,
+        doubao_checkin_last_at = cfg.DoubaoCheckinLastAt,
         monthly_plan_usd = cfg.MonthlyPlanUsd,
         actual_cny = cfg.ActualCny,
         usd_cny_rate = cfg.UsdCnyRate,
