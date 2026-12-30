@@ -22,6 +22,8 @@ final class AppStore: ObservableObject {
     /// 当前豆包账号下一次允许拉取的时间，设置页显示「下次刷新」。
     @Published var doubaoNextRefreshAt: Date?
     @Published var doubaoLoginBusy = false
+    /// 豆包定时签到：正在打开官方客户端并执行签到。
+    @Published var doubaoCheckinRunning = false
     @Published var settingsVisible = false
     @Published var flyoutVisible = false
     @Published var importStatus = ""
@@ -51,6 +53,7 @@ final class AppStore: ObservableObject {
     private var refreshTask: Task<Void, Never>?
     private var updateTask: Task<Void, Never>?
     private var collectorTask: Task<Void, Never>?
+    private var doubaoCheckinTask: Task<Void, Never>?
     private var cursorEventsNextFetch: [String: Date] = [:]
     private var cursorEventsRunning = false
     private var waitTask: Task<Void, Never>?
@@ -82,6 +85,7 @@ final class AppStore: ObservableObject {
         reloadHistory()
         loopRefresh()
         loopCollector()
+        loopDoubaoCheckin()
         loopUpdates()
         enqueueReconcile(refresh: false)
         if !config.hasAnyAccount {
@@ -99,6 +103,8 @@ final class AppStore: ObservableObject {
         updateTask = nil
         collectorTask?.cancel()
         collectorTask = nil
+        doubaoCheckinTask?.cancel()
+        doubaoCheckinTask = nil
         waitTask?.cancel()
         waitTask = nil
         let snapshot = config
@@ -246,6 +252,68 @@ final class AppStore: ObservableObject {
                 }
             }
         }
+    }
+
+    /// 豆包每日定时签到：启动后等 15 秒开始检查，之后每 30 秒判断一次。
+    /// 跨天到点、或启动/唤醒晚于设定时间都会补签；当天成功/已签到不再触发，失败隔 15 分钟重试，最多 3 次。
+    func loopDoubaoCheckin() {
+        doubaoCheckinTask?.cancel()
+        doubaoCheckinTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 15_000_000_000)
+            } catch {
+                return
+            }
+            while let self, !Task.isCancelled {
+                if !self.doubaoCheckinRunning, DoubaoCheckinPolicy.isDue(self.config) {
+                    _ = await self.runDoubaoCheckin(manual: false)
+                }
+                do {
+                    try await Task.sleep(nanoseconds: 30_000_000_000)
+                } catch {
+                    break
+                }
+            }
+        }
+    }
+
+    /// 执行一次豆包签到（定时或手动）。返回给界面展示的结果消息。
+    @discardableResult
+    func runDoubaoCheckin(manual: Bool) async -> String {
+        guard !doubaoCheckinRunning else { return "正在签到，请稍候…" }
+        doubaoCheckinRunning = true
+        defer { doubaoCheckinRunning = false }
+
+        let result = await Task.detached(priority: .utility) {
+            DoubaoCheckinService.run(promptForPermission: manual)
+        }.value
+
+        let now = Date()
+        let today = DoubaoCheckinPolicy.dayString(now)
+        if config.doubaoCheckinLastAttemptDate != today {
+            config.doubaoCheckinAttempts = 0
+        }
+        config.doubaoCheckinLastAttemptDate = today
+        config.doubaoCheckinAttempts = min(99, config.doubaoCheckinAttempts + 1)
+        config.doubaoCheckinLastResult = result.status
+        config.doubaoCheckinLastMessage = result.message
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        config.doubaoCheckinLastAt = formatter.string(from: now)
+        if !ConfigStore.save(config, to: settingsDirectory) {
+            saveError = "无法写入配置（文件忙碌或加密失败），请稍后再试。"
+        } else {
+            saveError = ""
+        }
+        objectWillChange.send()
+
+        if result.status == "success" || result.status == "already" {
+            await refreshDoubaoUsageNow(force: true)
+        }
+        if manual || result.status == "success" {
+            notify(result.status == "failed" ? "豆包自动签到失败" : "豆包自动签到", result.message)
+        }
+        return result.message
     }
 
     /// 申请/续期采集租约（TTL 120s，每 40s 心跳）。后台线程执行网络请求。

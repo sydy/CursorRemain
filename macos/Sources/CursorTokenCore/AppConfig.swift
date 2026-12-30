@@ -376,6 +376,19 @@ public struct AppConfig: Equatable, Sendable {
     public var floatingBarMetric: String = "quota"
     public var floatingBarCursorDailyTarget: Int = 20
     public var floatingBarDoubaoDailyTarget: Int = 20
+    /// 每天定时通过官方豆包桌面客户端活动页完成签到。只存本机、不参与云同步。
+    public var doubaoCheckinEnabled: Bool = false
+    /// 本地时间 HH:mm；默认 09:00。
+    public var doubaoCheckinTime: String = AppConfig.doubaoCheckinDefaultTime
+    /// 上一次尝试签到的本地日期 yyyy-MM-dd，用于每天只自动执行一轮。
+    public var doubaoCheckinLastAttemptDate: String = ""
+    /// 当天已尝试次数，失败后隔一段时间重试，最多 3 次。
+    public var doubaoCheckinAttempts: Int = 0
+    /// success / already / failed / 空。
+    public var doubaoCheckinLastResult: String = ""
+    public var doubaoCheckinLastMessage: String = ""
+    /// 上次尝试的本地时间戳（ISO 8601）。
+    public var doubaoCheckinLastAt: String = ""
 
     public static let displayModes: Set<String> = ["ring", "number", "dot"]
     public static let colorModes: Set<String> = ["system", "light", "dark"]
@@ -384,6 +397,23 @@ public struct AppConfig: Equatable, Sendable {
     public static let floatingBarOpacityRange: ClosedRange<Double> = 0.2...1.0
     public static let floatingBarDailyTargetRange: ClosedRange<Int> = 1...999
     public static let floatingBarDefaultDailyTarget = 20
+    public static let doubaoCheckinDefaultTime = "09:00"
+
+    /// 接受 9:00 / 09:00 之类的输入，统一为 HH:mm；无效输入回退到默认 09:00。
+    public static func normalizeDoubaoCheckinTime(_ raw: String) -> String {
+        guard let parts = parseDoubaoCheckinTime(raw) else { return doubaoCheckinDefaultTime }
+        return String(format: "%02d:%02d", parts.hour, parts.minute)
+    }
+
+    public static func parseDoubaoCheckinTime(_ raw: String) -> (hour: Int, minute: Int)? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "：", with: ":")
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let h = Int(parts[0].trimmingCharacters(in: .whitespaces)),
+              let m = Int(parts[1].trimmingCharacters(in: .whitespaces)),
+              (0...23).contains(h), (0...59).contains(m) else { return nil }
+        return (h, m)
+    }
 
     public static func normalizeColorMode(_ raw: String) -> String {
         RustCore.string("normalize_appearance", ["input": raw])
@@ -1063,6 +1093,18 @@ public enum ConfigStore {
         cfg.floatingBarDoubaoDailyTarget = AppConfig.normalizeFloatingBarDailyTarget(
             intValue(raw["floating_bar_doubao_daily_target"]) ?? AppConfig.floatingBarDefaultDailyTarget
         )
+        cfg.doubaoCheckinEnabled = (raw["doubao_checkin_enabled"] as? Bool) ?? false
+        cfg.doubaoCheckinTime = AppConfig.normalizeDoubaoCheckinTime(
+            (raw["doubao_checkin_time"] as? String) ?? AppConfig.doubaoCheckinDefaultTime
+        )
+        cfg.doubaoCheckinLastAttemptDate = ((raw["doubao_checkin_last_attempt_date"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespaces)
+        cfg.doubaoCheckinAttempts = max(0, intValue(raw["doubao_checkin_attempts"]) ?? 0)
+        cfg.doubaoCheckinLastResult = ((raw["doubao_checkin_last_result"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespaces)
+        cfg.doubaoCheckinLastMessage = (raw["doubao_checkin_last_message"] as? String) ?? ""
+        cfg.doubaoCheckinLastAt = ((raw["doubao_checkin_last_at"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespaces)
         if let v = doubleValue(raw["monthly_plan_usd"]) { cfg.monthlyPlanUsd = UsageEvents.clampMonthlyPlanUsd(v) }
         if let v = doubleValue(raw["actual_cny"]) { cfg.actualCny = UsageEvents.clampActualCny(v) }
         if let v = doubleValue(raw["usd_cny_rate"]) {
@@ -1458,6 +1500,13 @@ public enum ConfigStore {
             "floating_bar_metric": AppConfig.normalizeFloatingBarMetric(cfg.floatingBarMetric),
             "floating_bar_cursor_daily_target": AppConfig.normalizeFloatingBarDailyTarget(cfg.floatingBarCursorDailyTarget),
             "floating_bar_doubao_daily_target": AppConfig.normalizeFloatingBarDailyTarget(cfg.floatingBarDoubaoDailyTarget),
+            "doubao_checkin_enabled": cfg.doubaoCheckinEnabled,
+            "doubao_checkin_time": AppConfig.normalizeDoubaoCheckinTime(cfg.doubaoCheckinTime),
+            "doubao_checkin_last_attempt_date": cfg.doubaoCheckinLastAttemptDate,
+            "doubao_checkin_attempts": max(0, cfg.doubaoCheckinAttempts),
+            "doubao_checkin_last_result": cfg.doubaoCheckinLastResult,
+            "doubao_checkin_last_message": cfg.doubaoCheckinLastMessage,
+            "doubao_checkin_last_at": cfg.doubaoCheckinLastAt,
             "monthly_plan_usd": cfg.monthlyPlanUsd,
             "actual_cny": cfg.actualCny,
             "usd_cny_rate": cfg.usdCnyRate,

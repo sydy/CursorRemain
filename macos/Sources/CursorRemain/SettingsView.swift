@@ -14,6 +14,7 @@ struct SettingsRootView: View {
     @State private var tokenText = ""
     @State private var loginProfileId = ""
     @State private var intervalText = "10"
+    @State private var doubaoCheckinTimeText = AppConfig.doubaoCheckinDefaultTime
     @State private var planUsdText = "0"
     @State private var actualCnyText = "0"
     @State private var channel = ""
@@ -499,6 +500,34 @@ struct SettingsRootView: View {
                 SettingsRow("测试通知", note: testNotifyNote) {
                     Button("发送测试通知") { sendTestNotification() }
                         .controlSize(.small)
+                }
+            }
+
+            SettingsSection("豆包定时签到") {
+                SettingsRow(
+                    "定时自动签到",
+                    hint: "每天到点在后台通过官方豆包桌面客户端打开活动页完成每日签到（+200 额度），不直接调用接口。成功或已签到后自动刷新豆包额度；配置只存本机，不参与云同步。"
+                ) {
+                    Toggle("", isOn: doubaoCheckinBinding)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                SettingsRowDivider()
+                SettingsRow(
+                    "签到时间",
+                    hint: "本地时间，24 小时制 HH:mm，默认 09:00；错过设定时间会在下次检查时补签，失败最多重试 3 次。"
+                ) {
+                    fieldWidth(TextField("09:00", text: $doubaoCheckinTimeText).textFieldStyle(.plain), max: 96)
+                }
+                SettingsRowDivider()
+                SettingsRow(
+                    "立即签到",
+                    hint: "需要本机已安装并登录豆包桌面客户端；首次使用可能需要在「系统设置 → 隐私与安全性 → 辅助功能」中允许余量计。",
+                    note: store.doubaoCheckinRunning ? "正在打开豆包客户端签到…" : DoubaoCheckinPolicy.formatStatus(store.config)
+                ) {
+                    Button("立即签到") { Task { await store.runDoubaoCheckin(manual: true) } }
+                        .controlSize(.small)
+                        .disabled(store.doubaoCheckinRunning)
                 }
             }
         }
@@ -1073,6 +1102,13 @@ struct SettingsRootView: View {
         )
     }
 
+    var doubaoCheckinBinding: Binding<Bool> {
+        Binding(
+            get: { store.config.doubaoCheckinEnabled },
+            set: { v in applySetting { $0.doubaoCheckinEnabled = v } }
+        )
+    }
+
     var colorBinding: Binding<String> {
         Binding(
             get: { store.config.colorMode },
@@ -1402,6 +1438,8 @@ struct SettingsRootView: View {
             cfg.refreshIntervalMinutes = n
         }
         cfg.alertThresholds = ConfigStore.parseThresholds(thresholdText)
+        cfg.doubaoCheckinTime = AppConfig.normalizeDoubaoCheckinTime(doubaoCheckinTimeText)
+        doubaoCheckinTimeText = cfg.doubaoCheckinTime
         var added = 0
         var failed = 0
         for token in CursorAccountPaste.tokenValues(tokenText) {
@@ -1427,6 +1465,7 @@ struct SettingsRootView: View {
     func reloadFields() {
         tokenText = ""
         intervalText = String(store.config.refreshIntervalMinutes)
+        doubaoCheckinTimeText = AppConfig.normalizeDoubaoCheckinTime(store.config.doubaoCheckinTime)
         let membership = store.config.activeAccount?.membershipType ?? ""
         let plan = store.config.monthlyPlanUsd > 0
             ? store.config.monthlyPlanUsd
