@@ -1806,7 +1806,7 @@ final class DoubaoQuotaFixtureTests: XCTestCase {
     }
 
     func testUpsertDoubaoAccountMigratesLegacyIdToCanonicalId() throws {
-        var cfg = AppConfig()
+        var cfg = AppConfig.default
         let legacy = "doubao_7761cd21c2e98bdc"
         let canonical = "doubao_4ad45098c25b0752"
         _ = try cfg.upsertDoubaoAccount(cookie: "sessionid=old; uid_tt=111", existingId: legacy, activate: true)
@@ -1853,6 +1853,10 @@ final class DoubaoUsageFixtureTests: XCTestCase {
             } else if name == "login_expired" {
                 XCTAssertEqual(parsed["ok"] as? Bool, false, name)
                 XCTAssertEqual(parsed["auth_error"] as? Bool, true, name)
+            } else if name == "empty_entries" {
+                XCTAssertEqual(parsed["ok"] as? Bool, true, name)
+                let entries = try XCTUnwrap(parsed["entries"] as? [[String: Any]], name)
+                XCTAssertTrue(entries.isEmpty, name)
             } else {
                 XCTAssertEqual(parsed["ok"] as? Bool, false, name)
             }
@@ -1867,7 +1871,7 @@ final class DoubaoUsageFixtureTests: XCTestCase {
             try? fm.removeItem(at: dir)
             try? fm.removeItem(at: dir2)
         }
-        var cfg = AppConfig()
+        var cfg = AppConfig.default
         let (acc, _) = try cfg.upsertDoubaoAccount(cookie: "sessionid=abc123; uid_tt=87654321", membershipType: "高级", remaining: 80)
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let records = [
@@ -1899,7 +1903,7 @@ final class DoubaoUsageFixtureTests: XCTestCase {
         let merged = AccountSync.mergeSnapshots(snap, remote)
         XCTAssertEqual(merged.doubaoUsage?.first?.records.count, 2)
 
-        var cfg2 = AppConfig()
+        var cfg2 = AppConfig.default
         _ = try cfg2.upsertDoubaoAccount(cookie: "sessionid=abc123; uid_tt=87654321", membershipType: "高级", remaining: 80)
         XCTAssertTrue(AccountSync.applySnapshotToConfig(&cfg2, remote, directory: dir2))
         XCTAssertEqual(DoubaoUsageStore.load(accountId: acc.id, directory: dir2).count, 2)

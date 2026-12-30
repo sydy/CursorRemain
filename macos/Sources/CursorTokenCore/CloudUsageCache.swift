@@ -27,6 +27,11 @@ public final class CloudUsageCache: @unchecked Sendable {
     /// 每个豆包账号已采集到的最新明细时间，用于后续增量分页，避免每轮全量拉 30 天。
     private var doubaoWatermark: [String: Int64] = [:]
     private var pendingGeneration = 0
+    private var todayStartMsKey: Int64 = 0
+    private var todayCursorIds: [String: Set<String>] = [:]
+    private var todayDoubaoIds: [String: Set<String>] = [:]
+    private var remoteTodayCursorCounts: [String: Int] = [:]
+    private var remoteTodayDoubaoCounts: [String: Int] = [:]
 
     private init() {}
 
@@ -38,7 +43,52 @@ public final class CloudUsageCache: @unchecked Sendable {
         pendingDoubao.removeAll()
         doubaoWatermark.removeAll()
         pendingGeneration += 1
+        todayStartMsKey = 0
+        todayCursorIds.removeAll()
+        todayDoubaoIds.removeAll()
+        remoteTodayCursorCounts.removeAll()
+        remoteTodayDoubaoCounts.removeAll()
         lock.unlock()
+    }
+
+    private static func localTodayRange() -> (startMs: Int64, endMs: Int64) {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: Date())
+        let end = cal.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
+        return (Int64(start.timeIntervalSince1970 * 1000), Int64(end.timeIntervalSince1970 * 1000))
+    }
+
+    /// 调用方必须持有 lock。跨天后清空昨天累计的计数与远端结果。
+    private func ensureTodayLocked() {
+        let startMs = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
+        guard startMs != todayStartMsKey else { return }
+        todayStartMsKey = startMs
+        todayCursorIds.removeAll()
+        todayDoubaoIds.removeAll()
+        remoteTodayCursorCounts.removeAll()
+        remoteTodayDoubaoCounts.removeAll()
+    }
+
+    private static func usageEventKey(_ ev: UsageEvent) -> String {
+        ev.id.isEmpty ? "\(ev.timestampMs)|\(ev.model)|\(ev.kind)|\(ev.tokens)" : ev.id
+    }
+
+    private static func doubaoRecordKey(_ rec: DoubaoUsageRecord) -> String {
+        rec.id.isEmpty ? "\(rec.timestampMs)|\(rec.model)|\(rec.title)|\(rec.costText)" : rec.id
+    }
+
+    private func addTodayCursorLocked(accountId: String, events: [UsageEvent], startMs: Int64, endMs: Int64) {
+        guard !accountId.isEmpty, !events.isEmpty else { return }
+        for ev in events where ev.timestampMs >= startMs && ev.timestampMs < endMs {
+            todayCursorIds[accountId, default: []].insert(Self.usageEventKey(ev))
+        }
+    }
+
+    private func addTodayDoubaoLocked(accountId: String, records: [DoubaoUsageRecord], startMs: Int64, endMs: Int64) {
+        guard !accountId.isEmpty, !records.isEmpty else { return }
+        for rec in records where rec.timestampMs >= startMs && rec.timestampMs < endMs {
+            todayDoubaoIds[accountId, default: []].insert(Self.doubaoRecordKey(rec))
+        }
     }
 
     private static func cutoffTimestamp(days: Int = cacheHistoryDays) -> Double {
@@ -108,6 +158,63 @@ public final class CloudUsageCache: @unchecked Sendable {
             }
         }
         eventMeta = nextMeta
+
+        // 侧边条「今日次数」：全量明细不驻留，只累计当天去重计数；lite 快照不含明细时保留已有计数。
+        ensureTodayLocked()
+        let (todayStart, todayEnd) = Self.localTodayRange()
+        for row in snapshot.usage ?? [] {
+            let aid = row.accountId.trimmingCharacters(in: .whitespaces)
+            if aid.isEmpty || !allowedUsage.contains(aid) { continue }
+            addTodayCursorLocked(accountId: aid, events: row.events, startMs: todayStart, endMs: todayEnd)
+        }
+        for (aid, pending) in pendingUsage where allowedUsage.contains(aid) {
+            addTodayCursorLocked(accountId: aid, events: pending.events, startMs: todayStart, endMs: todayEnd)
+        }
+        for row in snapshot.doubaoUsage ?? [] {
+            let aid = row.accountId.trimmingCharacters(in: .whitespaces)
+            if aid.isEmpty { continue }
+            addTodayDoubaoLocked(accountId: aid, records: row.records, startMs: todayStart, endMs: todayEnd)
+        }
+        for (aid, pending) in pendingDoubao {
+            addTodayDoubaoLocked(accountId: aid, records: pending.records, startMs: todayStart, endMs: todayEnd)
+        }
+    }
+
+    public func setRemoteTodayCounts(
+        cursorAccountId: String?,
+        cursorCount: Int,
+        doubaoAccountId: String?,
+        doubaoCount: Int
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureTodayLocked()
+        let cid = (cursorAccountId ?? "").trimmingCharacters(in: .whitespaces)
+        if !cid.isEmpty { remoteTodayCursorCounts[cid] = max(0, cursorCount) }
+        let did = (doubaoAccountId ?? "").trimmingCharacters(in: .whitespaces)
+        if !did.isEmpty { remoteTodayDoubaoCounts[did] = max(0, doubaoCount) }
+    }
+
+    public func todayCursorCount(accountId: String) -> Int {
+        let aid = accountId.trimmingCharacters(in: .whitespaces)
+        if aid.isEmpty { return 0 }
+        lock.lock()
+        defer { lock.unlock() }
+        ensureTodayLocked()
+        let local = todayCursorIds[aid]?.count ?? 0
+        let remote = remoteTodayCursorCounts[aid] ?? 0
+        return max(local, remote)
+    }
+
+    public func todayDoubaoCount(accountId: String) -> Int {
+        let aid = accountId.trimmingCharacters(in: .whitespaces)
+        if aid.isEmpty { return 0 }
+        lock.lock()
+        defer { lock.unlock() }
+        ensureTodayLocked()
+        let local = todayDoubaoIds[aid]?.count ?? 0
+        let remote = remoteTodayDoubaoCounts[aid] ?? 0
+        return max(local, remote)
     }
 
     // MARK: - 采集入队（仅保留待上传增量 + 展示所需趋势）
@@ -158,6 +265,9 @@ public final class CloudUsageCache: @unchecked Sendable {
             pendingGeneration += 1
             return
         }
+        ensureTodayLocked()
+        let (todayStart, todayEnd) = Self.localTodayRange()
+        addTodayCursorLocked(accountId: aid, events: filtered, startMs: todayStart, endMs: todayEnd)
         var pending = pendingUsage[aid] ?? SyncUsage(accountId: aid)
         let before = pending.events
         let merged = UsageEvents.merge(before, incoming: filtered)
@@ -185,6 +295,9 @@ public final class CloudUsageCache: @unchecked Sendable {
         }
         lock.lock()
         defer { lock.unlock() }
+        ensureTodayLocked()
+        let (todayStart, todayEnd) = Self.localTodayRange()
+        addTodayDoubaoLocked(accountId: aid, records: records, startMs: todayStart, endMs: todayEnd)
         let incoming = SyncDoubaoUsage(accountId: aid, label: label, records: records)
         let pendingMerged = Self.mergeDoubaoRows([pendingDoubao[aid]].compactMap { $0 }, [incoming]).first ?? incoming
         pendingDoubao[aid] = pendingMerged

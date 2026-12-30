@@ -44,8 +44,14 @@ restore_dylibs() {
 }
 trap restore_dylibs EXIT
 
-swift build -c release --product CursorRemain
-BIN="$(swift build -c release --show-bin-path)/CursorRemain"
+SWIFT_LOCAL="$ROOT/scripts/swift-local.sh"
+if [[ -x "$SWIFT_LOCAL" ]]; then
+  "$SWIFT_LOCAL" build -c release --product CursorRemain
+  BIN="$("$SWIFT_LOCAL" build -c release --show-bin-path)/CursorRemain"
+else
+  swift build -c release --product CursorRemain
+  BIN="$(swift build -c release --show-bin-path)/CursorRemain"
+fi
 
 # Only absolute load paths are fatal: cargo embeds the build machine's
 # target/release path as LC_ID_DYLIB, which breaks launch on other Macs.

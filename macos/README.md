@@ -6,9 +6,12 @@ Swift 菜单栏程序。`CursorTokenCore` 是可测试的领域逻辑，`CursorR
 
 ```bash
 cargo build --release --manifest-path ../core/Cargo.toml
-swift test
-swift run CursorRemain
+./scripts/swift-local.sh build
+./scripts/swift-local.sh test   # 仅完整 Xcode 可运行（需要 XCTest），CI 会自动执行
+./scripts/swift-local.sh run CursorRemain
 ./scripts/package_app.sh
 ```
+
+本机工具链说明：只装 Command Line Tools 时，默认 SDK（27.x）缺少 SwiftUI 宏插件（`@State` 等会退化成普通属性，`UsageChartView.swift` 的 `hoverKey` 因此报「不可变上下文赋值」），且 CLT 自带的 PackageDescription 接口存在 `SwiftVersion`/`SwiftLanguageMode` 重载冲突。`scripts/swift-local.sh` 会固定使用本机最新的 `MacOSX26.x.sdk`，并在 `~/Library/Caches/CursorRemain/swift-local/ManifestAPI` 生成修正后的清单接口缓存，因此 `build` / `run` 无需 `/tmp` 下的临时 shim；`package_app.sh` 已默认走它。完整 Xcode 环境下脚本会直接透传系统 `swift`。
 
 配置在 `~/Library/Application Support/CursorRemain/config.json`。版本号来自仓库根目录 `VERSION`，打包脚本会写入 Info.plist。`swift run` 不会覆盖已安装的程序。

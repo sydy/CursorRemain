@@ -14,6 +14,7 @@ struct SettingsRootView: View {
     @State private var tokenText = ""
     @State private var loginProfileId = ""
     @State private var intervalText = "10"
+    @State private var doubaoCheckinTimeText = AppConfig.doubaoCheckinDefaultTime
     @State private var planUsdText = "0"
     @State private var actualCnyText = "0"
     @State private var channel = ""
@@ -501,6 +502,34 @@ struct SettingsRootView: View {
                         .controlSize(.small)
                 }
             }
+
+            SettingsSection("豆包定时签到") {
+                SettingsRow(
+                    "定时自动签到",
+                    hint: "每天到点在后台通过官方豆包桌面客户端打开活动页完成每日签到（+200 额度），不直接调用接口。成功或已签到后自动刷新豆包额度；配置只存本机，不参与云同步。"
+                ) {
+                    Toggle("", isOn: doubaoCheckinBinding)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                SettingsRowDivider()
+                SettingsRow(
+                    "签到时间",
+                    hint: "本地时间，24 小时制 HH:mm，默认 09:00；错过设定时间会在下次检查时补签，失败最多重试 3 次。"
+                ) {
+                    fieldWidth(TextField("09:00", text: $doubaoCheckinTimeText).textFieldStyle(.plain), max: 96)
+                }
+                SettingsRowDivider()
+                SettingsRow(
+                    "立即签到",
+                    hint: "需要本机已安装并登录豆包桌面客户端；首次使用可能需要在「系统设置 → 隐私与安全性 → 辅助功能」中允许余量计。",
+                    note: store.doubaoCheckinRunning ? "正在打开豆包客户端签到…" : DoubaoCheckinPolicy.formatStatus(store.config)
+                ) {
+                    Button("立即签到") { Task { await store.runDoubaoCheckin(manual: true) } }
+                        .controlSize(.small)
+                        .disabled(store.doubaoCheckinRunning)
+                }
+            }
         }
     }
 
@@ -542,6 +571,93 @@ struct SettingsRootView: View {
                         current: trayAccountLabel,
                         options: trayAccountOptions
                     )
+                }
+            }
+
+            SettingsSection("悬浮额度条") {
+                SettingsRow(
+                    "显示悬浮额度条",
+                    hint: "贴在屏幕左/右边缘的极简发丝线，Cursor 与豆包使用等长满格尺度、上下排列，整体高度与简洁进度窗一致并上下对齐，以极淡同色底线标示满格范围、不画突出边界的刻度；点击边缘透明区域弹出与发丝线呼应的简洁进度窗（窗内为更易读的圆角胶囊进度条）。"
+                ) {
+                    Toggle("", isOn: floatingBarBinding)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                SettingsRowDivider()
+                SettingsRow(
+                    "贴边位置",
+                    hint: "选择悬浮额度条贴在屏幕左侧还是右侧。"
+                ) {
+                    FloatingBarSideSegment(selection: floatingBarSideBinding)
+                        .disabled(!store.config.floatingBarEnabled)
+                        .opacity(store.config.floatingBarEnabled ? 1 : 0.55)
+                }
+                SettingsRowDivider()
+                SettingsRow(
+                    "透明度",
+                    hint: "调节悬浮额度条的不透明度；数值越低越透明，20% 为最低可读值。"
+                ) {
+                    HStack(spacing: 8) {
+                        Slider(
+                            value: floatingBarOpacityBinding,
+                            in: AppConfig.floatingBarOpacityRange,
+                            step: 0.05
+                        )
+                        .frame(width: 156)
+                        .labelsHidden()
+                        Text("\(Int((AppConfig.normalizeFloatingBarOpacity(store.config.floatingBarOpacity) * 100).rounded()))%")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 40, alignment: .trailing)
+                    }
+                    .disabled(!store.config.floatingBarEnabled)
+                    .opacity(store.config.floatingBarEnabled ? 1 : 0.55)
+                }
+                SettingsRowDivider()
+                SettingsRow(
+                    "进度显示",
+                    hint: "额度：显示各平台剩余额度；次数：像手表计步一样，进度 = 今日已用次数 ÷ 每日目标次数，每走到 100% 即保留原色为底、从起点叠加新颜色继续累计下一轮，次日零点重置。"
+                ) {
+                    FloatingBarMetricSegment(selection: floatingBarMetricBinding)
+                        .disabled(!store.config.floatingBarEnabled)
+                        .opacity(store.config.floatingBarEnabled ? 1 : 0.55)
+                }
+                if isFloatingBarCountMetric {
+                    SettingsRowDivider()
+                    SettingsRow(
+                        "目标次数",
+                        hint: "分别设置 Cursor 每日请求次数目标和豆包每日对话次数目标，范围 1–999。"
+                    ) {
+                        HStack(spacing: 6) {
+                            Text("Cursor")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            fieldWidth(
+                                TextField("20", value: floatingBarCursorTargetBinding, format: .number)
+                                    .textFieldStyle(.plain)
+                                    .multilineTextAlignment(.trailing),
+                                max: 64
+                            )
+                            Text("次")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            Text("豆包")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 4)
+                            fieldWidth(
+                                TextField("20", value: floatingBarDoubaoDailyTargetBinding, format: .number)
+                                    .textFieldStyle(.plain)
+                                    .multilineTextAlignment(.trailing),
+                                max: 64
+                            )
+                            Text("次")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .disabled(!store.config.floatingBarEnabled)
+                        .opacity(store.config.floatingBarEnabled ? 1 : 0.55)
+                    }
                 }
             }
 
@@ -986,6 +1102,13 @@ struct SettingsRootView: View {
         )
     }
 
+    var doubaoCheckinBinding: Binding<Bool> {
+        Binding(
+            get: { store.config.doubaoCheckinEnabled },
+            set: { v in applySetting { $0.doubaoCheckinEnabled = v } }
+        )
+    }
+
     var colorBinding: Binding<String> {
         Binding(
             get: { store.config.colorMode },
@@ -997,6 +1120,52 @@ struct SettingsRootView: View {
         Binding(
             get: { store.config.trayDisplayMode },
             set: { v in applySetting { $0.trayDisplayMode = v } }
+        )
+    }
+
+    var floatingBarBinding: Binding<Bool> {
+        Binding(
+            get: { store.config.floatingBarEnabled },
+            set: { v in applySetting { $0.floatingBarEnabled = v } }
+        )
+    }
+
+    var floatingBarSideBinding: Binding<String> {
+        Binding(
+            get: { store.config.floatingBarSide },
+            set: { v in applySetting { $0.floatingBarSide = AppConfig.normalizeFloatingBarSide(v) } }
+        )
+    }
+
+    var floatingBarOpacityBinding: Binding<Double> {
+        Binding(
+            get: { AppConfig.normalizeFloatingBarOpacity(store.config.floatingBarOpacity) },
+            set: { v in applySetting { $0.floatingBarOpacity = AppConfig.normalizeFloatingBarOpacity(v) } }
+        )
+    }
+
+    var isFloatingBarCountMetric: Bool {
+        AppConfig.normalizeFloatingBarMetric(store.config.floatingBarMetric) == "count"
+    }
+
+    var floatingBarMetricBinding: Binding<String> {
+        Binding(
+            get: { AppConfig.normalizeFloatingBarMetric(store.config.floatingBarMetric) },
+            set: { v in applySetting { $0.floatingBarMetric = AppConfig.normalizeFloatingBarMetric(v) } }
+        )
+    }
+
+    var floatingBarCursorTargetBinding: Binding<Int> {
+        Binding(
+            get: { AppConfig.normalizeFloatingBarDailyTarget(store.config.floatingBarCursorDailyTarget) },
+            set: { v in applySetting { $0.floatingBarCursorDailyTarget = AppConfig.normalizeFloatingBarDailyTarget(v) } }
+        )
+    }
+
+    var floatingBarDoubaoDailyTargetBinding: Binding<Int> {
+        Binding(
+            get: { AppConfig.normalizeFloatingBarDailyTarget(store.config.floatingBarDoubaoDailyTarget) },
+            set: { v in applySetting { $0.floatingBarDoubaoDailyTarget = AppConfig.normalizeFloatingBarDailyTarget(v) } }
         )
     }
 
@@ -1269,6 +1438,8 @@ struct SettingsRootView: View {
             cfg.refreshIntervalMinutes = n
         }
         cfg.alertThresholds = ConfigStore.parseThresholds(thresholdText)
+        cfg.doubaoCheckinTime = AppConfig.normalizeDoubaoCheckinTime(doubaoCheckinTimeText)
+        doubaoCheckinTimeText = cfg.doubaoCheckinTime
         var added = 0
         var failed = 0
         for token in CursorAccountPaste.tokenValues(tokenText) {
@@ -1294,6 +1465,7 @@ struct SettingsRootView: View {
     func reloadFields() {
         tokenText = ""
         intervalText = String(store.config.refreshIntervalMinutes)
+        doubaoCheckinTimeText = AppConfig.normalizeDoubaoCheckinTime(store.config.doubaoCheckinTime)
         let membership = store.config.activeAccount?.membershipType ?? ""
         let plan = store.config.monthlyPlanUsd > 0
             ? store.config.monthlyPlanUsd
@@ -1866,6 +2038,95 @@ private struct SettingsTabBar: View {
                 .fill(Color.primary.opacity(0.05))
         )
         .frame(maxWidth: .infinity)
+    }
+}
+
+private struct FloatingBarSideSegment: View {
+    @Binding var selection: String
+
+    private let options: [(id: String, title: String, icon: String)] = [
+        ("left", "左侧", "sidebar.left"),
+        ("right", "右侧", "sidebar.right"),
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.id) { option in
+                let on = selection == option.id
+                Button {
+                    selection = option.id
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: option.icon)
+                            .font(.system(size: 13))
+                            .frame(width: 14, height: 14)
+                        Text(option.title)
+                            .font(.system(size: 13))
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(on ? Color(nsColor: .controlBackgroundColor) : Color.clear)
+                            .shadow(color: on ? Color.black.opacity(0.12) : Color.clear, radius: 1, y: 0.5)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(option.title)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("悬浮额度条位置")
+        .animation(.easeOut(duration: 0.12), value: selection)
+    }
+}
+
+private struct FloatingBarMetricSegment: View {
+    @Binding var selection: String
+
+    private let options: [(id: String, title: String)] = [
+        ("quota", "额度"),
+        ("count", "次数"),
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.id) { option in
+                let on = selection == option.id
+                Button {
+                    selection = option.id
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 16)
+                        .frame(height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(on ? Color(nsColor: .controlBackgroundColor) : Color.clear)
+                                .shadow(color: on ? Color.black.opacity(0.12) : Color.clear, radius: 1, y: 0.5)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(option.title)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("悬浮额度条进度显示")
+        .animation(.easeOut(duration: 0.12), value: selection)
     }
 }
 

@@ -277,6 +277,66 @@ public enum CloudSync {
         return String(value.prefix(128))
     }
 
+    /// 侧边条「今日次数」：服务端 lite 快照不含明细，用明细查询接口只取今天总数的精确值。
+    /// 只拉 page_size=1，单次响应几 KB；某一侧失败保留上一次结果，不影响同步主流程。
+    static func fetchTodayCounts(_ cfg: inout AppConfig) {
+        guard cfg.cloudLoggedIn else { return }
+        let cursorId = (cfg.displayAccount?.id ?? cfg.activeAccountId).trimmingCharacters(in: .whitespaces)
+        let doubaoId = (cfg.activeDoubaoAccount?.id ?? cfg.activeDoubaoAccountId).trimmingCharacters(in: .whitespaces)
+        guard !cursorId.isEmpty || !doubaoId.isEmpty else { return }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        let date = formatter.string(from: Date())
+        var gotCursorId: String?
+        var gotDoubaoId: String?
+        var cursorCount = 0
+        var doubaoCount = 0
+        if !cursorId.isEmpty, let total = queryTodayTotal(&cfg, date: date, cursorAccountId: cursorId, doubaoAccountId: nil) {
+            cursorCount = total
+            gotCursorId = cursorId
+        }
+        if !doubaoId.isEmpty, let total = queryTodayTotal(&cfg, date: date, cursorAccountId: nil, doubaoAccountId: doubaoId) {
+            doubaoCount = total
+            gotDoubaoId = doubaoId
+        }
+        if gotCursorId != nil || gotDoubaoId != nil {
+            CloudUsageCache.shared.setRemoteTodayCounts(
+                cursorAccountId: gotCursorId,
+                cursorCount: cursorCount,
+                doubaoAccountId: gotDoubaoId,
+                doubaoCount: doubaoCount
+            )
+        }
+    }
+
+    static func queryTodayTotal(
+        _ cfg: inout AppConfig,
+        date: String,
+        cursorAccountId: String?,
+        doubaoAccountId: String?
+    ) -> Int? {
+        func encode(_ value: String) -> String {
+            value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value
+        }
+        let path: String
+        if let cursorAccountId {
+            path = "/v1/store/query/cursor?start=\(date)&end=\(date)&account_id=\(encode(cursorAccountId))&scope=mine&page=1&page_size=1"
+        } else if let doubaoAccountId {
+            path = "/v1/store/query/doubao?start=\(date)&end=\(date)&account_id=\(encode(doubaoAccountId))&page=1&page_size=1"
+        } else {
+            return nil
+        }
+        do {
+            let res = try authed(&cfg, method: "GET", path: path, body: nil)
+            return intValue(res["total"]) ?? 0
+        } catch {
+            AppLog.log("今日次数查询失败: \((error as? CursorAPIError)?.message ?? error.localizedDescription)")
+            return nil
+        }
+    }
+
     static func reconcileStore(_ cfg: inout AppConfig, status: inout SyncStatus, now: Date?, write: Bool, directory: URL? = nil) -> SyncStatus {
         _ = AccountSync.ensureDeviceId(&cfg)
         let stamp = AccountSync.nowIso(now)
@@ -307,6 +367,7 @@ public enum CloudSync {
                     }
                 }
             }
+            fetchTodayCounts(&cfg)
             cfg.cloudRevision = revision
             cfg.syncLastAt = stamp
             cfg.syncStorage = "server"

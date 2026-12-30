@@ -9,6 +9,7 @@
 - **便捷导入**：一键从本地 Gork Build 读取，亦支持浏览器 Cookie、直接粘贴 Token 或账号密码登录。
 - **云端用量中心**：报表、账号对比、额度总览、豆包使用明细、成本参数、账号改名/默认账号和云账号管理统一在 [remain.harker.cn](https://remain.harker.cn/) 完成；桌面端只保留轻量额度卡片、账号添加/切换与云端入口。
 - **提醒与自启**：多档额度阈值通知、耗尽风险预警、开机自启与静默自动更新。
+- **悬浮额度条（macOS）**：贴屏幕左/右边缘的极简发丝线，Cursor 与豆包进度上下排列；点击展开简洁进度窗；支持透明度和「额度 / 次数」两种进度显示。
 - **多端同步**：可选将账号、成本设置、Gork Build 与豆包用量同步到云端（支持服务器保存；旧版端到端加密信封仍兼容同步）。
 
 ## 下载安装
@@ -50,6 +51,16 @@
 5. **失效判定**：接口 HTTP 恒为 200，登录失效以响应体 `code=710012001` 判定，命中时提示「豆包登录已失效」并触发一次通知；其它业务码按普通失败处理。
 6. **告警**：额度阈值告警对豆包同样生效；本期关闭豆包的「耗尽风险」预警（豆包没有周期起止，无法估算）。
 
+## 悬浮额度条（macOS）
+
+Mac 端提供一条贴屏幕左/右边缘的极简悬浮额度条（「设置 → 菜单栏 → 悬浮额度条」可开关，默认开启）：
+
+- **对齐与进度**：Cursor 与豆包使用等长满格尺度、上下排列，整体高度与点击后弹出的简洁进度窗一致并上下对齐；发丝线以极淡同色底线标示满格范围，不画突出边界的刻度。
+- **点击弹窗**：点击边缘透明区域弹出简洁进度窗，窗内使用更易读的圆角胶囊进度条；两行分别显示平台名称、数值和进度。
+- **透明度**：可在 20%–100% 间调节悬浮条不透明度，数值越低越透明（20% 为最低可读值）。
+- **进度显示**：可选「额度」（各平台剩余额度）或「次数」（今日已用次数 ÷ 每日目标次数，Cursor 与豆包目标次数可分别设为 1–999）。次数模式像手表计步一样逐圈累计：每满 100% 保留上一圈完整颜色为底、从起点叠加上当前这一圈的新颜色继续下一轮，次日零点重置。
+- **位置**：支持贴在屏幕左侧或右侧。
+
 ## Web 端（remain.harker.cn）
 
 Web 端为独立服务，源码在 `web/`，支持：
@@ -74,8 +85,10 @@ dotnet test windows/CursorTokenCore.Tests/CursorTokenCore.Tests.csproj
 
 ```bash
 cargo build --release --manifest-path core/Cargo.toml
-swift run --package-path macos CursorRemain
+./macos/scripts/swift-local.sh run --package-path macos CursorRemain
 ```
+
+只安装 Command Line Tools 的 Mac 请使用 `macos/scripts/swift-local.sh`（`build` / `run` / `test` 均可）代替裸 `swift`：脚本会固定使用本机 26.x SDK 并生成修正后的 PackageDescription 清单接口缓存，避免 CLT 27.x SDK 缺失 SwiftUI 宏插件、清单链接失败等问题。`swift test` 依赖完整 Xcode 自带的 XCTest 框架（CLT 不含），无 Xcode 时请在 GitHub Actions 的 macOS runner 上执行完整测试；`macos/scripts/package_app.sh` 已自动优先调用该脚本。
 
 ### 包体与同步性能
 

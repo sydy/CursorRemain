@@ -378,6 +378,38 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(ConfigStore.normalize(["color_mode": "Blue"]).colorMode, "system")
     }
 
+    func testFloatingBarConfigDefaultsAndRoundtrip() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ctt-floating-bar-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let defaults = ConfigStore.normalize([:])
+        XCTAssertTrue(defaults.floatingBarEnabled)
+        XCTAssertEqual(defaults.floatingBarSide, "right")
+        XCTAssertEqual(defaults.floatingBarOpacity, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(ConfigStore.normalize(["floating_bar_side": "LEFT"]).floatingBarSide, "left")
+        XCTAssertEqual(ConfigStore.normalize(["floating_bar_side": "top"]).floatingBarSide, "right")
+        XCTAssertFalse(ConfigStore.normalize(["floating_bar_enabled": false]).floatingBarEnabled)
+        XCTAssertEqual(ConfigStore.normalize(["floating_bar_opacity": 0.52]).floatingBarOpacity, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(ConfigStore.normalize(["floating_bar_opacity": 0.05]).floatingBarOpacity, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(ConfigStore.normalize(["floating_bar_opacity": 3]).floatingBarOpacity, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(ConfigStore.normalize(["floating_bar_opacity": "bad"]).floatingBarOpacity, 1.0, accuracy: 0.0001)
+
+        var cfg = AppConfig.default
+        cfg.floatingBarEnabled = false
+        cfg.floatingBarSide = "left"
+        cfg.floatingBarOpacity = 0.55
+        XCTAssertTrue(ConfigStore.save(cfg, to: dir))
+        let loaded = ConfigStore.load(from: dir)
+        XCTAssertFalse(loaded.floatingBarEnabled)
+        XCTAssertEqual(loaded.floatingBarSide, "left")
+        XCTAssertEqual(loaded.floatingBarOpacity, 0.55, accuracy: 0.0001)
+        let dict = try ConfigStore.toDictionary(loaded)
+        XCTAssertEqual(dict["floating_bar_enabled"] as? Bool, false)
+        XCTAssertEqual(dict["floating_bar_side"] as? String, "left")
+        XCTAssertEqual(dict["floating_bar_opacity"] as? Double ?? -1, 0.55, accuracy: 0.0001)
+    }
+
     private func int64(_ raw: Any?) -> Int64 {
         if let n = raw as? NSNumber { return n.int64Value }
         if let i = raw as? Int { return Int64(i) }

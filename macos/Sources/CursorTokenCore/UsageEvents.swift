@@ -440,7 +440,7 @@ public enum UsageEvents {
     public static let windowFallback = "fallback"
     static let channelOrder = [channelSelfPay, channelThirdParty, ""]
     public static let tzLabel = "本地时间"
-    public static let csvHeader = "日期(本地时间),用户,类型,模型,Token,费用,实付,折扣,云端Agent"
+    public static let csvHeader = "日期(本地时间),用户,类型,模型,Token,费用,实付,折扣,云端Agent,空记录"
     public static let defaultUsdCnyRate = 7.50
     public static let hourlyChartWindowHours = 48
     static let msHour: Int64 = 3_600_000
