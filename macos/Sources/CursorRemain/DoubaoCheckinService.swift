@@ -157,20 +157,24 @@ enum DoubaoCheckinService {
     }
 
     private static func inspectPage() -> (window: AXUIElement?, snapshot: Snapshot?) {
-        let targets = browserWindows().filter { window in
+        var loadingCandidate: (window: AXUIElement, snapshot: Snapshot)?
+        for window in browserWindows() {
             let title = windowTitle(window)
-            return title.contains("豆包浏览器") || title.contains("免费用豆包") || title.contains("每日签到")
-        }
-        guard !targets.isEmpty else { return (nil, nil) }
-        var firstSnapshot: Snapshot?
-        for window in targets {
+            let isBrowserWindow = title.contains("豆包浏览器")
+                || title.contains("免费用豆包") || title.contains("每日签到")
+            guard isBrowserWindow else { continue }
             let snapshot = inspect(window)
             if snapshot.state == .unsigned || snapshot.state == .signed {
                 return (window, snapshot)
             }
-            if firstSnapshot == nil { firstSnapshot = snapshot }
+            // 只有已经停在活动页（标题带活动名）但还在加载的窗口才值得等待；
+            // 其它豆包浏览器窗口（如首页）不算活动页，应重新打开活动页 URL。
+            if loadingCandidate == nil && (title.contains("免费用豆包") || title.contains("每日签到")) {
+                loadingCandidate = (window, snapshot)
+            }
         }
-        return (targets[0], firstSnapshot ?? inspect(targets[0]))
+        if let loadingCandidate { return (loadingCandidate.window, loadingCandidate.snapshot) }
+        return (nil, nil)
     }
 
     private static func inspect(_ window: AXUIElement) -> Snapshot {
