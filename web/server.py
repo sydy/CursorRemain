@@ -418,6 +418,7 @@ class Handler(BaseHTTPRequestHandler):
     upstream: Upstream | None = None
     snapshot_path = ""
     secure_cookie = False
+    android_dir = ""
     local_snapshot = None
 
     def log_message(self, fmt, *args):
@@ -502,6 +503,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/bootstrap":
                 self._handle_bootstrap()
+                return
+            if path == "/api/android/update":
+                self._handle_android_update()
+                return
+            if path.startswith("/android/download/"):
+                self._serve_android_apk(path)
                 return
             if path in ("/api/query/cursor", "/api/query/doubao", "/api/query/compare"):
                 self._handle_store_query(path.rsplit("/", 1)[-1])
@@ -947,6 +954,64 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(snapshot, ensure_ascii=False).encode("utf-8")
         self._send(200, body, "application/json; charset=utf-8", headers)
 
+    def _android_dir_path(self) -> str:
+        return self.android_dir or os.path.join(os.path.dirname(self.static_dir or "."), "android")
+
+    def _handle_android_update(self):
+        android_dir = self._android_dir_path()
+        manifest_path = os.path.join(android_dir, "manifest.json")
+        if not os.path.isfile(manifest_path):
+            raise ApiError(404, "Android 客户端尚未发布")
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except Exception:
+            raise ApiError(404, "Android 更新清单暂不可用")
+        if not isinstance(data, dict) or not data.get("versionCode") or not data.get("apkUrl"):
+            raise ApiError(404, "Android 更新清单格式无效")
+        apk_url = str(data["apkUrl"])
+        if apk_url.startswith("/"):
+            host = (self.headers.get("Host") or "remain.harker.cn").split(":")[0]
+            if not host.endswith("harker.cn"):
+                host = "remain.harker.cn"
+            data["apkUrl"] = f"https://{host}{apk_url}"
+        data["serverTime"] = int(time.time())
+        self._json(200, data, {"Cache-Control": "no-store"})
+
+    def _serve_android_apk(self, path: str):
+        raw_name = urllib.parse.unquote(path[len("/android/download/"):])
+        safe_name = posixpath.basename(raw_name)
+        android_dir = os.path.realpath(self._android_dir_path())
+        target = os.path.realpath(os.path.join(android_dir, safe_name))
+        if (
+            not safe_name.endswith(".apk")
+            or ".." in raw_name
+            or "/" in raw_name
+            or os.path.dirname(target) != android_dir
+            or not os.path.isfile(target)
+        ):
+            raise ApiError(404, "安装包不存在")
+        size = os.path.getsize(target)
+        cache_control = "no-store"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.android.package-archive")
+        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+        self.send_header("Cache-Control", cache_control)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        try:
+            with open(target, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def _handle_login(self):
         if self.mode == "local":
             self._json(200, {"ok": True, "email": "本地演示"})
@@ -997,6 +1062,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(args):
     Handler.static_dir = os.path.abspath(args.static)
+    Handler.android_dir = os.path.abspath(getattr(args, "android_dir", "") or os.path.join(os.path.dirname(Handler.static_dir), "android"))
     Handler.mode = "local" if args.snapshot else "proxy"
     Handler.snapshot_path = os.path.abspath(args.snapshot) if args.snapshot else ""
     Handler.secure_cookie = bool(args.secure_cookie)
@@ -1020,6 +1086,7 @@ def main():
     parser.add_argument("--port", type=int, default=18090)
     parser.add_argument("--static", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "public"))
     parser.add_argument("--snapshot", default="", help="本地演示快照 JSON；不填则启用云同步代理模式")
+    parser.add_argument("--android-dir", default="", help="Android APK 与 manifest.json 目录，默认 static 同级 android/")
     parser.add_argument("--sync-url", default="http://127.0.0.1:8010", help="云同步服务地址（代理模式）")
     parser.add_argument("--secure-cookie", action="store_true", help="线上 HTTPS 部署时给 Cookie 加 Secure")
     serve(parser.parse_args())

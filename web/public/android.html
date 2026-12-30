@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>余量计 Remain · Android 手机端</title>
+  <meta name="theme-color" content="#2F5BFF" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; background: #f4f6fa; color: #171a21; }
+    .wrap { max-width: 520px; margin: 0 auto; padding: 32px 20px 48px; }
+    .hero { background: #fff; border: 1px solid #e8ecf3; border-radius: 22px; padding: 28px 22px; }
+    .brand-row { display: flex; align-items: center; gap: 14px; }
+    .logo { width: 54px; height: 54px; border-radius: 15px; background: #2f5bff; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    h1 { margin: 0; font-size: 24px; letter-spacing: -0.3px; }
+    .sub { margin: 4px 0 0; color: #5b6270; font-size: 14px; }
+    .ver-pill { display: inline-flex; align-items: center; gap: 8px; margin-top: 20px; background: #eef3ff; color: #173fa8; font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 999px; }
+    .notes { margin: 14px 0 22px; color: #3f4654; font-size: 14px; line-height: 1.7; white-space: pre-line; }
+    .dl { display: flex; align-items: center; justify-content: center; width: 100%; background: #2f5bff; color: #fff; text-decoration: none; font-size: 17px; font-weight: 600; padding: 15px 20px; border-radius: 14px; text-align: center; }
+    .meta { margin-top: 14px; font-size: 12px; color: #7b8290; line-height: 1.7; word-break: break-all; }
+    .card { background: #fff; border: 1px solid #e8ecf3; border-radius: 18px; padding: 20px; margin-top: 16px; }
+    .card h2 { margin: 0 0 12px; font-size: 16px; }
+    ul { margin: 0; padding-left: 20px; font-size: 14px; color: #3f4654; line-height: 1.9; }
+    .tips { font-size: 13px; color: #5b6270; line-height: 1.8; }
+    a.web-link { color: #2f5bff; text-decoration: none; font-weight: 500; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="hero">
+      <div class="brand-row">
+        <div class="logo" aria-hidden="true">
+          <svg width="34" height="34" viewBox="0 0 40 40" fill="none">
+            <circle cx="20" cy="20" r="13" stroke="rgba(255,255,255,.28)" stroke-width="4"/>
+            <path d="M20 7 A13 13 0 1 1 7.2 23" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+            <path d="M31.5 14 A13 13 0 0 1 33 20" stroke="#FFB020" stroke-width="4" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <h1>余量计 Remain</h1>
+          <p class="sub">Android 手机端 · 与桌面端云同步实时联动</p>
+        </div>
+      </div>
+      <div class="ver-pill" id="verLabel">Android 版 · 获取最新版本中…</div>
+      <div class="notes" id="releaseNotes">包含额度总览、Gork Build 与豆包用量分析、账号性价比对比、自动检查更新等完整功能。</div>
+      <a class="dl" id="downloadBtn" href="/android/download/latest.apk">下载 Android 安装包（APK）</a>
+      <div class="meta" id="metaInfo">文件大小与 SHA-256 校验值由服务端实时读取。</div>
+    </section>
+
+    <section class="card">
+      <h2>手机端功能</h2>
+      <ul>
+        <li><strong>额度总览</strong>：Gork Build 剩余百分比与周期，豆包真实可用积分与分项额度</li>
+        <li><strong>用量分析</strong>：按账号与时间区间筛选，每日走势图、模型排行与逐笔明细</li>
+        <li><strong>账号对比</strong>：每百万 Token / 单次请求成本对比，支持调整月费与汇率</li>
+        <li><strong>账号与更新</strong>：默认账号切换、改名、改密、深浅色主题、应用内检查更新</li>
+      </ul>
+    </section>
+
+    <section class="card tips">
+      <h2 style="color:#171a21">安装说明</h2>
+      1. 支持 Android 8.0（API 26）及以上手机，仅提供 arm64 / 通用官方签名包。<br />
+      2. 首次安装如提示「未知来源」，请按系统提示允许浏览器安装应用。<br />
+      3. 使用与桌面端「云同步」相同的邮箱和密码登录（需已开启「服务器保存明细」）。<br />
+      4. 网页版无需安装，手机浏览器也可直接访问 <a class="web-link" href="/">remain.harker.cn</a>。
+    </section>
+  </main>
+  <script src="/android-page.js"></script>
+</body>
+</html>

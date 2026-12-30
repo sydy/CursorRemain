@@ -2,6 +2,9 @@
 
 轻量级多平台额度监控工具，常驻 Windows 系统托盘 / macOS 菜单栏，实时查看 Gork Build、豆包等平台的剩余额度与用量详情。
 
+
+> Android 手机端：原生 App 已上线，下载页 <https://remain.harker.cn/android.html>；源码、签名与一键发布说明见 [android/README.md](android/README.md)。
+
 ## 特性
 
 - **状态监控**：托盘/菜单栏显示用量进度环、剩余百分比或色点，悬浮卡片展示本周期消耗与耗尽预测。
