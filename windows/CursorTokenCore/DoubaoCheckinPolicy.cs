@@ -4,7 +4,7 @@ namespace CursorTokenCore;
 
 /// <summary>
 /// 豆包每日签到的纯策略：何时触发、失败重试节奏与状态文案。
-/// 签到动作本身由客户端自动化完成（Windows UIA / macOS System Events），这里只做无副作用的判定。
+/// 签到动作本身由客户端自动化完成（Windows UIA / macOS 辅助功能 AX），这里只做无副作用的判定。
 /// </summary>
 public static class DoubaoCheckinPolicy
 {
