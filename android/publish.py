@@ -97,6 +97,8 @@ def main():
             (ROOT / "web/public/style.css", f"{REMOTE_WEB_DIR}/public"),
             (ROOT / "web/public/android.html", f"{REMOTE_WEB_DIR}/public"),
             (ROOT / "web/public/android-page.js", f"{REMOTE_WEB_DIR}/public"),
+            (ROOT / "web/public/app-icon.png", f"{REMOTE_WEB_DIR}/public"),
+            (ROOT / "web/public/apple-touch-icon.png", f"{REMOTE_WEB_DIR}/public"),
         ]
         moved = []
         for local, rdir in files:

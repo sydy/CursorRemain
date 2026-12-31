@@ -173,3 +173,7 @@ class VersionConsistencyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# 品牌一致性（图标 / 软件名称）随版本测试一起在 CI 中执行。
+from tests.test_brand_consistency import BrandConsistencyTests  # noqa: E402,F401

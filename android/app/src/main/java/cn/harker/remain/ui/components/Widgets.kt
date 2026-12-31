@@ -1,6 +1,7 @@
 package cn.harker.remain.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,11 +25,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.harker.remain.R
 import cn.harker.remain.data.DailyPoint
 import cn.harker.remain.ui.theme.BrandBlue
 import cn.harker.remain.ui.theme.DoubaoAmber
@@ -52,29 +55,11 @@ fun AppCard(modifier: Modifier = Modifier, contentPadding: Dp = 16.dp, onClick: 
 
 @Composable
 fun BrandLogo(size: Dp = 40.dp) {
-    val blue = MaterialTheme.colorScheme.primary
-    Canvas(Modifier.size(size)) {
-        val s = this.size.minDimension
-        val stroke = s * 0.14f
-        drawArc(
-            color = blue.copy(alpha = 0.18f),
-            startAngle = 0f, sweepAngle = 360f, useCenter = false,
-            topLeft = Offset(stroke, stroke), size = Size(s - 2 * stroke, s - 2 * stroke),
-            style = Stroke(stroke, cap = StrokeCap.Round),
-        )
-        drawArc(
-            color = blue,
-            startAngle = -90f, sweepAngle = 265f, useCenter = false,
-            topLeft = Offset(stroke, stroke), size = Size(s - 2 * stroke, s - 2 * stroke),
-            style = Stroke(stroke, cap = StrokeCap.Round),
-        )
-        drawArc(
-            color = Color(0xFFF59E0B),
-            startAngle = 195f, sweepAngle = 60f, useCenter = false,
-            topLeft = Offset(stroke * 1.6f, stroke * 1.6f), size = Size(s - 3.2f * stroke, s - 3.2f * stroke),
-            style = Stroke(stroke * 0.85f, cap = StrokeCap.Round),
-        )
-    }
+    Image(
+        painter = painterResource(R.drawable.ic_brand_logo),
+        contentDescription = "余量计 Remain",
+        modifier = Modifier.size(size),
+    )
 }
 
 enum class TabIconType { Gauge, Chart, Compare, User, Refresh }

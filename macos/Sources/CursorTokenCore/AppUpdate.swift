@@ -79,7 +79,7 @@ public enum AppUpdate {
     public static let legacyWindowsExeName = "CursorTokenTray.exe"
     public static let macAppName = "CursorRemain.app"
     public static let legacyMacAppName = "CursorTokenTray.app"
-    public static let productVersion = "2.4.1"
+    public static let productVersion = "2.4.3"
 
     /// 发版时打进 Info.plist 的时间戳（`YYYY.MM.DD.HHMM`，北京时间）。
     /// 每次构建都不同；开发态（`swift test` / 直跑二进制）没有这个键，回退产品版本。
