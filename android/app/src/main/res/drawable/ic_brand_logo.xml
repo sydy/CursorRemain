@@ -1,17 +1,44 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="256" android:viewportHeight="256">
-    <!-- 与 Windows / macOS 应用图标一致：深底圆角方块 + 白色 token 图形 -->
+    <!-- 官方应用图标「同心双环」：与 Windows / macOS / Web 图标同源 -->
     <path
-        android:fillColor="#1C1C1C"
-        android:pathData="M56.32,0H199.68A56.32,56.32 0,0 1,256 56.32V199.68A56.32,56.32 0,0 1,199.68 256H56.32A56.32,56.32 0,0 1,0 199.68V56.32A56.32,56.32 0,0 1,56.32 0Z" />
-    <group
-        android:scaleX="8.5333333"
-        android:scaleY="8.5333333"
-        android:translateX="25.6"
-        android:translateY="25.6">
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M12 21.18q-.212 0-.404-.042q-.192-.044-.379-.15l-6.884-3.817q-.38-.217-.606-.583q-.227-.367-.227-.82V8.232q0-.454.227-.82q.227-.367.606-.584l6.884-3.817q.187-.106.38-.15q.192-.043.403-.043t.404.044t.379.149l6.884 3.817q.38.217.606.584q.227.366.227.82v7.534q0 .454-.227.82q-.227.367-.606.584l-6.884 3.818q-.187.105-.38.149q-.191.043-.403.043M9.196 9.866q.57-.691 1.297-1.028Q11.221 8.5 12 8.5q.798 0 1.516.338t1.288 1.028l4.115-2.291l-6.611-3.679Q12.154 3.82 12 3.82t-.308.077L5.081 7.575zm2.304 10.13v-4.505q-1.3-.235-2.15-1.201T8.5 12q0-.333.054-.621t.167-.61L4.5 8.404v7.344q0 .173.077.308q.077.134.23.23zM12 14.5q1.037 0 1.768-.732T14.5 12t-.732-1.768T12 9.5t-1.768.732T9.5 12t.732 1.768T12 14.5m.5 5.496l6.692-3.71q.154-.096.231-.23q.077-.135.077-.308V8.404l-4.221 2.365q.113.347.167.622q.054.276.054.609q0 1.323-.85 2.29q-.85.966-2.15 1.2z" />
-    </group>
+        android:pathData="M46.8,0 H209.2 A46.8,46.8 0 0,1 256,46.8 V209.2 A46.8,46.8 0 0,1 209.2,256 H46.8 A46.8,46.8 0 0,1 0,209.2 V46.8 A46.8,46.8 0 0,1 46.8,0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0" android:startY="0"
+                android:endX="256" android:endY="256"
+                android:startColor="#212436" android:endColor="#0B0C18"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M128,40.5 A87.5,87.5 0 1,1 128,215.5 A87.5,87.5 0 1,1 128,40.5 Z"
+        android:strokeWidth="13.45"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="0" android:startY="0"
+                android:endX="0" android:endY="256"
+                android:startColor="#6686FF" android:endColor="#5373FB"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M128,74.64 A53.36,53.36 0 1,1 98.94,172.75"
+        android:strokeWidth="12.8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="0" android:startY="0"
+                android:endX="0" android:endY="256"
+                android:startColor="#FFB048" android:endColor="#FFA23C"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FEFEFE"
+        android:pathData="M128,118.1 A9.9,9.9 0 1,1 128,137.9 A9.9,9.9 0 1,1 128,118.1 Z" />
 </vector>

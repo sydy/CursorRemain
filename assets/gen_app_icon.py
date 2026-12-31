@@ -1,14 +1,19 @@
 """从 app_icon.svg 生成多尺寸 PNG/ICO。
 
-图标：Iconify material-symbols-light:token-outline-rounded（提案 B，边距 10%）。
-小尺寸用超采样再缩小，保证任务栏可读。
+图标：「同心双环」（2026-12-31 选定方案 B）。
+SVG 的底色与圆环使用渐变描边，PyMuPDF 无法正确栅格化，改用本机 Chrome 无头模式
+渲染 1024 主图，再缩放到各尺寸（小尺寸 LANCZOS 缩小，保证任务栏可读）。
 
-需要: pip install pymupdf pillow
+需要: pip install pillow；本机安装 Google Chrome（或用 CHROME 环境变量指定路径）。
 """
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
 import struct
+import subprocess
+import tempfile
 from io import BytesIO
 from pathlib import Path
 
@@ -16,6 +21,7 @@ from PIL import Image
 
 ASSETS = Path(__file__).resolve().parent
 SVG = ASSETS / "app_icon.svg"
+MASTER_SIZE = 1024
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256, 512)
 # Win32 PE / Explorer: BMP DIB for small sizes, PNG only for 256 (Vista+).
 # All-PNG ICO can look fine at runtime, but the Windows resource compiler
@@ -24,29 +30,66 @@ ICO_BMP_SIZES = (16, 24, 32, 48, 64)
 ICO_PNG_SIZES = (256,)
 ICO_SIZES = ICO_BMP_SIZES + ICO_PNG_SIZES
 
-
-def render_svg(size: int) -> Image.Image:
-    import fitz
-
-    doc = fitz.open(SVG)
-    page = doc[0]
-    zoom = size / max(page.rect.width, page.rect.height, 1)
-    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=True)
-    img = Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
-    doc.close()
-    if img.size == (size, size):
-        return img
-    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    canvas.paste(img, ((size - img.width) // 2, (size - img.height) // 2), img)
-    return canvas
+CHROME_CANDIDATES = (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "chromium-browser",
+    "chrome",
+)
 
 
-def render_size(size: int) -> Image.Image:
-    """<=48 超采样 4x 再缩小，减轻细线锯齿。"""
-    if size <= 48:
-        hi = render_svg(size * 4)
-        return hi.resize((size, size), Image.Resampling.LANCZOS)
-    return render_svg(size)
+def _chrome_path() -> str:
+    override = os.environ.get("CHROME")
+    candidates = (override,) if override else CHROME_CANDIDATES
+    for candidate in candidates:
+        if not candidate:
+            continue
+        resolved = candidate if Path(candidate).is_file() else shutil.which(candidate)
+        if resolved:
+            return resolved
+    raise RuntimeError("找不到 Google Chrome；请安装 Chrome 或设置 CHROME 环境变量指向可执行文件")
+
+
+def render_master() -> Image.Image:
+    """用 Chrome 无头模式把 app_icon.svg 渲染成 1024x1024 透明底主图。"""
+    chrome = _chrome_path()
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        html = tmp_dir / "render.html"
+        out = tmp_dir / "master.png"
+        html.write_text(
+            "<!doctype html><html><head><style>"
+            "html,body{margin:0;padding:0;background:transparent}"
+            f"img{{display:block;width:{MASTER_SIZE}px;height:{MASTER_SIZE}px}}"
+            f'</style></head><body><img src="{SVG.as_uri()}"></body></html>',
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                chrome,
+                "--headless=new",
+                "--disable-gpu",
+                "--hide-scrollbars",
+                "--force-device-scale-factor=1",
+                "--default-background-color=00000000",
+                f"--user-data-dir={tmp_dir / 'profile'}",
+                f"--window-size={MASTER_SIZE},{MASTER_SIZE}",
+                f"--screenshot={out}",
+                html.as_uri(),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return Image.open(out).convert("RGBA")
+
+
+def render_size(master: Image.Image, size: int) -> Image.Image:
+    return master.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def _png_bytes(im: Image.Image) -> bytes:
@@ -147,9 +190,10 @@ def main() -> None:
         rebuild_from_pngs()
         return
 
+    master = render_master()
     rendered: dict[int, Image.Image] = {}
     for s in SIZES:
-        im = render_size(s)
+        im = render_size(master, s)
         rendered[s] = im
         im.save(ASSETS / f"app_icon_{s}.png")
 

@@ -15,34 +15,37 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_NAME = "余量计 Remain"
 
 
-def app_icon_glyph() -> str:
-    svg = (ROOT / "assets" / "app_icon.svg").read_text(encoding="utf-8")
-    match = re.search(r'<path fill="#FFFFFF" d="([^"]+)"', svg)
-    if not match:
-        raise AssertionError("assets/app_icon.svg 缺少白色 token 路径")
-    return match.group(1)
+BLUE_RING = "M128,40.5 A87.5,87.5 0 1,1 128,215.5 A87.5,87.5 0 1,1 128,40.5 Z"
+AMBER_ARC_SVG = "M128 74.64 A53.36 53.36 0 1 1 98.94 172.75"
+AMBER_ARC_VECTOR = "M128,74.64 A53.36,53.36 0 1,1 98.94,172.75"
 
 
 class BrandConsistencyTests(unittest.TestCase):
+    def test_app_icon_is_concentric_rings(self) -> None:
+        svg = (ROOT / "assets" / "app_icon.svg").read_text(encoding="utf-8")
+        self.assertIn(AMBER_ARC_SVG, svg)
+        self.assertIn("#6686FF", svg)
+        self.assertIn("#FFB048", svg)
+        self.assertIn('rx="46.8"', svg)
+        self.assertEqual((ROOT / "assets" / "app_icon.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+
     def test_android_launcher_name_and_icon(self) -> None:
-        strings = (ROOT / "android" / "app" / "src" / "main" / "res" / "values" / "strings.xml").read_text(
-            encoding="utf-8"
-        )
+        res = ROOT / "android" / "app" / "src" / "main" / "res"
+        strings = (res / "values" / "strings.xml").read_text(encoding="utf-8")
         self.assertIn(f'<string name="app_name">{APP_NAME}</string>', strings)
-        colors = (
-            ROOT / "android" / "app" / "src" / "main" / "res" / "values" / "colors.xml"
-        ).read_text(encoding="utf-8")
-        self.assertIn('<color name="ic_launcher_background">#1C1C1C</color>', colors)
-        foreground = (
-            ROOT / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_launcher_foreground.xml"
-        ).read_text(encoding="utf-8")
-        self.assertIn(app_icon_glyph(), foreground)
-        self.assertNotIn("#FFB020", foreground)
-        brand_logo = (
-            ROOT / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_brand_logo.xml"
-        ).read_text(encoding="utf-8")
-        self.assertIn(app_icon_glyph(), brand_logo)
-        self.assertIn("#1C1C1C", brand_logo)
+        launcher = (res / "mipmap-anydpi-v26" / "ic_launcher.xml").read_text(encoding="utf-8")
+        self.assertIn("@drawable/ic_launcher_background", launcher)
+        self.assertIn("@drawable/ic_launcher_foreground", launcher)
+        bg = (res / "drawable" / "ic_launcher_background.xml").read_text(encoding="utf-8")
+        self.assertIn("#212436", bg)
+        self.assertIn("#0B0C18", bg)
+        foreground = (res / "drawable" / "ic_launcher_foreground.xml").read_text(encoding="utf-8")
+        self.assertIn(BLUE_RING, foreground)
+        self.assertIn(AMBER_ARC_VECTOR, foreground)
+        brand_logo = (res / "drawable" / "ic_brand_logo.xml").read_text(encoding="utf-8")
+        self.assertIn(BLUE_RING, brand_logo)
+        self.assertIn(AMBER_ARC_VECTOR, brand_logo)
+        self.assertIn("#212436", brand_logo)
         widgets = (
             ROOT
             / "android"
